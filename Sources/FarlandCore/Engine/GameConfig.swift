@@ -1,0 +1,139 @@
+import Foundation
+
+/// Java `GameConfig`. Preference keys and defaults are copied verbatim from the Java source.
+/// Note: Java never loads/saves `walkBeforeAction`; that is preserved.
+public final class GameConfig {
+    public var voiceMode = true
+    public var hardModeFt1 = false
+    public var newDataFt2 = false
+    public var preferMidi = false
+    public var bgmEnabled = true
+    public var sfxEnabled = true
+    public var skipAllyBattleAnim = false
+    public var skipEnemyBattleAnim = false
+    public var showHiddenBehindObstacles = true
+    public var virtualGamepadEnabled = true
+    public var xboxControllerLayout = false
+    public var r2HoldMode = true
+    public var crispPixels = true
+    public var translucentWindows = false
+    public var walkBeforeAction = false
+    public var originalUi = true
+    public var r2Speed = 2
+    public var gameSpeed = 1
+    public var hapticStrength = 2
+    public var zoomMode = 0
+    public var uiScale: Float = 1.0
+    public var padScale: Float = 1.25
+    public var virtualPadOpacity: Float = 0.72
+
+    public init() {}
+
+    private static func parseBool(_ s: String) -> Bool { s.lowercased() == "true" }   // Boolean.parseBoolean
+    private static func clampInt(_ s: String, _ lo: Int, _ hi: Int, _ cur: Int) -> Int {
+        guard let v = Int(s) else { return cur }                                       // NumberFormatException -> keep
+        return max(lo, min(hi, v))
+    }
+    private static func clampFloat(_ s: String, _ lo: Float, _ hi: Float, _ cur: Float) -> Float {
+        guard let v = Float(s.trimmingCharacters(in: .whitespaces)) else { return cur }
+        return max(lo, min(hi, v))
+    }
+
+    public func load(_ p: PlatformBridge?) {
+        guard let p = p else { return }
+        voiceMode = GameConfig.parseBool(p.getPreference("voiceMode", "true"))
+        hardModeFt1 = GameConfig.parseBool(p.getPreference("hardModeFt1", "false"))
+        newDataFt2 = GameConfig.parseBool(p.getPreference("newDataFt2", "false"))
+        preferMidi = GameConfig.parseBool(p.getPreference("preferMidi", "false"))
+        bgmEnabled = GameConfig.parseBool(p.getPreference("bgmEnabled", "true"))
+        sfxEnabled = GameConfig.parseBool(p.getPreference("sfxEnabled", "true"))
+        skipAllyBattleAnim = GameConfig.parseBool(p.getPreference("skipAllyBattleAnim", "false"))
+        skipEnemyBattleAnim = GameConfig.parseBool(p.getPreference("skipEnemyBattleAnim", "false"))
+        showHiddenBehindObstacles = GameConfig.parseBool(p.getPreference("showHiddenBehindObstacles", "true"))
+        virtualGamepadEnabled = GameConfig.parseBool(p.getPreference("virtualGamepadEnabled", (p.isAndroid ? "true" : "false")))
+        xboxControllerLayout = GameConfig.parseBool(p.getPreference("xboxControllerLayout", "false"))
+        r2HoldMode = GameConfig.parseBool(p.getPreference("r2HoldMode", "true"))
+        crispPixels = GameConfig.parseBool(p.getPreference("crispPixels", "true"))
+        translucentWindows = GameConfig.parseBool(p.getPreference("translucentWindows", "false"))
+        originalUi = GameConfig.parseBool(p.getPreference("originalUi", "true"))
+        r2Speed = GameConfig.clampInt(p.getPreference("r2Speed", "2"), 2, 3, r2Speed)
+        gameSpeed = GameConfig.clampInt(p.getPreference("gameSpeed", "1"), 1, 3, gameSpeed)
+        hapticStrength = GameConfig.clampInt(p.getPreference("hapticStrength", "2"), 0, 3, hapticStrength)
+        zoomMode = GameConfig.clampInt(p.getPreference("zoomMode", "0"), 0, 2, zoomMode)
+        uiScale = GameConfig.clampFloat(p.getPreference("uiScale", "1.0"), 0.8, 1.25, uiScale)
+        padScale = GameConfig.clampFloat(p.getPreference("padScale", "1.25"), 0.75, 1.55, padScale)
+        virtualPadOpacity = GameConfig.clampFloat(p.getPreference("virtualPadOpacity", "0.72"), 0.25, 0.95, virtualPadOpacity)
+    }
+
+    public func save(_ p: PlatformBridge?) {
+        guard let p = p else { return }
+        p.setPreference("voiceMode", String(voiceMode))
+        p.setPreference("hardModeFt1", String(hardModeFt1))
+        p.setPreference("newDataFt2", String(newDataFt2))
+        p.setPreference("preferMidi", String(preferMidi))
+        p.setPreference("bgmEnabled", String(bgmEnabled))
+        p.setPreference("sfxEnabled", String(sfxEnabled))
+        p.setPreference("skipAllyBattleAnim", String(skipAllyBattleAnim))
+        p.setPreference("skipEnemyBattleAnim", String(skipEnemyBattleAnim))
+        p.setPreference("showHiddenBehindObstacles", String(showHiddenBehindObstacles))
+        p.setPreference("virtualGamepadEnabled", String(virtualGamepadEnabled))
+        p.setPreference("xboxControllerLayout", String(xboxControllerLayout))
+        p.setPreference("r2HoldMode", String(r2HoldMode))
+        p.setPreference("crispPixels", String(crispPixels))
+        p.setPreference("translucentWindows", String(translucentWindows))
+        p.setPreference("originalUi", String(originalUi))
+        p.setPreference("r2Speed", String(r2Speed))
+        p.setPreference("gameSpeed", String(gameSpeed))
+        p.setPreference("hapticStrength", String(hapticStrength))
+        p.setPreference("zoomMode", String(zoomMode))
+        p.setPreference("uiScale", "\(uiScale)")
+        p.setPreference("padScale", "\(padScale)")
+        p.setPreference("virtualPadOpacity", "\(virtualPadOpacity)")
+    }
+
+    public func getHapticStrengthName() -> String {
+        switch hapticStrength {
+        case 0: return "끔"
+        case 1: return "약하게"
+        case 3: return "강하게"
+        default: return "보통"
+        }
+    }
+    public func getControllerLayoutName() -> String { xboxControllerLayout ? "Xbox 배열" : "닌텐도 스위치 배열" }
+    public func getFixedSpeedName() -> String {
+        if gameSpeed == 2 { return "2x 고정" }
+        return gameSpeed == 3 ? "3x 고정" : "해제 (1x 기본)"
+    }
+    public func getR2ModeName() -> String { r2HoldMode ? "누르는 동안 가속 (기본)" : "누를 때마다 고정 토글" }
+    public func getPixelFilterName() -> String { crispPixels ? "칼픽셀 (선명, 기본)" : "부드럽게 (보간)" }
+    public func getUiScaleName() -> String {
+        if uiScale < 0.94 { return "보통" }
+        return uiScale > 1.07 ? "아주 크게" : "크게 (기본)"
+    }
+    public func cycleUiScale() {
+        if uiScale < 0.94 { uiScale = 1.0 }
+        else if uiScale <= 1.07 { uiScale = 1.15 }
+        else { uiScale = 0.88 }
+    }
+    public func getPadScaleName() -> String {
+        if padScale < 0.92 { return "작게 (85%)" }
+        if padScale < 1.12 { return "보통 (100%)" }
+        return padScale < 1.35 ? "크게 (125% 기본)" : "아주 크게 (145%)"
+    }
+    public func cyclePadScale() {
+        if padScale < 0.92 { padScale = 1.0; return }
+        if padScale < 1.12 { padScale = 1.25 }
+        else if padScale >= 1.35 { padScale = 0.85 }
+        else { padScale = 1.45 }
+    }
+    public func getPadOpacityName() -> String {
+        // Java Math.round(float) = floor(x + 0.5)
+        "\(Int(((virtualPadOpacity * 100.0) + 0.5).rounded(.down)))%"
+    }
+    public func cyclePadOpacity() {
+        if virtualPadOpacity < 0.45 { virtualPadOpacity = 0.55; return }
+        if virtualPadOpacity < 0.65 { virtualPadOpacity = 0.72 }
+        else if virtualPadOpacity >= 0.82 { virtualPadOpacity = 0.35 }
+        else { virtualPadOpacity = 0.9 }
+    }
+}

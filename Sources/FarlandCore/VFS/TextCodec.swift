@@ -80,3 +80,15 @@ public enum TextCodec {
         return i <= offset ? "" : javaTrim(latin1(b[offset..<i]))
     }
 }
+
+extension TextCodec {
+    /// Java: String.getBytes(charset). Unmappable characters become '?' (Java's replacement byte).
+    public static func encode(_ s: String, as enc: String.Encoding) -> [UInt8] {
+        if let d = s.data(using: enc) { return [UInt8](d) }
+        var out: [UInt8] = []
+        for ch in s {
+            if let d = String(ch).data(using: enc) { out.append(contentsOf: d) } else { out.append(0x3F) }
+        }
+        return out
+    }
+}
