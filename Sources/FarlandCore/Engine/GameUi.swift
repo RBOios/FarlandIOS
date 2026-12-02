@@ -41,6 +41,13 @@ public protocol GameUi: AnyObject {
     func onPointerMove(_ x: Float, _ y: Float, _ dragging: Bool)
     func onPointerUp(_ x: Float, _ y: Float)
     func onRightClick(_ x: Float, _ y: Float)
+    /// Java `CustomUi.cancelPointer()`: abandon an in-flight touch (surface resize, insets change, app backgrounded).
+    func cancelPointer()
     /// Returns true when the UI consumed the action.
     func onActionDown(_ action: InputAction) -> Bool
+}
+
+public extension GameUi {
+    /// Default so existing conformers (tests) keep compiling.
+    func cancelPointer() {}
 }

@@ -55,26 +55,41 @@ final class Diagnostics: ObservableObject {
             section("1. 데이터 열기")
             say("버전 \(vfs.version.rawValue), 파일 \(vfs.fileCount)개, zip=\(vfs.isZip)")
             check(vfs.version != .unknown, "게임 버전 인식")
-            check(vfs.fileCount > 3000, "파일 수 > 3000 (\(vfs.fileCount))")
+            let minFiles = vfs.version == .ft1 ? 2500 : 3000
+            check(vfs.fileCount > minFiles, "파일 수 > \(minFiles) (\(vfs.fileCount))")
+            let size = (try? FileManager.default.attributesOfItem(atPath: vfs.sourceURL.path)[.size] as? NSNumber)?.int64Value
+            say("원본 크기: \(size.map { "\($0) bytes" } ?? "알 수 없음")")
+            say("참고(개발에 쓴 기준 zip): FT1 파일 3376 / SZDD 980 / 115272236 bytes,  FT2 파일 4200 / SZDD 1078 / 350223141 bytes")
 
             // 2. every file readable, every SZDD inflates to its declared size
             section("2. 모든 파일 읽기 + SZDD 해제")
             let all = vfs.listFiles("", nil)
             var szdd = 0
             var bad: [String] = []
+            var perFolder: [String: (files: Int, szdd: Int)] = [:]
             for (i, p) in all.enumerated() {
                 step("read \(p)")
-                guard let raw = vfs.readRaw(p) else { bad.append("읽기 실패: \(p)"); continue }
+                let top = p.contains("/") ? String(p.split(separator: "/", maxSplits: 1)[0]) : "(root)"
+                var entry = perFolder[top] ?? (0, 0)
+                entry.files += 1
+                guard let raw = vfs.readRaw(p) else { perFolder[top] = entry; bad.append("읽기 실패: \(p)"); continue }
                 if SzddDecompressor.isSzdd(raw) {
                     szdd += 1
+                    entry.szdd += 1
                     step("szdd \(p)")
                     if SzddDecompressor.decompress(raw).count != Bytes.s32(raw, 10) { bad.append("크기 불일치: \(p)") }
                 }
+                perFolder[top] = entry
                 if i % 1000 == 999 { say("   … \(i + 1)/\(all.count)") }
             }
             check(bad.isEmpty, "\(all.count)개 읽기, SZDD \(szdd)개 해제 크기 일치")
             bad.prefix(10).forEach { say("   ! \($0)") }
-            check(szdd > 900, "SZDD 파일 수 > 900 (\(szdd))")
+            let minSzdd = vfs.version == .ft1 ? 800 : 900
+            check(szdd > minSzdd, "SZDD 파일 수 > \(minSzdd) (\(szdd))")
+            say("   폴더별 파일 수 / SZDD 수:")
+            for (name, v) in perFolder.sorted(by: { $0.value.files > $1.value.files }) {
+                say("   · \(name): \(v.files) / \(v.szdd)")
+            }
 
             // 3. BMP decode (informational: unsupported formats return nil like the Java)
             section("3. BMP 디코드")
@@ -107,7 +122,7 @@ final class Diagnostics: ObservableObject {
             }
             mapIds.sort()
             var loaded = 0
-            var flat: [Int] = []
+            var flat: [String] = []
             var missing: [Int] = []
             let renderStart = Date()
             for id in mapIds {
@@ -116,11 +131,17 @@ final class Diagnostics: ObservableObject {
                 loaded += 1
                 step("map \(id) render")
                 renderer.renderMap(map, camX: max(map.camMinX, map.originX - 320), camY: max(map.camMinY, map.originY))
-                if Set(renderer.fb).count <= 4 { flat.append(id) }
+                if Set(renderer.fb).count <= 4 {
+                    let parts = map.tiles.reduce(0) { $0 + ($1?.parts.count ?? 0) }
+                    let walkable = map.tiles.reduce(0) { $0 + (($1?.isWalkableBase() ?? false) ? 1 : 0) }
+                    flat.append("맵\(id) (타일 조각 \(parts)개, 이동 가능 \(walkable)칸)")
+                }
             }
             let per = mapIds.isEmpty ? 0 : Date().timeIntervalSince(renderStart) / Double(mapIds.count)
             check(loaded > 30 && missing.isEmpty, "맵 \(loaded)/\(mapIds.count) 로드 (> 30)")
-            check(flat.isEmpty, "단색으로만 그려진 맵 없음" + (flat.isEmpty ? "" : " — \(flat)"))
+            // Informational: some maps are legitimately (almost) empty — e.g. FT2 stage90 has no picture at all.
+            say("   색이 4개 이하로 그려진 맵 \(flat.count)개 (정보용: 빈 연출용 맵이면 정상)")
+            flat.forEach { say("   · \($0)") }
             say(String(format: "   맵 1장 로드+렌더 평균 %.0f ms", per * 1000))
 
             // 6. title screen

@@ -1,0 +1,269 @@
+// iOS implementation of AudioBridge (Java: AndroidAudio).
+//
+// BGM  : candidates are tried in the same order as AndroidAudio (midi first only when `loop` – Java's flag `z` – is true;
+//        then bgm/trackNN.mp3, music/trackNN.ogg, midi/bgmNN.mid). AVAudioPlayer plays mp3; AVMIDIPlayer plays .mid.
+//        .ogg is NOT supported by AVFoundation: such a track is skipped (falls through to the next candidate).
+// SFX  : short clips are decoded once to a common 44.1 kHz stereo PCM buffer and played on a pool of 12 AVAudioPlayerNodes
+//        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Voice clips (name contains "stage"/"voice") and big files
+//        (> 360000 bytes) use one-shot AVAudioPlayers like Java's MediaPlayer path.
+// All work happens on one serial queue, like AndroidAudio's single-thread executor.
+
+import AVFoundation
+import FarlandCore
+
+final class IosAudio: AudioBridge {
+    private let queue = DispatchQueue(label: "ft.audio")
+
+    // BGM
+    private var bgmPlayer: AVAudioPlayer?
+    private var midiPlayer: AVMIDIPlayer?
+    private var bgmGeneration = 0
+    private var activeBgmId = -1
+    private var bgmVolume: Float = 0.85
+
+    // SFX
+    private let engine = AVAudioEngine()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+    private var nodes: [AVAudioPlayerNode] = []
+    private var loopNode: AVAudioPlayerNode
+    private var nextNode = 0
+    private var buffers: [String: AVAudioPCMBuffer] = [:]
+    private var missing = Set<String>()
+    private var voicePlayers: [AVAudioPlayer] = []
+    private var sessionReady = false
+
+    init() {
+        loopNode = AVAudioPlayerNode()
+        engine.attach(loopNode)
+        engine.connect(loopNode, to: engine.mainMixerNode, format: format)
+        for _ in 0..<12 {
+            let n = AVAudioPlayerNode()
+            engine.attach(n)
+            engine.connect(n, to: engine.mainMixerNode, format: format)
+            nodes.append(n)
+        }
+    }
+
+    private func prepareSession() {
+        if sessionReady { return }
+        sessionReady = true
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [])
+        try? session.setActive(true)
+    }
+
+    private func startEngineIfNeeded() {
+        prepareSession()
+        if engine.isRunning { return }
+        engine.prepare()
+        try? engine.start()
+    }
+
+    // MARK: BGM
+
+    func playBgm(_ vfs: GameVfs, _ track: Int, _ loop: Bool) {
+        if track < 0 { return }
+        if track == activeBgmId && isBgmPlaying() { return }
+        bgmGeneration += 1
+        let generation = bgmGeneration
+        activeBgmId = track
+        queue.async { [weak self] in self?.startBgm(vfs, track, loop, generation) }
+    }
+
+    private func isBgmPlaying() -> Bool {
+        // Called from the main thread only; the players are owned by `queue`.
+        queue.sync { (bgmPlayer?.isPlaying ?? false) || (midiPlayer?.isPlaying ?? false) }
+    }
+
+    private func startBgm(_ vfs: GameVfs, _ track: Int, _ preferMidi: Bool, _ generation: Int) {
+        if generation != bgmGeneration { return }
+        stopBgmInternal()
+        let n = track + 2
+        let mp3 = String(format: "bgm/track%02ld.mp3", n)
+        let ogg = String(format: "music/track%02ld.ogg", n)
+        let mid = String(format: "midi/bgm%02ld.mid", track)
+        var order: [String] = []
+        if preferMidi && vfs.exists(mid) { order.append(mid) }
+        if vfs.exists(mp3) { order.append(mp3) }
+        if vfs.exists(ogg) { order.append(ogg) }
+        if !preferMidi && vfs.exists(mid) { order.append(mid) }
+        prepareSession()
+        for path in order {
+            if generation != bgmGeneration { return }
+            guard let url = vfs.fileForStreaming(path) else { continue }
+            if path.hasSuffix(".mid") {
+                if startMidi(url, generation) { return }
+            } else if path.hasSuffix(".mp3") {
+                if startAudioPlayer(url, generation) { return }
+            }
+            // .ogg: unsupported by AVFoundation -> try the next candidate
+        }
+    }
+
+    private func startAudioPlayer(_ url: URL, _ generation: Int) -> Bool {
+        guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
+        player.numberOfLoops = -1
+        player.volume = bgmVolume
+        player.prepareToPlay()
+        if generation != bgmGeneration { return true }
+        player.play()
+        bgmPlayer = player
+        return true
+    }
+
+    private func startMidi(_ url: URL, _ generation: Int) -> Bool {
+        // soundBankURL nil = system default bank. If the device refuses (init throws) we fall through to the next candidate.
+        guard let player = try? AVMIDIPlayer(contentsOf: url, soundBankURL: nil) else { return false }
+        player.prepareToPlay()
+        if generation != bgmGeneration { return true }
+        midiPlayer = player
+        playMidiLooping(player, generation)
+        return true
+    }
+
+    private func playMidiLooping(_ player: AVMIDIPlayer, _ generation: Int) {
+        player.currentPosition = 0
+        player.play { [weak self] in
+            guard let self = self else { return }
+            self.queue.async {
+                if generation == self.bgmGeneration, self.midiPlayer === player { self.playMidiLooping(player, generation) }
+            }
+        }
+    }
+
+    func stopBgm() {
+        bgmGeneration += 1
+        activeBgmId = -1
+        queue.async { [weak self] in self?.stopBgmInternal() }
+    }
+
+    private func stopBgmInternal() {
+        bgmPlayer?.stop()
+        bgmPlayer = nil
+        let m = midiPlayer
+        midiPlayer = nil
+        m?.stop()
+    }
+
+    func setBgmVolume(_ volume: Float) {
+        bgmVolume = max(0, min(1, volume))
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.bgmPlayer?.volume = self.bgmVolume
+        }
+    }
+
+    // MARK: SFX
+
+    func preloadSfx(_ vfs: GameVfs, _ name: String) {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            _ = self.buffer(vfs, name)
+        }
+    }
+
+    func playSfx(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
+        queue.async { [weak self] in self?.playSfxInternal(vfs, name, loop) }
+    }
+
+    private func isVoiceName(_ name: String) -> Bool {
+        let l = name.lowercased()
+        return l.contains("stage") || l.contains("voice")
+    }
+
+    private func playSfxInternal(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
+        if !loop && isVoiceName(name) {
+            playOneShot(vfs, name)
+            return
+        }
+        if let url = vfs.fileForStreaming(name),
+           let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue,
+           size > 360_000, !loop {
+            playOneShot(vfs, name)
+            return
+        }
+        guard let buf = buffer(vfs, name) else { return }
+        startEngineIfNeeded()
+        if loop {
+            loopNode.stop()
+            loopNode.volume = 0.9
+            loopNode.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
+            loopNode.play()
+            return
+        }
+        let node = nodes[nextNode]
+        nextNode = (nextNode + 1) % nodes.count
+        node.stop()
+        node.volume = 1.0
+        node.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
+        node.play()
+    }
+
+    private func playOneShot(_ vfs: GameVfs, _ name: String) {
+        guard let url = vfs.fileForStreaming(name) else { return }
+        prepareSession()
+        guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
+        voicePlayers.removeAll { !$0.isPlaying }
+        player.prepareToPlay()
+        player.play()
+        voicePlayers.append(player)
+    }
+
+    private func cacheKey(_ vfs: GameVfs, _ name: String) -> String {
+        vfs.version.rawValue + "/" + GameVfs.normalize(name)
+    }
+
+    private func buffer(_ vfs: GameVfs, _ name: String) -> AVAudioPCMBuffer? {
+        let key = cacheKey(vfs, name)
+        if let b = buffers[key] { return b }
+        if missing.contains(key) { return nil }
+        guard let url = vfs.fileForStreaming(name), let b = decode(url) else {
+            missing.insert(key)
+            return nil
+        }
+        if buffers.count > 80 { buffers.removeAll() }
+        buffers[key] = b
+        return b
+    }
+
+    /// Any WAV AVAudioFile understands -> 44.1 kHz stereo float PCM (Java: WavNormalizer targets 44.1 kHz PCM16).
+    private func decode(_ url: URL) -> AVAudioPCMBuffer? {
+        guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
+        let src = file.processingFormat
+        guard let input = AVAudioPCMBuffer(pcmFormat: src, frameCapacity: AVAudioFrameCount(file.length)) else { return nil }
+        do { try file.read(into: input) } catch { return nil }
+        if src.sampleRate == format.sampleRate && src.channelCount == format.channelCount
+            && src.commonFormat == format.commonFormat && !src.isInterleaved { return input }
+        guard let converter = AVAudioConverter(from: src, to: format) else { return nil }
+        let ratio = format.sampleRate / src.sampleRate
+        let capacity = AVAudioFrameCount(Double(input.frameLength) * ratio) + 1024
+        guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return nil }
+        var supplied = false
+        var error: NSError?
+        converter.convert(to: output, error: &error) { _, status in
+            if supplied {
+                status.pointee = .endOfStream
+                return nil
+            }
+            supplied = true
+            status.pointee = .haveData
+            return input
+        }
+        return error == nil && output.frameLength > 0 ? output : nil
+    }
+
+    func stopLoopSfx() {
+        queue.async { [weak self] in self?.loopNode.stop() }
+    }
+
+    func stopAll() {
+        stopBgm()
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.loopNode.stop()
+            for n in self.nodes { n.stop() }
+            for p in self.voicePlayers { p.stop() }
+            self.voicePlayers.removeAll()
+        }
+    }
+}

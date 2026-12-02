@@ -94,6 +94,8 @@ struct RootView: View {
     @StateObject private var diag = Diagnostics()
     @State private var picking = false
     @State private var showDiag = false
+    @State private var showGame = false
+    @StateObject private var game = GameHost()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,6 +109,7 @@ struct RootView: View {
                 Button("◀ 맵") { session.showMap(offset: -1) }
                 Button("맵 ▶") { session.showMap(offset: 1) }
                 Button("점검") { showDiag = true }
+                Button("게임") { showGame = true }
             }
             .buttonStyle(.bordered)
             .padding(.bottom, 8)
@@ -115,6 +118,7 @@ struct RootView: View {
             if case .success(let url) = result { session.open(url) }
         }
         .sheet(isPresented: $showDiag) { DiagnosticsView(diag: diag, vfs: session.vfs) }
+        .fullScreenCover(isPresented: $showGame) { GameScreen(host: game) }
     }
 }
 
