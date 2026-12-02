@@ -9,26 +9,26 @@ Source of truth: the decompiled `com.ftport` Java (jadx output). Each Swift file
 | 1 | `vfs/SzddDecompressor` (cp949/shiftJis/decode*Z) | `VFS/TextCodec.swift` | done |
 | 1 | `java.util.zip.ZipFile` | `VFS/ZipArchive.swift` | done (new, no Java counterpart) |
 | 1 | `vfs/GameVfs` | `VFS/GameVfs.swift` | done |
-| 2 | `data/BmpImage` | `Data/BmpImage.swift` | written, not compiled |
-| 2 | `data/EventScript` | `Data/EventScript.swift` | written, not compiled |
-| 2 | `data/GameData` (+ string tables) | `Data/GameData.swift`, `Data/GameDataStrings.swift` (generated from the Java source) | written, not compiled |
-| 2 | `data/Unit` | `Data/Unit.swift` | written, not compiled |
-| 2 | `data/Fm2Map` | `Data/Fm2Map.swift` | written, not compiled |
-| 2 | `data/ApdSprite` | `Data/ApdSprite.swift` | written, not compiled |
-| 2 | `data/SaveData` (+ java.io Data streams) | `Data/SaveData.swift` | written, not compiled |
+| 2 | `data/BmpImage` | `Data/BmpImage.swift` | compiled (CI) |
+| 2 | `data/EventScript` | `Data/EventScript.swift` | compiled (CI) |
+| 2 | `data/GameData` (+ string tables) | `Data/GameData.swift`, `Data/GameDataStrings.swift` (generated from the Java source) | compiled (CI) |
+| 2 | `data/Unit` | `Data/Unit.swift` | compiled (CI) |
+| 2 | `data/Fm2Map` | `Data/Fm2Map.swift` | compiled (CI) |
+| 2 | `data/ApdSprite` | `Data/ApdSprite.swift` | compiled (CI) |
+| 2 | `data/SaveData` (+ java.io Data streams) | `Data/SaveData.swift` | compiled (CI) |
 | 3 | `render/SoftwareRenderer, UiCanvas` + iOS canvas | `Render/…` | |
-| 4a | `engine/CombatRandom, CheatState, GameConfig, PlatformBridge`, `input/InputAction`, `audio/AudioBridge` | `Engine/…` | written, not compiled |
-| 4a | `engine/Pathfinder` | `Engine/Pathfinder.swift` | written, not compiled |
-| 4b | `engine/CombatEngine`, `engine/EnemyAI` | `Engine/…` | written, rebased to v1.0.57 |
-| 4b | `engine/Ft1NativeAI` (new in v1.0.57) | `Engine/Ft1NativeAI.swift` | written, not compiled |
-| 4b | `engine/SpellEffectSequence` | `Engine/SpellEffectSequence.swift` | written, not compiled |
-| 4c-1 | `engine/EventVm` (v1.0.57) | `Engine/EventVm.swift`, `Engine/EventVmHost.swift` | written, not compiled |
-| 4c-2 | `engine/GameEngine` drop 1: fields, ctor, sources, launch/close, palette/fade/camera/bgm, town, save/load | `Engine/GameEngine.swift`, `GameEngine+Core.swift`, `GameUi.swift`, `JavaMath.swift` | written, not compiled |
-| 4c-3..6 | `engine/GameEngine` drops 2-5 (units/map/party, turn flow, player turn, player combat) | `Engine/GameEngine+{Units,Turns,PlayerTurn,Combat}.swift` | written, not compiled |
-| 4c-7 | `engine/GameEngine` drop 6: enemy turn | `Engine/GameEngine+EnemyTurn.swift` | written, not compiled |
-| 4c-8 | `engine/GameEngine` drop 7: sfx lookup/playback, unit animation sfx clock, sprite + face caches | `Engine/GameEngine+Assets.swift` | written, not compiled |
-| 4c-9.. | `engine/GameEngine` drops 8-9 (cheats + `update`/`render`; input `onActionDown`/pointer) | | next |
-| 5 | `ui/CustomUi`, input, audio, pickers | | |
+| 4a | `engine/CombatRandom, CheatState, GameConfig, PlatformBridge`, `input/InputAction`, `audio/AudioBridge` | `Engine/…` | compiled (CI) |
+| 4a | `engine/Pathfinder` | `Engine/Pathfinder.swift` | compiled (CI) |
+| 4b | `engine/CombatEngine`, `engine/EnemyAI` | `Engine/…` | compiled (CI), v1.0.57 |
+| 4b | `engine/Ft1NativeAI` (new in v1.0.57) | `Engine/Ft1NativeAI.swift` | compiled (CI) |
+| 4b | `engine/SpellEffectSequence` | `Engine/SpellEffectSequence.swift` | compiled (CI) |
+| 4c-1 | `engine/EventVm` (v1.0.57) | `Engine/EventVm.swift`, `Engine/EventVmHost.swift` | compiled (CI) |
+| 4c-2 | `engine/GameEngine` drop 1: fields, ctor, sources, launch/close, palette/fade/camera/bgm, town, save/load | `Engine/GameEngine.swift`, `GameEngine+Core.swift`, `GameUi.swift`, `JavaMath.swift` | compiled (CI) |
+| 4c-3..6 | `engine/GameEngine` drops 2-5 (units/map/party, turn flow, player turn, player combat) | `Engine/GameEngine+{Units,Turns,PlayerTurn,Combat}.swift` | compiled (CI) |
+| 4c-7 | `engine/GameEngine` drop 6: enemy turn | `Engine/GameEngine+EnemyTurn.swift` | compiled (CI) |
+| 4c-8 | `engine/GameEngine` drop 7: sfx lookup/playback, unit animation sfx clock, sprite + face caches | `Engine/GameEngine+Assets.swift` | compiled (CI) |
+| 4c-9, 4c-10 | `engine/GameEngine` drops 8-9: cheats, `update`/`render` frame loop, input (`onActionDown`/pointer/hover) | `Engine/GameEngine+Frame.swift`, `GameEngine+Input.swift` | compiled (CI) — **GameEngine is fully ported (0 Java methods left)** |
+| 5 | `ui/CustomUi` (5.5k lines), iOS `AudioBridge`/`PlatformBridge`, touch + game-controller input, document pickers, SwiftUI shell | | next |
 
 ## Conventions
 * Java `int` → Swift `Int`; wrap-around-sensitive code uses `Int32` with `&+ &- &*` (commented where it matters).
@@ -334,3 +334,18 @@ CustomUi (v1.0.66, conforms to `GameUi`), audio + file picker, XcodeGen + unsign
 * Tests: `GameEngineInputTests` (recording `GameUi`: speed / zoom, story, event, town, hot keys, shop overlay, consumed actions, facing block, sticks, pointer forwarding)
   + real-map picking checks with `FT1_ZIP`.
 * Still pending: SoftwareRenderer unit drawing (v1.0.66), CustomUi, audio + file picker, XcodeGen + unsigned-IPA workflow.
+
+## CI status (macOS runner, `swift test`)
+First full run of everything through step 4c: **Build complete, 203 tests, 11 skipped (need real data), 4 failures.**
+All 4 failures were wrong test expectations, not port bugs (each checked against the Java):
+* `GameEngineAssetsTests.testSearchOrderExtensionAndBackslashes`: `resolveWavPath` returns the caller's spelling
+  (`"voice/" + name`, Java too) — expected `voice/bar.WAV`.
+* `GameEngineInputTests.testBattleTapAndHoverWithoutMapDoNothing`: the Java constructor sets `cursorX = cursorY = 5`.
+* `GameVfsTests.testNormalize`: Java strips `"./"` in one loop and `"/"` in the next, so `"/./x"` normalizes to `"./x"`.
+* `SaveDataTests.testRoundTripFT2`: since v1.0.57 the 168-byte FT2 tail is kept raw (`ft2ExtraTail`) and flags 25..49 are not
+  copied back into `flags` on load (Java identical). The test now checks the raw tail and a header flag (`flags[3]`).
+Also removed an unused-variable warning in `RealDataSmokeTests`.
+
+**Still unverified (needs real data / a device):** everything marked "real data" in the tests — run
+`FT1_ZIP=… FT2_ZIP=… swift test` locally once; `getSpriteForUnit` sheet choice, `startSpellEffect` alternative clips and the
+`ApdSprite.parseAnimScript` reconstruction are the riskiest spots.

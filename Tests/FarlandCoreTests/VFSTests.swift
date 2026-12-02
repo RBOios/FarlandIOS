@@ -87,7 +87,9 @@ final class GameVfsTests: XCTestCase {
 
     func testNormalize() {
         XCTAssertEqual(GameVfs.normalize("  .\\Data\\Race.DAT "), "data/race.dat")
-        XCTAssertEqual(GameVfs.normalize("/./BMP/A.bmp"), "bmp/a.bmp")
+        XCTAssertEqual(GameVfs.normalize("./BMP/A.bmp"), "bmp/a.bmp")
+        XCTAssertEqual(GameVfs.normalize("/BMP/A.bmp"), "bmp/a.bmp")
+        XCTAssertEqual(GameVfs.normalize("/./BMP/A.bmp"), "./bmp/a.bmp")   // Java order: "./" loop first, then "/" loop
         XCTAssertEqual(GameVfs.normalize(nil), "")
     }
 

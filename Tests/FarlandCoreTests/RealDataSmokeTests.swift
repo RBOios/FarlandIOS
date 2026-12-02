@@ -47,7 +47,7 @@ final class RealDataSmokeTests: XCTestCase {
 
         var sprites = 0
         for p in vfs.listFiles("sprite", ".apd") {
-            let a = try XCTUnwrap(ApdSprite.load(vfs, p), p)
+            _ = try XCTUnwrap(ApdSprite.load(vfs, p), p)
             sprites += 1
         }
         XCTAssertGreaterThan(sprites, 100)

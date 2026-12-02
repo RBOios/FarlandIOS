@@ -254,7 +254,8 @@ final class GameEngineInputTests: XCTestCase {
         let (e, ui, _) = make()
         e.state = .battlePlayer
         e.onWorldTap(100, 100); e.onWorldHover(100, 100)
-        XCTAssertEqual(e.cursorX, 0)
+        XCTAssertEqual(e.cursorX, 5)              // Java constructor: cursorX = cursorY = 5; untouched without a map
+        XCTAssertEqual(e.cursorY, 5)
         XCTAssertEqual(ui.calls, [])
     }
 

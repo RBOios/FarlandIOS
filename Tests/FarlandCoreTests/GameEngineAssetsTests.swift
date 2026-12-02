@@ -71,7 +71,7 @@ final class GameEngineAssetsTests: XCTestCase {
     func testSearchOrderExtensionAndBackslashes() throws {
         let (e, _) = try makeEngine(ft2: false, files: ["sound/foo.wav", "voice/bar.wav", "baz.wav", "wave/dup.wav", "sound/dup.wav"])
         XCTAssertEqual(e.resolveWavPath("foo"), "sound/foo.wav")
-        XCTAssertEqual(e.resolveWavPath("bar.WAV"), "voice/bar.wav")
+        XCTAssertEqual(e.resolveWavPath("bar.WAV"), "voice/bar.WAV")   // caller's spelling is kept (Java: "voice/" + name); the lookup is case-insensitive
         XCTAssertEqual(e.resolveWavPath("baz"), "baz.wav")
         XCTAssertEqual(e.resolveWavPath("dup"), "wave/dup.wav")      // wave/ wins
         XCTAssertEqual(e.resolveWavPath("  foo  "), "sound/foo.wav") // trimmed

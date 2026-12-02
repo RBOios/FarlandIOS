@@ -217,14 +217,18 @@ final class SaveDataTests: XCTestCase {
         s.savedEventLabel = "outfield"
         s.ft2ExpPool = 99
         s.townTimeOfDay = 2
-        s.flags[30] = 5
+        s.flags[3] = 7      // header flags 0..<25 round-trip normally
+        s.flags[30] = 5     // flags 25..<50 live in the FT2 tail, which is kept as raw bytes on load
         XCTAssertTrue(s.saveToSlot(dir, 0, .ft2))
         let l = try XCTUnwrap(SaveData.loadFromSlot(dir, nil, 0, .ft2))
         XCTAssertEqual(l.episodeComment, "아트랏트")
         XCTAssertEqual(l.savedEventLabel, "outfield")
         XCTAssertEqual(l.ft2ExpPool, 99)
         XCTAssertEqual(l.townTimeOfDay, 2)
-        XCTAssertEqual(l.flags[30], 5)
+        XCTAssertEqual(l.flags[3], 7)
+        XCTAssertEqual(l.flags[30], 0)                                    // like Java: not copied into `flags`...
+        XCTAssertEqual(Bytes.u16(try XCTUnwrap(l.ft2ExtraTail), 30 * 2), 5)   // ...but preserved in the raw tail
+        XCTAssertEqual(l.ft2ExtraTail?.count, SaveData.FT2_EXTRA_SIZE - 12)   // 180 minus the 12-byte (size, expPool, timeOfDay) header
         XCTAssertEqual(l.turn, 12)
         XCTAssertEqual(l.mapId, 9)
     }
