@@ -1,0 +1,75 @@
+name: build-ipa
+
+# Builds an UNSIGNED .ipa on a macOS runner (no Mac needed on your side).
+# Re-sign/install it with TrollStore, Sideloadly, AltStore, SideStore, ... (they sign during install).
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Also publish the IPA to the rolling 'latest-ipa' pre-release (easy download from Safari)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tool versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned, Release, device SDK)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FarlandTactics.xcodeproj \
+            -scheme FarlandTactics \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build.log
+
+      - name: Package IPA
+        run: |
+          APP=$(find build/Build/Products -maxdepth 3 -name "FarlandTactics.app" | head -n 1)
+          test -n "$APP" || { echo "FarlandTactics.app not found"; exit 1; }
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qry FarlandTactics-unsigned.ipa Payload
+          ls -la FarlandTactics-unsigned.ipa
+          unzip -l FarlandTactics-unsigned.ipa | tail -n 5
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FarlandTactics-ipa-and-log
+          path: |
+            FarlandTactics-unsigned.ipa
+            build.log
+          if-no-files-found: warn
+
+      - name: Publish rolling release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-ipa --cleanup-tag -y || true
+          gh release create latest-ipa FarlandTactics-unsigned.ipa \
+            --prerelease \
+            --target "${{ github.sha }}" \
+            --title "Latest unsigned IPA" \
+            --notes "Unsigned build of ${{ github.sha }}. Sign it while installing (TrollStore / Sideloadly / AltStore / SideStore)."
