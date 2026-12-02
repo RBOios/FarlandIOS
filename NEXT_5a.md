@@ -33,3 +33,32 @@
 - 일부러 뺀 것: renderLauncher (SwiftUI 런처 사용), renderVirtualGamepad (virtualPadImplemented=false, iOS 기본값은 패드 꺼짐)
 - 아직 "UI 미구현" 배너가 뜨는 것: 시스템 메뉴, 행동 메뉴, 마법/아이템 선택, 유닛 정보, 상점, 환경 설정, 미니맵, 경험치 분배, 치트, 저장/불러오기 (5b-2: 전투 HUD·행동 메뉴 / 5b-3: 나머지)
 - 알려진 불확실: 데미지 팝업 진행도(jadx 가 캐스트를 생략) 는 실수 나눗셈으로 가정
+
+# Step 5b-3 (앱 0.4.0): 시스템 메뉴 · 유닛 정보 · 미니맵 · 저장/불러오기 · 상점 · 경험치 분배 · 환경 설정 · 치트 (APK v1.0.75, 실제 소스 기준)
+- UI/CustomUi+Sheets.swift: 시스템 메뉴(+타이틀 복귀 확인), 유닛 정보 4탭(스테이터스/장비/공용 도구/마법, 팔기·주기), 미니맵, 저장/불러오기(원작 행 서식), getPartyHeroes/formatItemBrief/setControlMode
+- UI/CustomUi+Menus.swift: 상점(사기/팔기, 수량, 수령자, 드래그 스크롤), FT2 경험치 분배, 환경 설정 23행(overlayItemCount 는 원본대로 25), 치트 메뉴
+- UI/CustomUi.swift: 상태 필드 추가, open* 구현(미구현 배너 `notYet` 삭제), render 분기, 포인터 상점 드래그, menuSelection/isMenuConfirmation/handleMenuAction/executeFocusedOverlayItem 확장 (UNIT_LIST 로 유닛창 닫기 포함)
+- Tests/CustomUiMenuTests.swift (컴파일 안 해봄, CI 로 확인)
+- 남은 것: 가상 패드(renderVirtualGamepad), 런처 정리, 오디오/피커 다듬기
+
+# Step 5b-3 fix (정적 점검, 컴파일은 못 함)
+- CustomUi.openUnitSheetFor(_ Unit?) 만으로는 GameUi 의 openUnitSheetFor(_ Unit) 요구사항을 만족하지 못할 수 있어 Unit 용 오버로드 추가 (nil 호출은 Optional 쪽으로 감)
+- 같이 확인한 것(문제 없음): UI 파일들이 쓰는 eng.* 멤버 102개 모두 엔진에 존재, 다른 파일의 private 멤버 접근 없음, GameUi 나머지 요구사항 시그니처 일치
+
+# Step 5b-4 (앱 0.5.0): 가상 패드  (원본 Java 소스 기준)
+- UI/CustomUi+Pad.swift: renderVirtualGamepad + drawSleekTrigger/HoldTrigger/Capsule/DpadArmHit/FaceBtn (L2·L1·R2·R1, 십자 D-pad, A/B/X/Y 스위치·엑스박스 배열, −/+ 캡슐)
+- CustomUi.swift: virtualPadImplemented = true, render() 끝(스토리 화면 포함)에서 패드를 그림. 세로 화면은 패드 영역만큼 screenH 를 줄임(원본과 동일)
+- iOS 기본값은 가상 패드 꺼짐(GameConfig isAndroid=false). 켜려면 환경 설정에서 조작 방식을 바꿔야 함. 블루투스 컨트롤러 감지(GCController → physicalGamepadConnected)는 아직 없음
+- Tests/CustomUiPadTests.swift (컴파일 안 해봄)
+
+# Step 6 (앱 0.6.0): 오디오 보강 + 런처 정리
+오디오
+- OggBgmPlayer: setVolume(mainMixerNode.outputVolume — AudioPlayer.setVolume 은 macOS 전용), resumeIfStopped. 이제 BGM 페이드가 ogg 에도 적용됨
+- IosAudio: AVAudioSession 인터럽션 종료 / AVAudioEngine 구성 변경(헤드폰 뽑기 등) / 앱 복귀 시 세션 재활성화 + SFX 엔진 재시작 + 멈춘 BGM(mp3·mid·ogg) 재개 (recoverPlayback)
+- 알려진 한계: MIDI 는 볼륨 조절 없음, MIDI 사운드뱅크는 시스템 기본(실기기에서 소리 나는지 미확인)
+런처
+- FarlandApp.swift: 초기 뷰어(타이틀/맵 넘기기) 제거 → 앱을 켜면 바로 런처. Session/FrameView 삭제
+- GameScreen: 게임별 카드(데이터 선택 / 시작 / 점검), 데이터 없으면 시작·점검 비활성, Files 폴더 안내, 앱 버전 표시, 닫기 버튼과 임시 디버그 바(스테이지 이동) 제거 (스테이지 선택은 타이틀 메뉴에 있음)
+- 점검은 게임별로 해당 데이터를 다시 열어서 실행(DiagnosticsView 는 그대로)
+- 플레이 중 화면 자동 잠금 끔
+가상 패드(0.5.0 분): 위 5b-4 항목 참고

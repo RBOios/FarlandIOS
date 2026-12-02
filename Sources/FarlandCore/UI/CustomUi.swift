@@ -8,18 +8,20 @@
 //   CustomUi+Widgets.swift  drawRpgWindow, modal frame, menu row, buttons, gauge, scroll footer, text helpers             (5b-1)
 //   CustomUi+Scenes.swift   title menu, event dialogue, stage / turn / exp cards, story scroll, popups, banner,
 //                           yes-no / notice / choice, stage select, BGM test                                              (5b-1)
-//   (5b-2) battle HUD + action menu, town HUD            (5b-3) unit sheet, shop, settings, system menu, save/load, minimap, exp distribution, cheat menu
+//   CustomUi+Battle.swift   battle HUD, action menu, magic / item pickers, forecast + hint banners, original unit window,
+//                           town HUD + spot menu, battle sub-menu input                                                   (5b-2)
+//   (5b-3) unit sheet, shop, settings, system menu, save/load, minimap, exp distribution, cheat menu
 //
 // Not ported on purpose: `renderLauncher` (the launcher is a SwiftUI screen, see App/GameHost.swift) and, for now,
-// `renderVirtualGamepad` (`virtualPadImplemented` = false => pad metrics behave as "pad off"; iOS defaults to pad off anyway).
+// the pad overlay over the launcher (the SwiftUI launcher has its own buttons). The pad itself is in CustomUi+Pad.swift.
 //
 // Colors: Java ARGB ints -> `argb(Int32)`; sizes: `dp()` / `sp()` scale with the surface exactly like Java.
 
 import Foundation
 
 public final class CustomUi: GameUi {
-    /// Flip to true when `renderVirtualGamepad` is ported (until then the pad never changes layout metrics).
-    static let virtualPadImplemented = false
+    /// `renderVirtualGamepad` is ported (CustomUi+Pad.swift). Kept as a switch for tests / emergency disable.
+    static let virtualPadImplemented = true
 
     enum Overlay {
         case none, systemMenu, unitSheet, minimap, saveLoad, shop, expDist, settings, cheatMenu, stageSelect, bgmPlayer, yesNo, townMenu
@@ -69,6 +71,42 @@ public final class CustomUi: GameUi {
     var titleIdx = 0
     var nextRowTextColor: Int32 = 0
 
+    // battle sub-menus / town menu (5b-2)
+    var actionMenuIdx = 0
+    var magicPickIdx = 0
+    var itemPickIdx = 0
+    var sheetTab = 0                       // set by the action menu's "장비" / "스테이터스" before the unit sheet (5b-3) opens
+    var townMenuSpots: [Int] = []
+    /// One 96x100 stand-frame buffer per sprite (Java IdentityHashMap). The sprite is stored too so its id is never reused.
+    var unitWindowSprites: [ObjectIdentifier: (sprite: ApdSprite, pixels: [UInt32])] = [:]
+
+    // unit sheet / minimap (5b-3)
+    var sheetUnits: [Unit] = []
+    var sheetUnitIdx = 0
+    var sheetRow = 0
+    var minimapX = 0, minimapY = 0
+    var expColumn = 2
+
+    // save / load
+    var saveMode = true
+    var saveSlots: [SaveData.SlotInfo]? = nil
+
+    // shop
+    var shopItemIds: [Int] = []
+    var shopSellTab = false
+    var shopSelectedRow = 0
+    var shopQty = 1
+    var shopRecipientIdx = 0
+    var shopListLeft: Float = 0, shopListTop: Float = 0, shopListRight: Float = 0, shopListBottom: Float = 0
+    var shopDragY: Float = 0
+    var draggingShopList = false
+
+    // FT2 exp distribution
+    var expPoolTotal = 0
+    var expPoolRemain = 0
+    var expParty: [Unit] = []
+    var expAlloc = [Int](repeating: 0, count: 10)
+
     var yesNoTitle = ""
     var yesNoMessage = ""
     var yesLabel = "예 (A)"
@@ -104,25 +142,107 @@ public final class CustomUi: GameUi {
 
     // MARK: - GameUi: windows
 
-    /// Menus that belong to 5b-2 / 5b-3 are not drawn yet: say so instead of silently doing nothing.
-    func notYet(_ name: String) {
-        eng.showBanner(name + " — UI 미구현 (5b 다음 단계)", 1500)
+    public func openSystemMenu() {
+        overlay = .systemMenu
+        focusIdx = 0
+        scrollOffset = 0
     }
 
-    public func openSystemMenu() { notYet("시스템 메뉴") }
-    public func openActionMenu(_ unit: Unit) { notYet("행동 메뉴") }
-    public func openTownMenu() { notYet("마을 메뉴") }
-    public func openMagicPicker(_ unit: Unit) { notYet("마법 선택") }
-    public func openItemPicker() { notYet("아이템 선택") }
-    public func openUnitSheetFor(_ unit: Unit) { notYet("유닛 정보") }
-    public func openUnitSheet() { notYet("유닛 정보") }
-    public func openShop(_ items: [Int]) { notYet("상점") }
-    public func openSettings() { notYet("환경 설정") }
-    public func openMinimap() { notYet("미니맵") }
-    public func openExpDistribution(_ exp: Int) { notYet("경험치 분배") }
-    public func toggleCheatMenu() { notYet("치트 메뉴") }
+    public func openActionMenu(_ unit: Unit) {
+        actionMenuIdx = 0
+        if battleActionEnabled(unit, 0) { return }
+        moveBattleActionFocus(1, unit)
+    }
 
-    func openSaveLoad(_ saveMode: Bool) { notYet(saveMode ? "저장" : "불러오기") }
+    public func openTownMenu() {
+        overlay = .townMenu
+        townMenuSpots = (0..<GameData.FT2_TOWN_SPOTS.count).filter { eng.isTownSpotAvailable($0) }
+        focusIdx = max(0, townMenuSpots.firstIndex(of: eng.townHoverSpot) ?? 0)
+        scrollOffset = 0
+    }
+
+    public func openMagicPicker(_ unit: Unit) {
+        magicPickIdx = 0
+        scrollOffset = 0
+    }
+
+    public func openItemPicker() {
+        itemPickIdx = 0
+        scrollOffset = 0
+    }
+    public func openUnitSheet() { openUnitSheetFor(nil) }
+
+    /// GameUi requirement (non-optional). A witness taking `Unit?` does not satisfy `func openUnitSheetFor(_ unit: Unit)`.
+    public func openUnitSheetFor(_ unit: Unit) { openUnitSheetFor(Optional(unit)) }
+
+    public func openUnitSheetFor(_ target: Unit?) {
+        sheetUnits.removeAll()
+        for u in eng.units {
+            if let u = u, u.isActive(), u.visible, u.team != 7, u.raceId != 0x44, u.raceId != 69 { sheetUnits.append(u) }
+        }
+        sheetUnitIdx = 0
+        if let t = target, let idx = sheetUnits.firstIndex(where: { $0 === t }) { sheetUnitIdx = idx }
+        sheetTab = 0
+        sheetRow = 0
+        overlay = .unitSheet
+        focusIdx = 0
+        scrollOffset = 0
+    }
+
+    public func openMinimap() {
+        guard eng.currentMap != nil else { return }
+        minimapX = clampMapCoordinate(eng.cursorX)
+        minimapY = clampMapCoordinate(eng.cursorY)
+        overlay = .minimap
+    }
+
+    func openSaveLoad(_ isSave: Bool) {
+        saveMode = isSave
+        saveSlots = eng.listSaveSlots()
+        overlay = .saveLoad
+        focusIdx = 0
+        scrollOffset = 0
+    }
+
+    public func openShop(_ items: [Int]) {
+        shopItemIds = items
+        shopSellTab = false
+        shopSelectedRow = 0
+        shopQty = 1
+        shopRecipientIdx = 0
+        scrollOffset = 0
+        overlay = .shop
+    }
+
+    public func openExpDistribution(_ exp: Int) {
+        expPoolTotal = exp
+        expPoolRemain = exp
+        expParty.removeAll()
+        for i in 0..<10 {
+            if let u = eng.units[i], u.isPlayerControlled() { expParty.append(u) }
+        }
+        expAlloc = [Int](repeating: 0, count: max(1, expParty.count))
+        expColumn = 2
+        overlay = .expDist
+        focusIdx = 0
+        scrollOffset = 0
+    }
+
+    public func openSettings() {
+        overlay = .settings
+        focusIdx = 0
+        scrollOffset = 0
+    }
+
+    public func toggleCheatMenu() {
+        if overlay == .cheatMenu {
+            closeAllOverlays()
+        } else {
+            overlay = .cheatMenu
+            focusIdx = 0
+            scrollOffset = 0
+        }
+    }
 
     func openStageSelect() {
         overlay = .stageSelect
@@ -286,6 +406,7 @@ public final class CustomUi: GameUi {
         if eng.state == .launcher { return }          // SwiftUI launcher draws itself
         if eng.state == .storyScroll {
             renderStoryScroll(canvas)
+            if padModeActive { renderVirtualGamepad(canvas) }
             return
         }
 
@@ -300,18 +421,33 @@ public final class CustomUi: GameUi {
             if overlay == .none { renderTitleMenu(canvas) }
         } else if eng.state == .event {
             renderEventDialogue(canvas)
+        } else if eng.state == .town {
+            renderTownHud(canvas)
+        } else if eng.isInBattleState() {
+            renderBattleHud(canvas)
+            if !eng.isExpWindowVisible(nowMs) { renderOriginalUnitWindow(canvas) }
+            if overlay == .none { renderBattleSubUi(canvas) }
         }
-        // 5b-2: .town -> renderTownHud; battle states -> renderBattleHud / renderOriginalUnitWindow / renderBattleSubUi
 
         if overlay != .none { hitBoxes.removeAll() }
         switch overlay {
         case .stageSelect: renderStageSelect(canvas)
         case .bgmPlayer: renderBgmPlayer(canvas)
         case .yesNo: renderYesNo(canvas)
-        default: break                                  // 5b-3: system menu, unit sheet, minimap, save/load, shop, exp, settings, cheat, town menu
+        case .townMenu: renderTownMenu(canvas)
+        case .systemMenu: renderSystemMenu(canvas)
+        case .unitSheet: renderUnitSheet(canvas)
+        case .minimap: renderMinimap(canvas)
+        case .saveLoad: renderSaveLoad(canvas)
+        case .shop: renderShop(canvas)
+        case .expDist: renderExpDistribution(canvas)
+        case .settings: renderSettings(canvas)
+        case .cheatMenu: renderCheatMenu(canvas)
+        case .none: break
         }
 
         renderBanner(canvas, nowMs)
+        if padModeActive { renderVirtualGamepad(canvas) }
     }
 
     // MARK: - pointer (Java onPointerDown / Move / Up)
@@ -331,15 +467,30 @@ public final class CustomUi: GameUi {
             }
             break
         }
-        // 5b-3: draggingShopList (shop list drag-scroll)
+        draggingShopList = overlay == .shop && (pressedId == nil || !pressedId!.hasPrefix("v_"))
+            && x >= shopListLeft && x < shopListRight && y >= shopListTop && y < shopListBottom
+        shopDragY = y
     }
 
     public func onPointerMove(_ x: Float, _ y: Float, _ dragging: Bool) {
         if dragging && pointerDown {
             let dx = x - lastPtrX
             let dy = y - lastPtrY
-            // 5b-3: shop list drag branch goes here
-            if pressedId == nil && hypot(x - dragStartX, y - dragStartY) > dp(12) {
+            if draggingShopList && overlay == .shop {
+                if abs(y - dragStartY) > dp(12) { pointerDragged = true }
+                let stepHeight = dp(34)
+                let steps = Int((shopDragY - y) / stepHeight)
+                if steps != 0 {
+                    shopDragY -= Float(steps) * stepHeight
+                    let count = shopSellTab ? getActiveBagSlots().count : shopItemIds.count
+                    let next = max(0, min(count - 1, shopSelectedRow + steps))
+                    if next != shopSelectedRow {
+                        shopSelectedRow = next
+                        shopQty = 1
+                        eng.playHaptic(.navigate)
+                    }
+                }
+            } else if pressedId == nil && hypot(x - dragStartX, y - dragStartY) > dp(12) {
                 pointerDragged = true
                 if eng.isWorldTouchAllowed() && overlay == .none && eng.isInBattleState() && vpW > 0 && vpH > 0 {
                     eng.panCameraBy((-dx * 640) / Float(vpW), (-dy * 480) / Float(vpH))
@@ -415,20 +566,40 @@ public final class CustomUi: GameUi {
     func menuSelection() -> Int {
         switch overlay {
         case .none:
-            return eng.state == .title ? titleIdx : 0     // 5b-2 adds battle sub-menus here
+            if eng.state == .title { return titleIdx }
+            switch eng.battleSub {
+            case .actionMenu: return actionMenuIdx
+            case .magicPick: return magicPickIdx
+            case .itemPick: return itemPickIdx
+            default: return 0
+            }
+        case .unitSheet: return (sheetTab * 128 + sheetUnitIdx) * 128 + sheetRow
+        case .minimap: return (minimapX << 32) | minimapY
+        case .shop: return (((shopSellTab ? 128 : 0) + shopSelectedRow) * 16 + shopRecipientIdx) * 32 + shopQty
+        case .expDist: return focusIdx * 5 + expColumn
         default:
             return focusIdx
         }
     }
 
-    private func isMenuConfirmation(_ a: InputAction) -> Bool {
+    func isMenuConfirmation(_ a: InputAction) -> Bool {
         if a == .cancel { return overlay == .expDist || overlay == .yesNo }
         if a == .menu { return overlay == .townMenu }
+        if a == .minimap {
+            if overlay == .expDist { return !expParty.isEmpty }
+            if overlay == .saveLoad, let slots = saveSlots, focusIdx >= 0, focusIdx < slots.count { return slots[focusIdx].exists }
+            return false
+        }
         if eng.state == .launcher { return false }
         if a != .confirm { return false }
         switch overlay {
+        case .unitSheet: return canActivateSheetRow()
+        case .shop: return shopSellTab ? !getShopSellEntries().isEmpty : !shopItemIds.isEmpty
+        case .expDist: return !expParty.isEmpty
         case .stageSelect: return overlayItemCount() > 0
-        case .none: return eng.state == .title
+        case .none:
+            if eng.state == .title { return true }
+            return eng.state == .battlePlayer && battleMenuConfirmation()
         default: return true
         }
     }
@@ -451,8 +622,13 @@ public final class CustomUi: GameUi {
         if eng.state == .launcher { return true }        // launcher input is SwiftUI; swallow pad actions like Java
         if overlay != .none {
             if a == .cancel || (overlay == .systemMenu && a == .menu) || (overlay == .minimap && a == .minimap)
+                || (overlay == .unitSheet && a == .unitList)
                 || (overlay == .settings && a == .settings) || (overlay == .cheatMenu && a == .cheatMenu) {
-                if overlay == .yesNo, let cancel = choiceCancel {
+                if overlay == .shop {
+                    requestCloseShop()
+                } else if overlay == .expDist {
+                    commitExpDistribution()
+                } else if overlay == .yesNo, let cancel = choiceCancel {
                     cancel()
                 } else if overlay == .yesNo, let no = noAction {
                     no()
@@ -469,6 +645,23 @@ public final class CustomUi: GameUi {
                     else if focusIdx == 1, let no = noAction { no() }
                 }
                 return true
+            }
+            switch overlay {
+            case .unitSheet: handleUnitSheetAction(a); return true
+            case .minimap: handleMinimapAction(a); return true
+            case .shop: handleShopAction(a); return true
+            case .expDist: handleExpAction(a); return true
+            case .saveLoad:
+                if a == .minimap {
+                    confirmDeleteSave()
+                    return true
+                }
+            case .townMenu:
+                if a == .menu {
+                    openSystemMenu()
+                    return true
+                }
+            default: break
             }
             let count = overlayItemCount()
             if a == .up && count > 0 {
@@ -490,7 +683,9 @@ public final class CustomUi: GameUi {
             }
             return true
         }
-        return false                                      // 5b-2: battle action menu / magic / item pick
+        guard eng.state == .battlePlayer, a != .menu, a != .unitList, a != .minimap,
+              a != .nextUnit, a != .prevUnit else { return false }   // L1/R1 jump to the next unacted ally even in the menu
+        return handleBattleSubAction(a)
     }
 
     func stageSelectEntries() -> [Int] {
@@ -510,6 +705,7 @@ public final class CustomUi: GameUi {
         case .saveLoad: return 32
         case .settings: return 25
         case .cheatMenu: return 10
+        case .townMenu: return townMenuSpots.count
         default: return 0
         }
     }
@@ -521,8 +717,18 @@ public final class CustomUi: GameUi {
             if focusIdx >= 0 && focusIdx < list.count { eng.warpToStage(list[focusIdx]) }
         case .bgmPlayer:
             eng.playBgm(focusIdx)
+        case .townMenu:
+            if focusIdx >= 0 && focusIdx < townMenuSpots.count { eng.triggerTownSpot(townMenuSpots[focusIdx]) }
+        case .systemMenu:
+            executeSystemMenu(focusIdx)
+        case .settings:
+            toggleSetting(focusIdx)
+        case .cheatMenu:
+            executeCheat(focusIdx)
+        case .saveLoad:
+            if saveMode { requestSaveSlot(focusIdx) } else { _ = eng.loadGame(focusIdx) }
         default:
-            break                                         // 5b-3 overlays
+            break
         }
     }
 }

@@ -4,12 +4,15 @@
 //        then bgm/trackNN.mp3, music/trackNN.ogg, midi/bgmNN.mid). AVAudioPlayer plays mp3; AVMIDIPlayer plays .mid;
 //        .ogg (Farland Tactics 2) is played by SFBAudioEngine through OggBgmPlayer, because AVFoundation cannot decode Ogg Vorbis.
 //        If an .ogg cannot be started the loop falls through to the next candidate, as before.
+//        BGM volume (engine fades) reaches mp3 and ogg; interruptions / route changes / returning to the app restart the SFX
+//        engine and resume the BGM (recoverPlayback).
 // SFX  : short clips are decoded once to a common 44.1 kHz stereo PCM buffer and played on a pool of 12 AVAudioPlayerNodes
 //        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Voice clips (name contains "stage"/"voice") and big files
 //        (> 360000 bytes) use one-shot AVAudioPlayers like Java's MediaPlayer path.
 // All work happens on one serial queue, like AndroidAudio's single-thread executor.
 
 import AVFoundation
+import UIKit
 import FarlandCore
 
 final class IosAudio: AudioBridge {
@@ -44,6 +47,42 @@ final class IosAudio: AudioBridge {
             engine.connect(n, to: engine.mainMixerNode, format: format)
             nodes.append(n)
         }
+        installObservers()
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    // MARK: interruptions / route changes / app lifecycle
+
+    /// Phone call, Siri, alarm, headphone unplug, returning from the background: iOS stops the AVAudioEngine and the
+    /// AVAudioPlayers. Android never had to care, so this has no Java counterpart.
+    private func installObservers() {
+        let nc = NotificationCenter.default
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            self?.queue.async { self?.recoverPlayback() }
+        }
+        nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.recoverPlayback() }
+        }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.recoverPlayback() }
+        }
+    }
+
+    /// Re-activates the session, restarts the SFX engine and resumes whatever BGM player stopped underneath us.
+    private func recoverPlayback() {
+        guard sessionReady else { return }               // nothing has played yet
+        try? AVAudioSession.sharedInstance().setActive(true)
+        if !engine.isRunning {
+            engine.prepare()
+            try? engine.start()
+        }
+        if activeBgmId < 0 { return }
+        if let p = bgmPlayer, !p.isPlaying { p.play() }
+        if let m = midiPlayer, !m.isPlaying { playMidiLooping(m, bgmGeneration) }
+        oggPlayer?.resumeIfStopped()
     }
 
     private func prepareSession() {
@@ -117,6 +156,7 @@ final class IosAudio: AudioBridge {
     private func startOgg(_ url: URL, _ generation: Int) -> Bool {
         if generation != bgmGeneration { return true }   // superseded while we were decoding: stop trying other candidates
         if oggPlayer == nil { oggPlayer = OggBgmPlayer(queue: queue) }
+        oggPlayer!.setVolume(bgmVolume)
         return oggPlayer!.start(url)
     }
 
@@ -155,12 +195,13 @@ final class IosAudio: AudioBridge {
         oggPlayer?.stop()
     }
 
-    /// Affects mp3 tracks only (see OggBgmPlayer: ogg volume is not controllable yet).
+    /// Engine BGM fades call this: mp3 (AVAudioPlayer) and ogg (SFBAudioEngine mixer) follow; MIDI has no volume control.
     func setBgmVolume(_ volume: Float) {
         bgmVolume = max(0, min(1, volume))
         queue.async { [weak self] in
             guard let self = self else { return }
             self.bgmPlayer?.volume = self.bgmVolume
+            self.oggPlayer?.setVolume(self.bgmVolume)
         }
     }
 

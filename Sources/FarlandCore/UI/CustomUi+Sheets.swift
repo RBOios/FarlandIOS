@@ -1,0 +1,639 @@
+// CustomUi step 5b-3a — system menu, unit sheet (4 tabs), minimap, save / load.
+// Port of CustomUi.java (real source, `latest_source.zip`) lines 1313-1790, 2740-2925; helpers 3354-3404.
+// Colors: Java `0xAARRGGBB` literals are passed to the canvas as UInt32 directly; `Int32` parameters get `i32(...)`.
+
+import Foundation
+
+@inline(__always) func i32(_ v: UInt32) -> Int32 { Int32(bitPattern: v) }
+
+extension CustomUi {
+    // MARK: - helpers (Java getPartyHeroes / formatItemBrief)
+
+    func getPartyHeroes() -> [Unit] {
+        var list: [Unit] = []
+        for i in 0..<10 {
+            if let u = eng.units[i], u.isPlayerControlled() { list.append(u) }
+        }
+        return list
+    }
+
+    static func formatItemBrief(_ it: GameData.ItemDef) -> String {
+        var b: [String] = []
+        if it.atkBonus != 0 { b.append("ATK+\(it.atkBonus)") }
+        if it.defBonus != 0 { b.append("DEF+\(it.defBonus)") }
+        if it.intBonus != 0 { b.append("INT+\(it.intBonus)") }
+        if it.mdefBonus != 0 { b.append("MDF+\(it.mdefBonus)") }
+        if it.agiBonus != 0 { b.append("AGI+\(it.agiBonus)") }
+        if it.hpBonus != 0 { b.append("HP+\(it.hpBonus)") }
+        if it.mpBonus != 0 { b.append("MP+\(it.mpBonus)") }
+        return b.isEmpty ? it.name : it.name + " (" + b.joined(separator: " ") + ")"
+    }
+
+    // MARK: - system menu
+
+    func renderSystemMenu(_ c: UiCanvas) {
+        var controlMode = eng.config.virtualGamepadEnabled ? "가상패드" : "터치"
+        if eng.physicalGamepadConnected { controlMode += " 기본 · 물리패드 연결" }
+        let items = [
+            "조작 모드 변경 · " + controlMode, "아군 턴 종료", "클리어 조건",
+            "유니트 일람 · 장비", "전체 지도 (미니맵)", "저장하기", "불러오기",
+            "환경 설정 (패드/UI크기)", "치트 메뉴", "BGM 사운드 테스트",
+            "스테이지 선택", "타이틀 화면으로",
+        ]
+        let mw = modalWidth(540, 32)
+        let mh = min(Float(screenH) - dp(28), dp(670))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        drawModalFrame(c, mx, my, mw, mh, "시스템 메뉴")
+
+        let rowH = dp(58)
+        let vis = max(1, Int((mh - dp(132)) / rowH))
+        clampScroll(items.count, vis)
+        var i = 0
+        while i < vis && scrollOffset + i < items.count {
+            let idx = scrollOffset + i
+            drawMenuRow(c, mx + dp(18), my + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(8), items[idx], focusIdx == idx, { [unowned self] in
+                self.focusIdx = idx
+                self.executeSystemMenu(idx)
+            })
+            i += 1
+        }
+        drawScrollFooter(c, mx, my + mh - dp(48), mw, items.count, vis)
+    }
+
+    /// FT.EXE / FT2.EXE right-click menu "클리어 조건(&C)": shows the stage's victory text.
+    func showClearCondition() {
+        closeAllOverlays()
+        eng.showBanner(eng.getClearObjective(), 2500)
+    }
+
+    func executeSystemMenu(_ idx: Int) {
+        eng.playWav("click", false)
+        switch idx {
+        case 0: setControlMode(!eng.config.virtualGamepadEnabled)
+        case 1: confirmEndTurn()
+        case 2: showClearCondition()
+        case 3: openUnitSheet()
+        case 4: openMinimap()
+        case 5: openSaveLoad(true)
+        case 6: openSaveLoad(false)
+        case 7: openSettings()
+        case 8:
+            overlay = .cheatMenu
+            focusIdx = 0
+            scrollOffset = 0
+        case 9: openBgmPlayer()
+        case 10: openStageSelect()
+        case 11:
+            openYesNo("타이틀로 이동", "현재 진행 상황을 종료하고 타이틀 화면으로 돌아가시겠습니까?", { [unowned self] in
+                self.closeAllOverlays()
+                self.eng.eventVm.stop()
+                self.eng.state = .title
+                self.onEnterTitle()
+                self.eng.playBgm(0)
+            }, { [unowned self] in self.closeAllOverlays() })
+        default: break
+        }
+    }
+
+    // MARK: - unit sheet
+
+    func renderUnitSheet(_ c: UiCanvas) {
+        let mw = modalWidth(1200, 24)
+        let mh = min(Float(screenH) - dp(24), dp(680))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        drawModalFrame(c, mx, my, mw, mh, "유니트 일람 · 스테이터스 / 장비 / 도구 / 마법")
+
+        let listW = min(dp(330), mw * 0.29)
+        drawSimpleBox(c, mx + dp(16), my + dp(74), listW, mh - dp(90), i32(0xDD0C1426), UiPal.rowBorder)
+        let uRowH = dp(54)
+        let visUnits = max(1, Int((mh - dp(104)) / uRowH))
+        let uScroll = max(0, min(max(0, sheetUnits.count - visUnits), sheetUnitIdx - visUnits / 2))
+        var i = 0
+        while i < visUnits && uScroll + i < sheetUnits.count {
+            let idx = uScroll + i
+            let u = sheetUnits[idx]
+            let tag = (u.isPlayerControlled() ? "★ " : "◆ ") + u.getDisplayName(eng.getData()) + " Lv.\(u.level)"
+            drawMenuRow(c, mx + dp(22), my + dp(82) + Float(i) * uRowH, listW - dp(12), uRowH - dp(6), tag, idx == sheetUnitIdx, { [unowned self] in
+                self.sheetUnitIdx = idx
+                self.sheetRow = 0
+                self.eng.playWav("click", false)
+            }, .navigate)
+            i += 1
+        }
+
+        let rx = mx + listW + dp(28)
+        let rw = mw - listW - dp(44)
+        let tabs = ["스테이터스", "장비", "공용 도구", "마법"]
+        let tw = (rw - dp(24)) / 4
+        for t in 0..<4 {
+            drawPillButton(c, rx + Float(t) * (tw + dp(8)), my + dp(74), tw, dp(48), tabs[t], sheetTab == t, { [unowned self] in
+                self.sheetTab = t
+                self.sheetRow = 0
+                self.eng.playWav("click", false)
+            }, false, .navigate)
+        }
+
+        let bodyY = my + dp(132)
+        let bodyH = mh - dp(148)
+        drawSimpleBox(c, rx, bodyY, rw, bodyH, i32(0xDD0F182D), UiPal.rowBorder)
+
+        if sheetUnits.isEmpty || eng.data == nil { return }
+        let u = sheetUnits[max(0, min(sheetUnits.count - 1, sheetUnitIdx))]
+        switch sheetTab {
+        case 0: renderSheetStatusTab(c, u, rx, bodyY, rw, bodyH)
+        case 1: renderSheetEquipTab(c, u, rx, bodyY, rw, bodyH)
+        case 2: renderSheetItemTab(c, u, rx, bodyY, rw, bodyH)
+        default: renderSheetMagicTab(c, u, rx, bodyY, rw, bodyH)
+        }
+    }
+
+    func renderSheetStatusTab(_ c: UiCanvas, _ u: Unit, _ x: Float, _ y: Float, _ w: Float, _ h: Float) {
+        let d = eng.getData()
+        let face: BmpImage? = u.team <= 1 ? eng.getFaceCached(u.unitId) : nil
+        let scale = min(1, h / dp(510))
+        let fontScale = max(0.73, scale)
+        var tx = x + dp(22)
+        if let face = face {
+            let pH = min(dp(146) * scale, w * 0.28)
+            let pW = drawProportionalPortrait(c, face, x + dp(18), y + dp(18) * scale, pH)
+            tx = x + dp(18) + pW + dp(28)
+        }
+        let race = d.getRace(u.raceId)
+        // Original unit list (FT.EXE capture 17): "랄프", then "권투사 L1"; 경험치 is the raw EXP value.
+        c.drawText(u.getDisplayName(d) + "   " + (race != nil ? race!.name + " " : "") + "L\(u.level)", tx, y + dp(46) * scale,
+                   sp(28) * fontScale, argb(UiPal.goldBright), true, 0)
+        c.drawText("경험치 \(u.exp) / \(u.level * 100)   상태: " + u.getStatusText(), tx, y + dp(80) * scale,
+                   sp(21) * fontScale, argb(UiPal.muted), false, 0)
+
+        let gw = x + w - tx - dp(22)
+        drawGauge(c, tx, y + dp(96) * scale, gw, dp(31) * scale, u.curHp, u.maxHp, UiPal.hpGreen, "HP  \(u.curHp) / \(u.maxHp)")
+        drawGauge(c, tx, y + dp(134) * scale, gw, dp(31) * scale, u.curMp, max(1, u.maxMp), UiPal.mpBlue, "MP  \(u.curMp) / \(u.maxMp)")
+
+        let sy = y + dp(212) * scale
+        // Original names (capture 17): 지력 is INT (마력 means MP there); values read "32(+ 3)" = total and the part
+        // added on top of the base stat. 이동력 is a port extra.
+        let statNames = ["공격력 (ATK)", "방어력 (DEF)", "지력 (INT)", "마항력 (MDEF)", "민첩성 (AGI)", "이동력 (MOV)"]
+        let statVals = [u.getEffAtk(d), u.getEffDef(d), u.getEffInt(d), u.getEffMdef(d), u.getEffAgi(d), u.getMovePoints(d)]
+        let statBase = [u.baseAtk, u.baseDef, u.baseInt, u.baseMdef, u.baseAgi, -1]
+        for i in 0..<statNames.count {
+            let colX = x + dp(24) + Float(i % 2) * (w / 2 - dp(10))
+            let rowY = sy + Float(i / 2) * dp(48) * scale
+            let valueX = colX + min(dp(200), w * 0.27)
+            let columnEnd = x + dp(24) + Float(i % 2 + 1) * (w / 2 - dp(10)) - dp(10)
+            c.drawText(statNames[i], colX, rowY, fitTextSize(c, statNames[i], sp(22) * fontScale, valueX - colX - dp(6), false),
+                       argb(UiPal.muted), false, 0)
+            let value = statBase[i] < 0 ? String(statVals[i]) : CustomUi.originalStatText(statVals[i], statBase[i])
+            c.drawText(value, valueX, rowY, fitTextSize(c, value, sp(26) * fontScale, columnEnd - valueX, true),
+                       argb(UiPal.ivory), true, 0)
+        }
+
+        let ey = sy + dp(156) * scale
+        drawElemBar(c, x + dp(24), ey, w - dp(48), "수 (Water)", "화 (Fire)", u.getEffElem(d, 0), 0xFF42A5F5, 0xFFEF5350, scale)
+        drawElemBar(c, x + dp(24), ey + dp(52) * scale, w - dp(48), "지 (Earth)", "풍 (Wind)", u.getEffElem(d, 1), 0xFFA1887F, 0xFF66BB6A, scale)
+        drawElemBar(c, x + dp(24), ey + dp(104) * scale, w - dp(48), "암 (Dark)", "광 (Light)", u.getEffElem(d, 2), 0xFFCE93D8, 0xFFFFEE58, scale)
+    }
+
+    /// FT.EXE unit list format: total then the bonus over the base stat, e.g. "32(+ 3)", "8(+ 0)".
+    static func originalStatText(_ total: Int, _ base: Int) -> String {
+        let bonus = total - base
+        return "\(total)(" + (bonus < 0 ? "-" : "+") + String(format: "%2ld", abs(bonus)) + ")"
+    }
+
+    func drawElemBar(_ c: UiCanvas, _ x: Float, _ y: Float, _ w: Float, _ negLabel: String, _ posLabel: String, _ val: Int,
+                     _ negCol: UInt32, _ posCol: UInt32, _ scale: Float) {
+        let labelSize = sp(19) * max(0.73, scale)
+        c.drawText(negLabel, x, y + dp(22) * scale, labelSize, negCol, true, 0)
+        c.drawText(posLabel, x + w, y + dp(22) * scale, labelSize, posCol, true, 2)
+        let margin = min(dp(136), w * 0.25)
+        let bx = x + margin
+        let bw = w - margin * 2
+        c.fillRoundRect(bx, y + dp(4) * scale, bw, dp(26) * scale, dp(7), 0xFF1A2236)
+        let mid = bx + bw / 2
+        let frac = max(-1, min(1, Float(val) / 100))
+        if frac > 0 {
+            c.fillRect(mid, y + dp(6) * scale, (bw / 2) * frac, dp(22) * scale, posCol)
+        } else if frac < 0 {
+            c.fillRect(mid + (bw / 2) * frac, y + dp(6) * scale, (bw / 2) * (-frac), dp(22) * scale, negCol)
+        }
+        c.fillRoundRect(mid - dp(28), y + dp(2) * scale, dp(56), dp(30) * scale, dp(9), 0xEE0D1424)
+        c.drawText((val > 0 ? "+" : "") + String(val), mid, y + dp(23) * scale, labelSize, argb(UiPal.ivory), true, 1)
+    }
+
+    func renderSheetEquipTab(_ c: UiCanvas, _ u: Unit, _ x: Float, _ y: Float, _ w: Float, _ h: Float) {
+        let d = eng.getData()
+        let slotNames = ["무기", "방어구", "장신구 1", "장신구 2"]
+        let eqIds = [u.equipWeapon, u.equipArmor, u.equipAcc1, u.equipAcc2]
+        let rh = min(dp(52), max(dp(22), (h - dp(48)) / 8))
+        let visible = max(1, min(8, Int((h - dp(36)) / rh)))
+        let start = max(0, min(8 - visible, sheetRow - visible + 1))
+        for i in 0..<visible {
+            let row = start + i
+            let itemId = row < 4 ? eqIds[row] : u.bag[row - 4]
+            let it = d.getItem(itemId)
+            let label = (row < 4 ? "장착 · " + slotNames[row] : "소지 · 칸 \(row - 3)")
+                + "  " + (it != nil ? CustomUi.formatItemBrief(it!) : "(없음)")
+            let bagActions = row >= 4 && itemId > 0 && it != nil && u.isPlayerControlled()
+            // Blog report: grey out carried gear this character cannot equip.
+            if row >= 4, let it = it, !it.canUnitEquip(u.unitId) { nextRowTextColor = i32(0xFF8A8A8A) }
+            let btnW: Float = bagActions ? dp(76) : 0
+            let rowY = y + dp(16) + Float(i) * rh
+            drawMenuRow(c, x + dp(16), rowY, w - dp(32) - (bagActions ? btnW * 2 + dp(12) : 0), rh - dp(4), label,
+                        showsPadFocus && sheetRow == row,
+                        u.isPlayerControlled() && itemId > 0 ? { [unowned self] in self.activateSheetRow(u, row) } : nil)
+            if bagActions {
+                // FT.EXE / FT2.EXE unit dialog: "%d에 판다" and "Give to %s" work from the unit list, even in battle.
+                let bx = x + w - dp(16) - btnW * 2 - dp(6)
+                let slot = row - 4
+                drawPillButton(c, bx, rowY, btnW, rh - dp(6), "팔기", false, { [unowned self] in self.sellFromUnitBag(u, slot) })
+                drawPillButton(c, bx + btnW + dp(6), rowY, btnW, rh - dp(6), "주기", false, { [unowned self] in self.giveFromUnitBag(u, slot) })
+            }
+        }
+        if showsPadFocus && sheetRow >= 4 && u.isPlayerControlled() {
+            c.drawText("Y: 팔기 · 주기", x + w - dp(20), y + h - dp(8), sp(17), argb(UiPal.muted), false, 2)
+        }
+    }
+
+    func sellFromUnitBag(_ u: Unit, _ slot: Int) {
+        guard let it = eng.getData().getItem(u.bag[slot]) else { return }
+        openYesNo("팔기", it.name + "을(를) \(it.sellPrice())G에 팝니까?", { [unowned self] in
+            self.overlay = .unitSheet
+            if u.bag[slot] != it.id { return }
+            u.bag[slot] = 0
+            self.eng.addGold(it.sellPrice())
+            self.eng.playWav("myturn", false)
+            self.eng.showBanner(it.name + " 판매 (+\(it.sellPrice())G)", 1200)
+        }, { [unowned self] in self.overlay = .unitSheet })
+    }
+
+    func giveFromUnitBag(_ u: Unit, _ slot: Int) {
+        guard let it = eng.getData().getItem(u.bag[slot]) else { return }
+        let party = getPartyHeroes()
+        let start = max(0, party.firstIndex(where: { $0 === u }) ?? 0)
+        var k = 1
+        while k < party.count {
+            let to = party[(start + k) % party.count]
+            k += 1
+            if to === u || !to.isActive() { continue }
+            if to.addToBag(it.id) {
+                u.bag[slot] = 0
+                eng.playWav("click", false)
+                eng.showBanner(to.getDisplayName(eng.getData()) + "에게 " + it.name + "을(를) 주었다", 1400)
+                return
+            }
+        }
+        eng.playWav("cancel", false)
+        eng.showBanner("받을 수 있는 동료의 소지품 칸이 없습니다", 1400)
+    }
+
+    func renderSheetItemTab(_ c: UiCanvas, _ u: Unit, _ x: Float, _ y: Float, _ w: Float, _ h: Float) {
+        let slots = getActiveBagSlots()
+        c.drawText("공용 소비 도구 가방 (" + u.getDisplayName(eng.getData()) + "에게 사용)", x + dp(18), y + dp(34), sp(21),
+                   argb(UiPal.goldBright), true, 0)
+        if slots.isEmpty {
+            c.drawText("보유 중인 도구가 없습니다.", x + w / 2, y + h / 2, sp(23), argb(UiPal.muted), false, 1)
+            return
+        }
+        sheetRow = min(sheetRow, slots.count - 1)
+        let rh = dp(56)
+        let vis = max(1, Int((h - dp(64)) / rh))
+        let start = max(0, sheetRow - vis + 1)
+        var i = 0
+        while i < vis && start + i < slots.count {
+            let row = start + i
+            let bagIdx = slots[row]
+            let it = eng.getData().getItem(eng.bagItemIds[bagIdx])
+            var label = (it != nil ? it!.name : "아이템") + "  x\(eng.bagItemCounts[bagIdx])"
+            if let it = it, !it.desc.isEmpty { label += "  —  " + it.desc }
+            drawMenuRow(c, x + dp(16), y + dp(48) + Float(i) * rh, w - dp(32), rh - dp(6), label,
+                        showsPadFocus && sheetRow == row,
+                        u.isPlayerControlled() ? { [unowned self] in self.activateSheetRow(u, row) } : nil)
+            i += 1
+        }
+    }
+
+    func activateSheetRow(_ unit: Unit, _ row: Int) {
+        if !unit.isPlayerControlled() { return }
+        sheetRow = row
+        if sheetTab == 1 {
+            if row < 4 {
+                // Unequip stores the item in the first free slot. Keep focus on that item.
+                var freeSlot = 0
+                while freeSlot < unit.bag.count && unit.bag[freeSlot] != 0 { freeSlot += 1 }
+                if eng.unequipSlot(unit, row) { sheetRow = 4 + freeSlot }
+            } else {
+                _ = eng.equipItemFromUnitBag(unit, row - 4)
+            }
+        } else if sheetTab == 2 {
+            let slots = getActiveBagSlots()
+            if row >= slots.count { return }
+            if let blocked = eng.sheetItemBlockedReason(unit) {
+                eng.showBanner(blocked, 1500)
+                return
+            }
+            guard let result = eng.useConsumableFromSheet(unit, slots[row]) else { return }
+            eng.showBanner(unit.getDisplayName(eng.getData()) + ": " + result.note, 1500)
+        }
+    }
+
+    func renderSheetMagicTab(_ c: UiCanvas, _ u: Unit, _ x: Float, _ y: Float, _ w: Float, _ h: Float) {
+        let spells = u.getKnownMagics(eng.getData())
+        c.drawText("습득 마법 및 특수기 (\(spells.count)개)", x + dp(18), y + dp(34), sp(21), argb(UiPal.goldBright), true, 0)
+        if spells.isEmpty {
+            c.drawText("습득한 마법이 없습니다.", x + w / 2, y + h / 2, sp(23), argb(UiPal.muted), false, 1)
+            return
+        }
+        let rh = dp(56)
+        let descH = dp(96)
+        let vis = max(1, Int((h - dp(64) - descH) / rh))
+        sheetRow = max(0, min(sheetRow, spells.count - 1))
+        let start = max(0, sheetRow - vis + 1)
+        var i = 0
+        while i < vis && start + i < spells.count {
+            let m = spells[start + i]
+            let row = start + i
+            let label = "\(m.name)  [MP \(m.actualMpCost()) | 사거리 \(m.minRange)~\(max(1, m.maxRange))]"
+            drawMenuRow(c, x + dp(16), y + dp(48) + Float(i) * rh, w - dp(32), rh - dp(6), label, start + i == sheetRow, { [unowned self] in
+                self.sheetRow = row
+            })
+            i += 1
+        }
+        // The focused spell's full description (blog report: rows cut it with "…").
+        drawWrappedText(c, spells[sheetRow].desc, x + dp(20), y + h - descH + sp(20), w - dp(40), descH - dp(8), sp(19), UiPal.ivory)
+    }
+
+    func canActivateSheetRow() -> Bool {
+        if sheetUnits.isEmpty || sheetTab < 1 || sheetTab > 2 { return false }
+        let unit = sheetUnits[sheetUnitIdx]
+        if !unit.isPlayerControlled() { return false }
+        if sheetTab == 2 { return !getActiveBagSlots().isEmpty }
+        switch sheetRow {
+        case 0: return unit.equipWeapon > 0
+        case 1: return unit.equipArmor > 0
+        case 2: return unit.equipAcc1 > 0
+        case 3: return unit.equipAcc2 > 0
+        default: return unit.bag[sheetRow - 4] > 0
+        }
+    }
+
+    func handleUnitSheetAction(_ action: InputAction) {
+        if action == .minimap && sheetTab == 1 && sheetRow >= 4 && !sheetUnits.isEmpty {
+            // Pad: Y on a carried item offers the unit window's sell / give (blog report: RIGHT only changed tabs).
+            let unit = sheetUnits[sheetUnitIdx]
+            let slot = sheetRow - 4
+            if let it = eng.getData().getItem(unit.bag[slot]), unit.isPlayerControlled() {
+                let back: () -> Void = { [unowned self] in self.overlay = .unitSheet }
+                openChoice(it.name, "\(it.sellPrice())G에 팔거나 동료에게 줍니다", "팔기 (A)", { [unowned self] in
+                    back()
+                    self.sellFromUnitBag(unit, slot)
+                }, "주기", { [unowned self] in
+                    back()
+                    self.giveFromUnitBag(unit, slot)
+                }, back)
+            }
+            return
+        }
+        if action == .left || action == .right {
+            sheetTab = (sheetTab + (action == .left ? 3 : 1)) % 4
+            sheetRow = 0
+            return
+        }
+        if sheetUnits.isEmpty { return }
+        let rows = sheetTab != 0
+        if action == .prevUnit || action == .nextUnit || (!rows && (action == .up || action == .down)) {
+            let step = (action == .prevUnit || action == .up) ? -1 : 1
+            sheetUnitIdx = (sheetUnitIdx + step + sheetUnits.count) % sheetUnits.count
+            sheetRow = 0
+        } else if rows {
+            let unit = sheetUnits[sheetUnitIdx]
+            let count = sheetTab == 1 ? 8 : sheetTab == 2 ? getActiveBagSlots().count : unit.getKnownMagics(eng.getData()).count
+            if count == 0 { return }
+            sheetRow = min(sheetRow, count - 1)
+            if action == .up {
+                sheetRow = (sheetRow + count - 1) % count
+            } else if action == .down {
+                sheetRow = (sheetRow + 1) % count
+            } else if action == .confirm && sheetTab != 3 {
+                activateSheetRow(unit, sheetRow)
+            }
+        }
+    }
+
+    // MARK: - minimap
+
+    func renderMinimap(_ c: UiCanvas) {
+        guard let m = eng.currentMap else {
+            closeAllOverlays()
+            return
+        }
+        let mw = modalWidth(660, 36)
+        let mh = min(Float(screenH) - dp(28), dp(660))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        drawModalFrame(c, mx, my, mw, mh, showsPadFocus ? "전체 지도 · 방향키로 위치 선택" : "전체 지도 · 터치/클릭하여 카메라 이동")
+
+        let mapBox = min(mw - dp(40), mh - dp(104))
+        let ox = mx + (mw - mapBox) / 2
+        let oy = my + dp(78)
+        let cell = mapBox / Float(max(1, m.gridSize))
+
+        for gy in 0..<m.gridSize {
+            for gx in 0..<m.gridSize {
+                guard let t = m.getTile(gx, gy), t.blockA == 0 else { continue }
+                let col: UInt32 = t.blockB != 0 ? 0xFF3A4458 : (t.terrain == 7 ? 0xFF285C8A : UInt32(truncatingIfNeeded: 0xFF2E5640 + min(40, t.height * 6)))
+                c.fillRect(ox + Float(gx) * cell, oy + Float(gy) * cell, max(2, cell), max(2, cell), col)
+            }
+        }
+        for u in eng.units {
+            guard let u = u, u.isActive(), u.visible, u.isAlive() else { continue }
+            let col: UInt32 = u.isPlayerControlled() ? 0xFF4CA6FF : (u.isEnemy() ? 0xFFFF5252 : 0xFFFFD54F)
+            let preview = eng.getPlayerMovePreview(u)
+            let x = preview?.x ?? u.mapX
+            let y = preview?.y ?? u.mapY
+            c.fillCircle(ox + (Float(x) + 0.5) * cell, oy + (Float(y) + 0.5) * cell, max(5, cell * 0.5), col)
+        }
+
+        if showsPadFocus {
+            let mark = max(4, cell)
+            let cx = ox + (Float(minimapX) + 0.5) * cell
+            let cy = oy + (Float(minimapY) + 0.5) * cell
+            c.strokeRoundRect(cx - mark / 2, cy - mark / 2, mark, mark, 1, 2, argb(UiPal.goldBright))
+        }
+        hitBoxes.append(HitBox(ox, oy, mapBox, mapBox, "minimap", { [unowned self] in
+            self.minimapX = self.clampMapCoordinate(Int((self.lastPtrX - ox) / cell))
+            self.minimapY = self.clampMapCoordinate(Int((self.lastPtrY - oy) / cell))
+            self.confirmMinimapPosition()
+        }))
+    }
+
+    func clampMapCoordinate(_ value: Int) -> Int {
+        max(0, min((eng.currentMap?.gridSize ?? 1) - 1, value))
+    }
+
+    func confirmMinimapPosition() {
+        eng.cursorX = minimapX
+        eng.cursorY = minimapY
+        eng.centerCameraOnTile(minimapX, minimapY)
+        eng.updateForecastForCursor()
+        eng.updateAoePreviewForCursor()
+        closeAllOverlays()
+    }
+
+    func handleMinimapAction(_ action: InputAction) {
+        if eng.currentMap == nil {
+            closeAllOverlays()
+            return
+        }
+        switch action {
+        case .up: minimapY = clampMapCoordinate(minimapY - 1)
+        case .down: minimapY = clampMapCoordinate(minimapY + 1)
+        case .left: minimapX = clampMapCoordinate(minimapX - 1)
+        case .right: minimapX = clampMapCoordinate(minimapX + 1)
+        case .confirm: confirmMinimapPosition()
+        default: break
+        }
+    }
+
+    // MARK: - save / load
+
+    /// Java `Integer.parseInt(ts.substring(a, b))`; nil on NumberFormatException.
+    private func tsInt(_ ts: String, _ a: Int, _ b: Int) -> Int? {
+        let chars = Array(ts)
+        guard b <= chars.count else { return nil }
+        var s = String(chars[a..<b])
+        if s.hasPrefix("+") { s.removeFirst() }
+        return Int(s)
+    }
+
+    /// FT.EXE 0x4306e8: "%2d: Stage%2d - Turn%3d  %s" + "%2d/%2d %2d:%2d", or "%2d: Blank".
+    func originalFt1SaveRow(_ slot: Int, _ info: SaveData.SlotInfo?) -> String {
+        guard let info = info, info.exists else { return String(format: "%2ld: Blank", slot + 1) }
+        var title = eng.data == nil ? "" : eng.getData().getStageTitle(info.stageId)
+        if let r = title.range(of: ": ") { title = String(title[r.upperBound...]) }
+        var row = String(format: "%2ld: Stage%2ld - Turn%3ld  ", slot + 1, info.stageId, min(999, info.turn)) + title
+        let ts = info.timestamp
+        if ts.count >= 16, let mo = tsInt(ts, 5, 7), let dy = tsInt(ts, 8, 10), let hr = tsInt(ts, 11, 13), let mn = tsInt(ts, 14, 16) {
+            row += String(format: "   %2ld/%2ld %2ld:%2ld", mo, dy, hr, mn)
+        }
+        return row
+    }
+
+    /// FT2.EXE 0x4214eb: "%2d: %2d일째  Turn%-3d %s" (town saves: "%2d: %2d일째  어트랙터  %s") + "%2d/%2d %2d:%02d".
+    func originalFt2SaveRow(_ slot: Int, _ info: SaveData.SlotInfo) -> String {
+        let town = info.turn > 32768            // header +0x26 is negative outside battle
+        let comment = info.comment
+        var row = town
+            ? String(format: "%2ld: %2ld일째  어트랙터  ", slot + 1, info.stageId) + comment
+            : String(format: "%2ld: %2ld일째  Turn%-3ld ", slot + 1, info.stageId, min(999, info.turn)) + comment
+        let ts = info.timestamp
+        if ts.count >= 16, let mo = tsInt(ts, 5, 7), let dy = tsInt(ts, 8, 10), let hr = tsInt(ts, 11, 13), let mn = tsInt(ts, 14, 16) {
+            row += String(format: "   %2ld/%2ld %2ld:%02ld", mo, dy, hr, mn)
+        }
+        return row
+    }
+
+    func renderSaveLoad(_ c: UiCanvas) {
+        if saveSlots == nil { saveSlots = eng.listSaveSlots() }
+        let slots = saveSlots ?? []
+        let mw = modalWidth(940, 28)
+        let mh = min(Float(screenH) - dp(28), dp(670))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        let original = eng.config.originalUi
+        drawModalFrame(c, mx, my, mw, mh, original ? "데이터 선택" : (saveMode ? "게임 저장 (PC SAVE00~31.DAT 호환)" : "게임 불러오기"))
+        if original {
+            // FT.EXE 0x453e9c.. / FT2.EXE 0x451df9, 0x4481a0: the dialog's prompt line.
+            let prompt = eng.isFt2()
+                ? (saveMode ? "세이브할 장소를 지정해 주십시오" : "로드할 데이터를 지정해 주십시오")
+                : (saveMode ? "저장할 장소를 지정하십시오" : "불러올 데이터를 지정하십시오")
+            c.drawText(prompt, mx + dp(24), my + dp(92), sp(20), argb(UiPal.ivory), false, 0)
+        }
+        let listTop = my + dp(76) + (original ? dp(34) : 0)
+
+        let rowH = dp(60)
+        let vis = max(1, Int((mh - dp(136) - (original ? dp(34) : 0)) / rowH))
+        clampScroll(SaveData.MAX_SLOTS, vis)
+
+        var i = 0
+        while i < vis && scrollOffset + i < SaveData.MAX_SLOTS {
+            let slot = scrollOffset + i
+            let info: SaveData.SlotInfo? = slot < slots.count ? slots[slot] : nil
+            let exists = info?.exists ?? false
+            let ry = listTop + Float(i) * rowH
+            let label: String
+            if original && !eng.isFt2() {
+                label = originalFt1SaveRow(slot, info)
+            } else if original && !exists {
+                label = String(format: "%2ld: 비어있음", slot + 1)            // FT2.EXE 0x448188
+            } else if original, let info = info {
+                label = originalFt2SaveRow(slot, info)
+            } else if exists, let info = info {
+                let st = !info.comment.isEmpty ? info.comment : (eng.data != nil ? eng.getData().getStageTitle(info.stageId) : "Stage \(info.stageId)")
+                label = String(format: "슬롯 %02ld | ", slot + 1) + CustomUi.truncate(st, 14) + " (턴\(info.turn), \(info.gold)G) " + info.timestamp
+            } else {
+                label = String(format: "슬롯 %02ld | — 비어 있음 —", slot + 1)
+            }
+            let rowW = exists ? (mw - dp(136)) : (mw - dp(36))
+            drawMenuRow(c, mx + dp(18), ry, rowW, rowH - dp(8), label, focusIdx == slot, { [unowned self] in
+                self.focusIdx = slot
+                if self.saveMode {
+                    self.requestSaveSlot(slot)
+                } else if exists {
+                    _ = self.eng.loadGame(slot)
+                }
+            })
+            if exists {
+                drawPillButton(c, mx + mw - dp(108), ry + dp(4), dp(90), rowH - dp(16), "삭제", false, { [unowned self] in
+                    _ = self.eng.deleteSaveSlot(slot)
+                    self.saveSlots = self.eng.listSaveSlots()
+                })
+            }
+            i += 1
+        }
+        drawScrollFooter(c, mx, my + mh - dp(50), mw, SaveData.MAX_SLOTS, vis)
+    }
+
+    /// Saving over a used slot asks FT.EXE "덮어써도 됩니까？" / FT2.EXE "덮어 써도 좋습니까?" first.
+    func requestSaveSlot(_ slot: Int) {
+        let info: SaveData.SlotInfo? = (saveSlots != nil && slot >= 0 && slot < saveSlots!.count) ? saveSlots![slot] : nil
+        let save: () -> Void = { [unowned self] in
+            self.overlay = .saveLoad
+            self.focusIdx = slot
+            _ = self.eng.saveGame(slot)
+            self.saveSlots = self.eng.listSaveSlots()
+        }
+        guard let existing = info, existing.exists else {
+            save()
+            return
+        }
+        openYesNo("저장", eng.isFt2() ? "덮어 써도 좋습니까?" : "덮어써도 됩니까？", save, { [unowned self] in
+            self.overlay = .saveLoad
+            self.focusIdx = slot
+        })
+    }
+
+    func confirmDeleteSave() {
+        if saveSlots == nil { saveSlots = eng.listSaveSlots() }
+        let slot = focusIdx
+        guard let slots = saveSlots, slot >= 0, slot < slots.count, slots[slot].exists else { return }
+        let back: () -> Void = { [unowned self] in
+            self.openSaveLoad(self.saveMode)
+            self.focusIdx = slot
+        }
+        openYesNo("저장 슬롯 삭제", "슬롯 \(slot + 1)을 삭제하시겠습니까?", { [unowned self] in
+            _ = self.eng.deleteSaveSlot(slot)
+            back()
+        }, back)
+        focusIdx = 1
+    }
+
+    // MARK: - settings helpers shared with the system menu
+
+    func setControlMode(_ virtualPad: Bool) {
+        if eng.config.virtualGamepadEnabled == virtualPad { return }
+        eng.config.virtualGamepadEnabled = virtualPad
+        eng.clearHeldInputs()
+        eng.config.save(eng.platform)
+    }
+}

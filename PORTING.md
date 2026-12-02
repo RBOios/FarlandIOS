@@ -29,6 +29,8 @@ Source of truth: the decompiled `com.ftport` Java (jadx output). Each Swift file
 | 4c-8 | `engine/GameEngine` drop 7: sfx lookup/playback, unit animation sfx clock, sprite + face caches | `Engine/GameEngine+Assets.swift` | compiled (CI) |
 | 4c-9, 4c-10 | `engine/GameEngine` drops 8-9: cheats, `update`/`render` frame loop, input (`onActionDown`/pointer/hover) | `Engine/GameEngine+Frame.swift`, `GameEngine+Input.swift` | compiled (CI) — **GameEngine is fully ported (0 Java methods left)** |
 | 4d | App target (XcodeGen `project.yml`), `build-ipa` workflow, on-device self-check | `App/*`, `project.yml`, `.github/workflows/build-ipa.yml`, `INSTALL.md` | written, not built yet |
+| 5b-2 | `ui/CustomUi` battle HUD, action menu, pickers, forecast, hints, original unit window, town HUD + menu | `UI/CustomUi+Battle.swift`, `CustomUi.swift` | written, not compiled |
+| 5b-3 | unit sheet, shop, settings, system menu, save/load, minimap, exp distribution, cheat menu | | next |
 | 5 | `ui/CustomUi` (5.5k lines), iOS `AudioBridge`/`PlatformBridge`, touch + game-controller input, document pickers, SwiftUI shell | | next |
 
 ## Conventions
@@ -388,3 +390,39 @@ smali diff v1.0.66 -> v1.0.75 of the whole renderer: only `renderBattlefield` (a
 * Not ported on purpose: `drawUnitShadow(..., Boolean)` overloads are dead code in v1.0.75 (never called).
 * Tests: `RendererBattlefieldTests` (no-map frame, knocked-out predicate, fade). Real-map / sprite drawing needs `FT1_ZIP` + a device (Diagnostics).
 * Still pending: CustomUi (5b: menus, dialogs, HUD, `showNotice`), gamepad, audio / picker polish.
+
+## Step 5b-2: battle HUD, action menu, pickers, town HUD/menu (APK v1.0.75) — `UI/CustomUi+Battle.swift`
+Ported: `renderBattleHud`, `renderBattleSubUi` (action menu, magic picker, item picker, forecast card, hint banners incl. the
+FT.EXE-style prompts), `renderOriginalUnitWindow` + `originalUnitWindowUnit`, `drawProportionalPortrait`, `renderTownHud`,
+`renderTownMenu`, `battleActionEnabled` / `moveBattleActionFocus` / `executeBattleAction`, `getActiveBagSlots`, and the battle
+part of `handleMenuAction` / `menuSelection` / `isMenuConfirmation` (+ town-menu keys, `openActionMenu` / `openMagicPicker` /
+`openItemPicker` / `openTownMenu`). `CustomUi.swift` got the new fields and the `render()` dispatch.
+
+**Reference check.** The port was written from the v1.0.75 decompile and then compared line by line with the original Java
+source (`latest_source.zip`, `src/java/com/ftport/core/ui/CustomUi.java`): layout numbers, texts and logic agree, and every ARGB
+constant was checked mechanically (decimal Int32 in Swift == hex literal in the source). jadx traps found on the way:
+* `drawProportionalPortrait`: aspect ratio is a **float** division (smali `div-float`); jadx printed it like an int division.
+* `cancelBattleSub` (5b-0 / PlayerTurn): jadx printed an empty `if`; smali has `return`. `$SwitchMap` numbers: 9 = ACTION_MENU.
+* jadx names such as `Unit.STATUS_SILENCE /* 6 */` in `switch` labels are just the numbers 0..8 (menu indexes / overlay ordinals).
+
+**Tip for the remaining 5b-3 work:** `latest_source.zip` is the real source (3.4k-line CustomUi with comments, no jadx artefacts).
+Prefer it over the decompile whenever both exist; its `renderVirtualGamepad` equivalent lives in `ftorig/VirtualPadOverlay.java`.
+
+Not drawn yet (still the 5b-1 "UI 미구현" stubs): system menu, unit sheet (`openUnitSheetFor` / `sheetTab` is already set), minimap,
+save/load, shop, exp distribution, settings, cheat menu. These are the HUD / action-menu buttons "메뉴", "치트", "저장", "지도",
+"유닛", "장비", "스테이터스".
+
+Tests: `CustomUiBattleTests` (18 tests: action rules, focus wrap, taps, keys, pickers, hints, forecast, HUD settings, portrait
+ratio, town HUD + menu). Not compiled here; run the CI.
+
+## Step 5b-3: system menu, unit sheet, minimap, save/load, shop, exp distribution, settings, cheats (APK v1.0.75)
+Ported from the real source (`latest_source.zip`, `CustomUi.java` 1313-2325, 2692-3075), files `UI/CustomUi+Sheets.swift` and `UI/CustomUi+Menus.swift`;
+`CustomUi.swift` got the state fields, `open*` implementations (the 5b-1 "UI 미구현" banner is gone), render dispatch, the shop drag-scroll in the pointer
+handlers and the 5b-3 branches of `menuSelection` / `isMenuConfirmation` / `handleMenuAction` / `executeFocusedOverlayItem`.
+Notes:
+* Settings has 23 rows but `overlayItemCount()` stays 25 as in the Java (`SETTINGS_COUNT`): pad focus can reach two empty rows, exactly like the original.
+* `toggleSetting`: rows 4 (haptic) and 5 (window style) are special; every later row maps to `idx - 2` into the old switch.
+* `UNIT_LIST` closes the unit sheet; shop `CANCEL` asks first; exp distribution `CANCEL` commits.
+* Save row strings use `String(format:)` with `%2ld` etc. (same padding as Java `%2d`); town saves are `turn > 32768`.
+* Colors written as `0xAARRGGBB` literals are UInt32 (canvas) or `i32(...)` (Int32 widget parameters).
+* Tests: `CustomUiMenuTests` (stat text, item brief, sheet keys, save rows, shop sell entries / buy rules, exp math, settings toggles, cheats). Not compiled here.

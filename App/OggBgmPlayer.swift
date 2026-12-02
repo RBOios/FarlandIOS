@@ -5,8 +5,10 @@
 // * Looping: SFBAudioEngine reports `audioPlayerEndOfAudio(_:)` when a track has finished rendering; we start the same file again
 //   (Java's MediaPlayer used `setLooping(true)`). The restart is hopped onto IosAudio's serial queue so it never runs inside the
 //   player's own callback (the library documents re-entrancy limits for some callbacks).
-// * Not supported here: BGM volume. `IosAudio.setBgmVolume` (used by the engine's BGM fades) only affects mp3 tracks; an ogg track
-//   plays at the player's default volume.
+// * Volume: `AudioPlayer.setVolume` is macOS-only (kHALOutputParam_Volume), so the BGM fades drive the player's
+//   `mainMixerNode.outputVolume` instead (iOS-safe, same effect for a single music stream).
+// * Interruptions (phone call, Siri): SFBAudioEngine pauses and resumes by itself as long as the AVAudioSession is active
+//   (IosAudio activates it); `resumeIfStopped()` only covers the case where the track ended while we were suspended.
 // * Threading: every method except the delegate callback must be called on IosAudio's `queue`.
 
 import Foundation
@@ -38,6 +40,16 @@ final class OggBgmPlayer: NSObject, AudioPlayer.Delegate {
             self.url = nil
             return false
         }
+    }
+
+    func setVolume(_ volume: Float) {
+        player.mainMixerNode.outputVolume = max(0, min(1, volume))
+    }
+
+    /// Called when the app becomes active again: restart the loop if it silently stopped (e.g. session reset).
+    func resumeIfStopped() {
+        guard let url = url, player.isStopped else { return }
+        do { try player.play(url) } catch { self.url = nil }
     }
 
     func stop() {

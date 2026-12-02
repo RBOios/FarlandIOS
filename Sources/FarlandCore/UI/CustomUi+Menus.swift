@@ -1,0 +1,529 @@
+// CustomUi step 5b-3b — shop, FT2 exp distribution, settings, cheat menu.
+// Port of CustomUi.java (real source, `latest_source.zip`) lines 1821-2150 (shop, exp), 2152-2322 (settings, cheats).
+
+import Foundation
+
+extension CustomUi {
+    static let hapticSetting = 4
+    static let windowStyleSetting = 5
+
+    // MARK: - shop
+
+    func renderShop(_ c: UiCanvas) {
+        guard eng.data != nil else {
+            closeShop()
+            return
+        }
+        let d = eng.getData()
+        let mw = modalWidth(1080, 28)
+        let mh = min(Float(screenH) - dp(28), dp(660))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        // Window titles: FT1 "상점" (capture 25), FT2 "물품목록" (FT2 capture 11).
+        drawModalFrame(c, mx, my, mw, mh, (eng.isFt2() ? "물품목록" : "상점") + "   |   소지금: \(eng.gold) Gold",
+                       closeAction: { [unowned self] in self.requestCloseShop() })
+
+        drawPillButton(c, mx + dp(20), my + dp(74), dp(190), dp(48), "사기 (Buy)", !shopSellTab, { [unowned self] in
+            self.shopSellTab = false; self.shopSelectedRow = 0; self.scrollOffset = 0; self.shopQty = 1
+        }, false, .navigate)
+        drawPillButton(c, mx + dp(224), my + dp(74), dp(190), dp(48), "팔기 (Sell)", shopSellTab, { [unowned self] in
+            self.shopSellTab = true; self.shopSelectedRow = 0; self.scrollOffset = 0; self.shopQty = 1
+        }, false, .navigate)
+
+        let listY = my + dp(134)
+        let listW = mw * 0.54
+        let listH = mh - dp(198)
+        shopListLeft = mx + dp(18)
+        shopListTop = listY
+        shopListRight = shopListLeft + listW
+        shopListBottom = listY + listH
+        drawSimpleBox(c, mx + dp(18), listY, listW, listH, i32(0xDD0C1426), UiPal.rowBorder)
+
+        let rowH = dp(58)
+        let vis = max(1, Int((listH - dp(16)) / rowH))
+        let slots = shopSellTab ? getShopSellEntries() : shopItemIds
+        shopSelectedRow = min(shopSelectedRow, max(0, slots.count - 1))
+        clampScroll(shopSelectedRow, slots.count, vis)
+        let start = scrollOffset
+        drawScrollFooter(c, mx, my + mh - dp(50), mw, slots.count, vis, { [unowned self] pageStart in
+            self.shopSelectedRow = pageStart
+            self.shopQty = 1
+        })
+
+        let party = getPartyHeroes()
+        shopRecipientIdx = max(0, min(party.count - 1, shopRecipientIdx))
+
+        if !shopSellTab {
+            var i = 0
+            while i < vis && start + i < shopItemIds.count {
+                let idx = start + i
+                i += 1
+                guard let it = d.getItem(shopItemIds[idx]) else { continue }
+                let row = "\(it.name)  —  \(it.price) G"
+                drawMenuRow(c, mx + dp(24), listY + dp(10) + Float(i - 1) * rowH, listW - dp(12), rowH - dp(6), row, shopSelectedRow == idx, { [unowned self] in
+                    self.shopSelectedRow = idx; self.shopQty = 1
+                }, .navigate)
+            }
+
+            let rx = mx + listW + dp(28)
+            let rw = mw - listW - dp(46)
+            drawSimpleBox(c, rx, listY, rw, listH, i32(0xDD0F182D), UiPal.rowBorder)
+            if shopSelectedRow >= 0 && shopSelectedRow < shopItemIds.count, let it = d.getItem(shopItemIds[shopSelectedRow]) {
+                let detail = min(1, listH / dp(390))
+                let detailFont = max(0.78, detail)
+                let gap = dp(6)
+                let controlW = (rw - dp(40) - gap * 2) / 3
+                let controlH = min(dp(46), listH * 0.14)
+                c.drawText(it.name, rx + dp(20), listY + dp(44) * detail, sp(27) * detailFont, argb(UiPal.goldBright), true, 0)
+                let textWidth = rw - dp(36)
+                let recipient: Unit? = party.isEmpty ? nil : party[shopRecipientIdx]
+                // Original wording (FT1 capture 26 "약초은 0개 가지고 있습니다", FT2.EXE "%s(은)는%d개 가지고 있습니다.").
+                let owned = countShopItem(it, recipient)
+                let price = "\(it.price)G  ·  " + (eng.isFt2() ? it.name + "(은)는\(owned)개 가지고 있습니다."
+                                                    : it.name + "은 \(owned)개 가지고 있습니다")
+                c.drawText(price, rx + dp(20), listY + dp(82) * detail,
+                           fitTextSize(c, price, sp(22) * detailFont, textWidth, false), argb(UiPal.ivory), false, 0)
+                let stats = CustomUi.formatItemBrief(it)
+                c.drawText(stats, rx + dp(20), listY + dp(120) * detail,
+                           fitTextSize(c, stats, sp(21) * detailFont, textWidth, true), UiColor.accent, true, 0)
+                drawItemDescription(c, it.desc, rx + dp(20), listY + dp(158) * detail, textWidth, sp(19) * detailFont)
+
+                if it.category == GameData.ItemDef.CAT_CONSUMABLE {
+                    c.drawText("수량: \(shopQty) (합계 \(it.price * shopQty)G)", rx + dp(20), listY + dp(224) * detail,
+                               sp(22) * detailFont, argb(UiPal.ivory), true, 0)
+                    drawPillButton(c, rx + dp(20), listY + dp(244) * detail, controlW, controlH, "-1", false, { [unowned self] in
+                        self.shopQty = max(1, self.shopQty - 1)
+                    })
+                    drawPillButton(c, rx + dp(20) + controlW + gap, listY + dp(244) * detail, controlW, controlH, "+1", false, { [unowned self] in
+                        self.shopQty = min(20, self.shopQty + 1)
+                    })
+                    drawPillButton(c, rx + dp(20) + 2 * (controlW + gap), listY + dp(244) * detail, controlW, controlH, "+5", false, { [unowned self] in
+                        self.shopQty = min(20, self.shopQty + 5)
+                    })
+                } else if let recipient = recipient {
+                    let canEq = it.canUnitEquip(recipient.unitId)
+                    c.drawText("수령: " + recipient.getDisplayName(d) + (canEq ? " (가능)" : " (불가)"),
+                               rx + dp(20), listY + dp(224) * detail, sp(21) * detailFont, canEq ? argb(UiPal.hpGreen) : argb(UiPal.muted), true, 0)
+                    drawPillButton(c, rx + dp(20), listY + dp(244) * detail, controlW, controlH, "◀ 이전", false, { [unowned self] in
+                        self.shopRecipientIdx = (self.shopRecipientIdx - 1 + party.count) % party.count
+                    })
+                    drawPillButton(c, rx + dp(20) + controlW + gap, listY + dp(244) * detail, controlW, controlH, "다음 ▶", false, { [unowned self] in
+                        self.shopRecipientIdx = (self.shopRecipientIdx + 1) % party.count
+                    })
+                }
+
+                let cost = it.price * (it.category == GameData.ItemDef.CAT_CONSUMABLE ? shopQty : 1)
+                let afford = eng.gold >= cost
+                let buyHeight = min(dp(64), listH * 0.17)
+                drawButton(c, rx + dp(20), listY + listH - buyHeight - dp(8), rw - dp(40), buyHeight,
+                           afford ? "구입하기 (\(cost) G)" : "소지금 부족", afford, { [unowned self] in
+                    self.buyShopItem(it, party)
+                })
+            }
+        } else {
+            var i = 0
+            while i < vis && start + i < slots.count {
+                let rowIndex = start + i
+                let entry = slots[rowIndex]
+                i += 1
+                guard let it = d.getItem(sellEntryItem(entry)) else { continue }
+                let row: String
+                if entry < 1000 {
+                    row = "\(it.name) x\(eng.bagItemCounts[entry]) (판매 \(it.sellPrice())G)"
+                } else {
+                    let owner = eng.units[(entry - 1000) / 4]?.getDisplayName(d) ?? ""
+                    row = "\(it.name) · \(owner) (판매 \(it.sellPrice())G)"
+                }
+                drawMenuRow(c, mx + dp(24), listY + dp(10) + Float(i - 1) * rowH, listW - dp(12), rowH - dp(6), row,
+                            showsPadFocus && shopSelectedRow == rowIndex, { [unowned self] in
+                    self.sellShopItem(entry, it)
+                })
+            }
+            if slots.isEmpty {
+                c.drawText("판매할 물건이 없습니다.", mx + dp(34), listY + dp(54), sp(22), argb(UiPal.muted), false, 0)
+            }
+        }
+    }
+
+    func countShopItem(_ item: GameData.ItemDef, _ recipient: Unit?) -> Int {
+        var count = 0
+        if item.category == GameData.ItemDef.CAT_CONSUMABLE {
+            for i in 0..<eng.bagItemIds.count where eng.bagItemIds[i] == item.id { count += eng.bagItemCounts[i] }
+        } else if let r = recipient {
+            for id in r.bag where id == item.id { count += 1 }
+            if r.equipWeapon == item.id { count += 1 }
+            if r.equipArmor == item.id { count += 1 }
+            if r.equipAcc1 == item.id { count += 1 }
+            if r.equipAcc2 == item.id { count += 1 }
+        }
+        return count
+    }
+
+    func handleShopAction(_ action: InputAction) {
+        if action == .minimap {
+            shopSellTab.toggle()
+            shopSelectedRow = 0
+            scrollOffset = 0
+            shopQty = 1
+            return
+        }
+        let slots = shopSellTab ? getShopSellEntries() : shopItemIds
+        if slots.isEmpty || eng.data == nil { return }
+        shopSelectedRow = min(shopSelectedRow, slots.count - 1)
+        if action == .up || action == .down {
+            shopSelectedRow = (shopSelectedRow + slots.count + (action == .up ? -1 : 1)) % slots.count
+            shopQty = 1
+            return
+        }
+        let selected = slots[shopSelectedRow]
+        guard let item = eng.getData().getItem(shopSellTab ? sellEntryItem(selected) : selected) else { return }
+        if shopSellTab {
+            if action == .confirm { sellShopItem(selected, item) }
+            return
+        }
+        let party = getPartyHeroes()
+        if action == .confirm {
+            buyShopItem(item, party)
+        } else if action == .left || action == .right {
+            let step = action == .left ? -1 : 1
+            if item.category == GameData.ItemDef.CAT_CONSUMABLE {
+                shopQty = max(1, min(20, shopQty + step))
+            } else if !party.isEmpty {
+                shopRecipientIdx = (shopRecipientIdx + party.count + step) % party.count
+            }
+        }
+    }
+
+    func buyShopItem(_ item: GameData.ItemDef, _ party: [Unit]) {
+        let consumable = item.category == GameData.ItemDef.CAT_CONSUMABLE
+        let cost = item.price * (consumable ? shopQty : 1)
+        if eng.gold < cost { return }
+        let ok = consumable ? eng.giveItemToParty(item.id, shopQty)
+                            : (!party.isEmpty && party[min(shopRecipientIdx, party.count - 1)].addToBag(item.id))
+        if ok {
+            eng.addGold(-cost)
+            eng.playWav("myturn", false)
+            eng.showBanner(item.name + " 구입 완료!", 1400)
+        } else {
+            eng.showBanner("소지품 칸이 부족합니다!", 1400)
+        }
+    }
+
+    /// Shop sell list: party consumables (bag index) and each hero's carried gear (1000 + slot*4 + bag slot).
+    func getShopSellEntries() -> [Int] {
+        var list = getActiveBagSlots()
+        for i in 0..<10 {
+            guard let u = eng.units[i], u.isPlayerControlled(), u.isActive() else { continue }
+            var b = 0
+            while b < u.bag.count && b < 4 {
+                if u.bag[b] > 0 { list.append(1000 + i * 4 + b) }
+                b += 1
+            }
+        }
+        return list
+    }
+
+    func sellEntryItem(_ entry: Int) -> Int {
+        if entry < 1000 { return eng.bagItemIds[entry] }
+        guard let u = eng.units[(entry - 1000) / 4] else { return 0 }
+        return u.bag[(entry - 1000) % 4]
+    }
+
+    func sellShopItem(_ entry: Int, _ item: GameData.ItemDef) {
+        if entry >= 1000 {
+            guard let u = eng.units[(entry - 1000) / 4] else { return }
+            let b = (entry - 1000) % 4
+            if u.bag[b] != item.id { return }
+            u.bag[b] = 0
+            eng.addGold(item.sellPrice())
+            eng.playWav("myturn", false)
+            eng.showBanner(item.name + " 판매 (+\(item.sellPrice())G)", 1200)
+            return
+        }
+        eng.consumePartyBagSlot(entry)
+        eng.addGold(item.sellPrice())
+        eng.playWav("myturn", false)
+        eng.showBanner(item.name + " 판매 (+\(item.sellPrice())G)", 1200)
+    }
+
+    /// FT.EXE "상점을 나갑니까?" / FT2.EXE "가게를 나갑니까?" before leaving.
+    func requestCloseShop() {
+        openYesNo("상점", eng.isFt2() ? "가게를 나갑니까?" : "상점을 나갑니까?", { [unowned self] in self.closeShop() },
+                  { [unowned self] in self.overlay = .shop })
+    }
+
+    func closeShop() {
+        closeAllOverlays()
+        eng.eventVm.onShopClosed()
+    }
+
+    // MARK: - FT2 exp distribution
+
+    func renderExpDistribution(_ c: UiCanvas) {
+        let mw = modalWidth(960, 28)
+        let mh = min(Float(screenH) - dp(28), dp(640))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        drawModalFrame(c, mx, my, mw, mh, "경험치 배분   |   남은 EXP: \(expPoolRemain) / \(expPoolTotal)", closeAction: nil)
+
+        let labels = ["-10", "-1", "+1", "+10", "ALL"]
+        let rh = min(dp(64), max(dp(36), (mh - dp(160)) / Float(max(1, expParty.count))))
+        let vis = max(1, Int((mh - dp(160) + 1) / rh))
+        clampScroll(expParty.count, vis)
+        var i = 0
+        while i < vis && scrollOffset + i < expParty.count {
+            let idx = scrollOffset + i
+            let u = expParty[idx]
+            let ry = my + dp(76) + Float(i) * rh
+            let focused = showsPadFocus && focusIdx == idx
+            let bx = mx + mw * 0.43
+            let gap = dp(5)
+            let bw = (mx + mw - dp(18) - bx - gap * 4) / 5
+            let textSize = min(sp(20), rh * 0.32)
+            c.drawText(u.getDisplayName(eng.getData()) + " Lv.\(u.level)", mx + dp(24), ry + rh * 0.38, textSize, argb(UiPal.ivory), true, 0)
+            c.drawText("+\(expAlloc[idx]) EXP", mx + dp(24), ry + rh * 0.75, textSize, argb(UiPal.goldBright), true, 0)
+            for j in 0..<labels.count {
+                drawPillButton(c, bx + Float(j) * (bw + gap), ry + dp(3), bw, min(dp(48), rh - dp(6)), labels[j],
+                               focused && expColumn == j, { [unowned self] in self.applyExpAction(idx, j) }, true)
+            }
+            i += 1
+        }
+
+        let by = my + mh - dp(72)
+        let bw = min(dp(220), (mw - dp(54)) / 2)
+        drawButton(c, mx + dp(18), by, bw, dp(54), "균등 배분", false, { [unowned self] in self.splitExpEvenly() })
+        drawButton(c, mx + mw - dp(18) - bw, by, bw, dp(54), "배분 확정 ✓", true, { [unowned self] in self.commitExpDistribution() })
+        if vis < expParty.count && mw >= dp(390) {
+            let center = mx + mw / 2
+            let navWidth = min(dp(54), (mw - bw * 2 - dp(54)) / 2)
+            drawPillButton(c, center - navWidth - dp(2), by, navWidth, dp(54), "▲", false, { [unowned self] in self.handleExpAction(.up) })
+            drawPillButton(c, center + dp(2), by, navWidth, dp(54), "▼", false, { [unowned self] in self.handleExpAction(.down) })
+        }
+    }
+
+    func handleExpAction(_ action: InputAction) {
+        let count = expParty.count
+        if count == 0 { return }
+        switch action {
+        case .up: focusIdx = (focusIdx + count - 1) % count
+        case .down: focusIdx = (focusIdx + 1) % count
+        case .left: expColumn = (expColumn + 4) % 5
+        case .right: expColumn = (expColumn + 1) % 5
+        case .confirm: applyExpAction(focusIdx, expColumn)
+        case .minimap: splitExpEvenly()
+        default: break
+        }
+    }
+
+    func applyExpAction(_ row: Int, _ column: Int) {
+        let amounts = [-10, -1, 1, 10, expPoolRemain]
+        focusIdx = row
+        expColumn = column
+        adjustExp(row, amounts[column])
+    }
+
+    func splitExpEvenly() {
+        if expParty.isEmpty { return }
+        let each = expPoolTotal / expParty.count
+        let remainder = expPoolTotal % expParty.count
+        for i in 0..<expParty.count { expAlloc[i] = each + (i == 0 ? remainder : 0) }
+        expPoolRemain = 0
+    }
+
+    func adjustExp(_ idx: Int, _ delta: Int) {
+        if delta > 0 {
+            let give = min(delta, expPoolRemain)
+            expAlloc[idx] += give
+            expPoolRemain -= give
+        } else {
+            let take = min(-delta, expAlloc[idx])
+            expAlloc[idx] -= take
+            expPoolRemain += take
+        }
+    }
+
+    func commitExpDistribution() {
+        for i in 0..<expParty.count where expAlloc[i] > 0 {
+            _ = eng.combat.awardExpAndLevelUp(eng.getData(), expParty[i], expAlloc[i])
+        }
+        eng.playWav("levelup", false)
+        closeAllOverlays()
+        eng.eventVm.onExpDistClosed()
+    }
+
+    // MARK: - settings
+
+    func renderSettings(_ c: UiCanvas) {
+        let mw = modalWidth(860, 28)
+        let mh = min(Float(screenH) - dp(24), dp(670))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        drawModalFrame(c, mx, my, mw, mh, "환경 설정")
+
+        let cfg = eng.config
+        let zoomLabels = ["4:3 맞춤", "전체 채우기", "1.25x 확대"]
+        func onOff(_ b: Bool) -> String { b ? "ON" : "OFF" }
+        func shown(_ b: Bool) -> String { b ? "표시" : "숨김" }
+        let rows: [String] = [
+            "화면 선명도 (필터): " + cfg.getPixelFilterName(),
+            "배속 고정 (상시 배속): " + cfg.getFixedSpeedName(),
+            "R2 가속 속도: \(cfg.r2Speed)x (대사는 직접 넘김)",
+            "R2 버튼 동작: " + cfg.getR2ModeName(),
+            "진동 세기: " + cfg.getHapticStrengthName(),
+            "대사창: " + (cfg.originalUi ? "원본 그대로" : (cfg.translucentWindows ? "크게 · 반투명" : "크게 · 기본")),
+            "컨트롤러 배열: " + cfg.getControllerLayoutName() + (cfg.xboxControllerLayout ? " (하A/우B)" : " (우A/하B)"),
+            "가상 패드 크기: " + cfg.getPadScaleName(),
+            "가상 패드 투명도: " + cfg.getPadOpacityName(),
+            eng.physicalGamepadConnected
+                ? ("조작 모드: 물리패드 + 화면터치 (자동 | 기본: " + (cfg.virtualGamepadEnabled ? "가상패드" : "화면터치") + ")")
+                : ("조작 모드: " + (cfg.virtualGamepadEnabled ? "가상패드 모드 (타일 터치 차단)" : "화면터치 모드 (가상패드 숨김)")),
+            "UI 글자 크기: " + cfg.getUiScaleName(),
+            "화면 비율 (L2 버튼): " + zoomLabels[cfg.zoomMode],
+            "음성 대사 (Voice): " + onOff(cfg.voiceMode),
+            "BGM 음악: " + onOff(cfg.bgmEnabled),
+            "BGM 음원: " + (cfg.preferMidi ? "MIDI" : "MP3 / OGG 고음질"),
+            "효과음 (SFX): " + onOff(cfg.sfxEnabled),
+            "아군 전투 연출 생략: " + onOff(cfg.skipAllyBattleAnim),
+            "적군 전투 연출 생략: " + onOff(cfg.skipEnemyBattleAnim),
+            "장애물 뒤 유닛 투시: " + onOff(cfg.showHiddenBehindObstacles),
+            "상단 버튼 · 유닛: " + shown(cfg.hudUnitButton),
+            "상단 버튼 · 지도: " + shown(cfg.hudMapButton),
+            "상단 버튼 · 저장: " + shown(cfg.hudSaveButton),
+            "상단 버튼 · 치트: " + shown(cfg.hudCheatButton),
+            "상단 버튼 · 메뉴: " + (cfg.hudMenuButton ? "표시 (빈 칸 터치로도 열림)" : "숨김 (빈 칸 터치로 열림)"),
+            "전멸 후: " + (cfg.restartStageOnWipe ? "스테이지 재시작 (편의)" : "타이틀로 (원작)"),
+        ]
+
+        let rowH = dp(58)
+        let vis = max(1, Int((mh - dp(136)) / rowH))
+        clampScroll(rows.count, vis)
+        var i = 0
+        while i < vis && scrollOffset + i < rows.count {
+            let idx = scrollOffset + i
+            drawMenuRow(c, mx + dp(18), my + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(8), rows[idx], focusIdx == idx, { [unowned self] in
+                self.focusIdx = idx
+                self.toggleSetting(idx)
+            })
+            i += 1
+        }
+        drawScrollFooter(c, mx, my + mh - dp(50), mw, rows.count, vis)
+    }
+
+    func toggleSetting(_ idx: Int) {
+        eng.playWav("click", false)
+        let cfg = eng.config
+        if idx == Self.hapticSetting {
+            cfg.hapticStrength = (cfg.hapticStrength + 1) % 4
+            cfg.save(eng.platform)
+            return
+        }
+        if idx == Self.windowStyleSetting {
+            // 원본 그대로 -> 크게·기본 -> 크게·반투명 -> 원본 그대로
+            if cfg.originalUi {
+                cfg.originalUi = false
+                cfg.translucentWindows = false
+            } else if !cfg.translucentWindows {
+                cfg.translucentWindows = true
+            } else {
+                cfg.originalUi = true
+                cfg.translucentWindows = false
+            }
+            cfg.save(eng.platform)
+            return
+        }
+        switch idx > Self.windowStyleSetting ? idx - 2 : idx {
+        case 0: cfg.crispPixels.toggle()
+        case 1: cfg.gameSpeed = (cfg.gameSpeed % 3) + 1
+        case 2: cfg.r2Speed = cfg.r2Speed == 2 ? 3 : 2
+        case 3:
+            cfg.r2HoldMode.toggle()
+            eng.clearHeldInputs()
+        case 4: cfg.xboxControllerLayout.toggle()
+        case 5: cfg.cyclePadScale()
+        case 6: cfg.cyclePadOpacity()
+        case 7:
+            setControlMode(!cfg.virtualGamepadEnabled)
+            return
+        case 8: cfg.cycleUiScale()
+        case 9: cfg.zoomMode = (cfg.zoomMode + 1) % 3
+        case 10: cfg.voiceMode.toggle()
+        case 11:
+            cfg.bgmEnabled.toggle()
+            if !cfg.bgmEnabled {
+                eng.stopBgm()
+            } else if eng.currentBgmId >= 0 {
+                eng.playBgm(eng.currentBgmId)
+            }
+        case 12:
+            cfg.preferMidi.toggle()
+            if cfg.bgmEnabled && eng.currentBgmId >= 0 { eng.playBgm(eng.currentBgmId) }
+        case 13: cfg.sfxEnabled.toggle()
+        case 14: cfg.skipAllyBattleAnim.toggle()
+        case 15: cfg.skipEnemyBattleAnim.toggle()
+        case 16: cfg.showHiddenBehindObstacles.toggle()
+        case 17: cfg.hudUnitButton.toggle()
+        case 18: cfg.hudMapButton.toggle()
+        case 19: cfg.hudSaveButton.toggle()
+        case 20: cfg.hudCheatButton.toggle()
+        case 21: cfg.hudMenuButton.toggle()
+        case 22: cfg.restartStageOnWipe.toggle()
+        default: break
+        }
+        cfg.save(eng.platform)
+    }
+
+    // MARK: - cheat menu
+
+    func renderCheatMenu(_ c: UiCanvas) {
+        let mw = modalWidth(820, 28)
+        let mh = min(Float(screenH) - dp(24), dp(670))
+        let mx = (Float(screenW) - mw) / 2
+        let my = (Float(screenH) - mh) / 2
+        drawModalFrame(c, mx, my, mw, mh, "치트 & 편의 기능")
+
+        let ch = eng.cheats
+        func onOff(_ b: Bool) -> String { b ? "ON" : "OFF" }
+        let rows = [
+            "[토글] 무적 모드 (피해 0 + MP 무제한): " + onOff(ch.godMode),
+            "[토글] 일격 필살 (아군 공격 999 데미지): " + onOff(ch.oneHitKill),
+            "[토글] 무한 행동 (이동/공격 후 턴 유지): " + onOff(ch.infiniteActions),
+            "[토글] 획득 경험치 5배: " + onOff(ch.expMultiplier5x),
+            "[토글] 맵 타일 좌표/고도 디버그: " + onOff(ch.showMapDebug),
+            "[실행] 소지금을 999,999 Gold로 채우기",
+            "[실행] 아군 전원 HP/MP/상태/행동 완전 회복",
+            "[실행] 아군 전원 레벨 +1",
+            "[실행] 현재 스테이지 즉시 클리어",
+            "[이동] 스테이지 워프 (선택 화면)",
+        ]
+        let rowH = dp(58)
+        let vis = max(1, Int((mh - dp(136)) / rowH))
+        clampScroll(rows.count, vis)
+        var i = 0
+        while i < vis && scrollOffset + i < rows.count {
+            let idx = scrollOffset + i
+            drawMenuRow(c, mx + dp(18), my + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(8), rows[idx], focusIdx == idx, { [unowned self] in
+                self.focusIdx = idx
+                self.executeCheat(idx)
+            })
+            i += 1
+        }
+        drawScrollFooter(c, mx, my + mh - dp(50), mw, rows.count, vis)
+    }
+
+    func executeCheat(_ idx: Int) {
+        let ch = eng.cheats
+        switch idx {
+        case 0: ch.godMode.toggle()
+        case 1: ch.oneHitKill.toggle()
+        case 2: ch.infiniteActions.toggle()
+        case 3: ch.expMultiplier5x.toggle()
+        case 4: ch.showMapDebug.toggle()
+        case 5: eng.cheatAddGold()
+        case 6: eng.cheatFullRestoreParty()
+        case 7: eng.cheatLevelUpParty()
+        case 8: eng.triggerStageClear()
+        case 9: openStageSelect()
+        default: break
+        }
+    }
+}
