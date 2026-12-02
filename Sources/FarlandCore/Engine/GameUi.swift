@@ -1,0 +1,46 @@
+// The part of Java `CustomUi` that `GameEngine` talks to.
+//
+// Java's GameEngine owned a concrete `CustomUi` (`new CustomUi(this)` in the constructor). The Swift port keeps the engine
+// independent of the 5.3k-line UI: `GameEngine.ui` is assigned by the app after both objects exist
+// (`engine.ui = CustomUi(engine)`), and CustomUi (step 5) must conform to this protocol. Member names are the Java names.
+//
+// `CustomUi.overlay == Overlay.SHOP` (a public field read by GameEngine.onActionDown) is exposed as `isShopOverlayOpen`.
+
+import Foundation
+
+public protocol GameUi: AnyObject {
+    // overlay / screen lifecycle
+    func closeAllOverlays()
+    func hasOverlay() -> Bool
+    var isShopOverlayOpen: Bool { get }
+    func onEnterTitle()
+    func onEnterLauncher()
+
+    // menus and windows
+    func openSystemMenu()
+    func openActionMenu(_ unit: Unit)
+    func openTownMenu()
+    func openMagicPicker(_ unit: Unit)
+    func openItemPicker()
+    func toggleCheatMenu()
+    func openUnitSheetFor(_ unit: Unit)
+    func openUnitSheet()
+    func openShop(_ items: [Int])
+    func openSettings()
+    func openMinimap()
+    func openExpDistribution(_ exp: Int)
+
+    // confirmations (the closure is Java's Runnable)
+    func confirmMagicCast(_ onConfirm: @escaping () -> Void)
+    func confirmEndTurn()
+    func confirmCompletedPlayerTurn()
+
+    // drawing and input
+    func render(_ canvas: UiCanvas, _ nowMs: Int64)
+    func onPointerDown(_ x: Float, _ y: Float)
+    func onPointerMove(_ x: Float, _ y: Float, _ dragging: Bool)
+    func onPointerUp(_ x: Float, _ y: Float)
+    func onRightClick(_ x: Float, _ y: Float)
+    /// Returns true when the UI consumed the action.
+    func onActionDown(_ action: InputAction) -> Bool
+}

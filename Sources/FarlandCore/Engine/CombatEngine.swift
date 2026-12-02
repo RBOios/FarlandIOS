@@ -1,7 +1,10 @@
 import Foundation
 
-/// Java `CombatEngine`. RNG call order and short-circuit evaluation are preserved exactly,
+/// Java `CombatEngine` (APK v1.0.57). RNG call order and short-circuit evaluation are preserved exactly,
 /// because battle outcomes depend on the sequence of `CombatRandom` draws.
+///
+/// v1.0.57 changed the status numbering: 6 = silence, 7 = confusion (v1.0.51 had them the other way round),
+/// and spell 28 now inflicts silence (status 6, "침묵!"). Spell 53's random table is numerically unchanged.
 ///
 /// jadx problem spots resolved against smali:
 /// * `executePhysical` status application: jadx dropped a `!` — the real condition is
@@ -460,7 +463,7 @@ public final class CombatEngine {
         switch magic.id {
         case 23:
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 30, 1, 1) {
-                t.status = 7; t.aiState = 100; r.note = "침묵!"
+                t.status = 6; t.aiState = 100; r.note = "침묵!"
             } else { miss() }
         case 24:
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 30, 1, 1) {
@@ -468,7 +471,7 @@ public final class CombatEngine {
             } else { miss() }
         case 28:
             if !t.isBossOrNamed(gd) && !t.isImmobileStatus() {
-                t.status = 6; t.aiState = 100; r.note = "혼란!"
+                t.status = 6; t.aiState = 100; r.note = "침묵!"
             } else { miss() }
         case 31:
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 60, 1, -1) {
@@ -476,7 +479,7 @@ public final class CombatEngine {
             } else { miss() }
         case 52:
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 50, 2, -1) {
-                t.status = 6; t.aiState = 100; r.note = "혼란!"
+                t.status = 7; t.aiState = 100; r.note = "혼란!"
             } else { miss() }
         case 82:
             r.note = "소환!"

@@ -252,11 +252,17 @@ public final class Fm2Map {
 
     /// Java: mapPixelToTile(px, py, int[] out) -> Bool + out[0], out[1]
     public func mapPixelToTile(_ px: Int, _ py: Int) -> (x: Int, y: Int)? {
+        mapPixelToTile(px, py, terrainOnly: false)
+    }
+
+    /// Java: mapPixelToTile(px, py, out, boolean z). `terrainOnly` (z) skips tiles whose terrain is 0 (non-walkable ground),
+    /// which the touch picker tries first so taps land on real floor before falling back to any tile.
+    public func mapPixelToTile(_ px: Int, _ py: Int, terrainOnly: Bool) -> (x: Int, y: Int)? {
         var diag = (gridSize * 2) - 2
         while diag >= 0 {
             for gx in 0..<max(0, gridSize) {
                 let gy = diag - gx
-                if gy >= 0 && gy < gridSize, let tile = getTile(gx, gy), tile.blockA == 0 {
+                if gy >= 0 && gy < gridSize, let tile = getTile(gx, gy), tile.blockA == 0, !terrainOnly || tile.terrain != 0 {
                     let dx = abs(px - (((gx - gy) * 32) + originX))
                     let dy = abs(py - ((((gx + gy) * 16) + originY) - (tile.height * 8)))
                     if dx + dy * 2 <= 32 { return (gx, gy) }

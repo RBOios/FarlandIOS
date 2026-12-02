@@ -9,8 +9,8 @@ public final class Unit {
     public static let STATUS_SLEEP = 3
     public static let STATUS_PARALYZE = 4
     public static let STATUS_PETRIFY = 5
-    public static let STATUS_CONFUSE = 6
-    public static let STATUS_SILENCE = 7
+    public static let STATUS_CONFUSE = 7
+    public static let STATUS_SILENCE = 6
     public static let STATUS_FREEZE = 8
     public static let STATUS_CHARM = 9
     public static let STATUS_LEVITATE = 11
@@ -39,7 +39,7 @@ public final class Unit {
     private var scriptedAnimName: String? = nil
     private var scriptedAnimStartMs: Int64 = 0
     public var scriptedScreenPosition: [Int]? = nil
-    public var sfxClockClip: Any? = nil           // transient in Java
+    public var sfxClockClip: ApdSprite.Animation? = nil   // transient in Java (Object); only compared by identity
     public var slotIndex = 0
     public var status = 0
     public var team = 0
@@ -51,6 +51,7 @@ public final class Unit {
     public var canMove = true
     public var canAct = true
     public var visible = true
+    public var hiddenUntilFound = false
     public var spriteSuffix: Character = "a"
     public var activeAnimName = "SET"
     public var animLoop = true
@@ -154,8 +155,8 @@ public final class Unit {
         case 3: return "수면"
         case 4: return "마비"
         case 5: return "석화"
-        case 6: return "혼란"
-        case 7: return "침묵"
+        case 6: return "침묵"
+        case 7: return "혼란"
         case 8: return "동결"
         case 9: return "매혹"
         case 11: return "부유"

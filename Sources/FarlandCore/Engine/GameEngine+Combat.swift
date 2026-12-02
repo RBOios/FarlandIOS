@@ -1,0 +1,587 @@
+// GameEngine drop 5 (step 4c-6): the player combat executors — physical attack (animation start, strike, follow-up),
+// magic cast (cast animation, spell impact, FT2 dragon spells), consumable use — plus the effect / sfx / exp helpers they need.
+// Port of the matching members of GameEngine (APK v1.0.57).
+//
+// jadx notes (checked against smali / the Java sources):
+//  * Java `startPlayerPhysicalAttack` (the bridge-renamed `m24lambda$executePlayerPhysicalAttack$9`) is `runPlayerPhysicalAttack` here;
+//    the Swift `startPlayerPhysicalAttack` in GameEngine+PlayerTurn.swift is Java's `executePlayerPhysicalAttack` (battle event, then this).
+//  * `SaveData.FT2_EXTRA_SIZE` printed in several durations is the literal 180 (same value by coincidence, like FT2_TOWN_SPOTS):
+//    charge-dash minimum, skip-animation death delay, dying fade.
+//  * `startBattleEffect`: jadx duplicated the tail of the method; smali has ONE `isTransferEffect` check, applied to every path:
+//    `if "EFFECT" == name && isTransferEffect(sprite) { name = "EFFECTA" }`.
+//  * Precedence in `presentPlayerSpellImpact`: `z ? 160 : ((dead ? 540 : 400) / speed)`.
+//  * Float arithmetic kept as float: charge-dash duration `round(totalDurationMs * 1.6f / speed)` (Java Math.round = floor(x + 0.5)),
+//    exp window fractions.
+//
+// Swift notes:
+//  * Java `throws Throwable` is dropped; stored `Runnable`s become closures capturing `self` weakly.
+//  * `ActionResult.target` is non-optional in Swift, so the Java `target != null` checks collapse.
+//  * Sprite caches are still stubs (GameEnginePending.swift): effects and sprites resolve to nil until the sprite drop, every path
+//    below tolerates that exactly like the Java code tolerates a missing APD.
+
+import Foundation
+
+extension GameEngine {
+    /// Java `Integer.MAX_VALUE`, used as "no time limit" for battle effects.
+    static let effectNoLimit = Int(Int32.max)
+
+    // MARK: - sfx / hit mark / battle effect helpers
+
+    func playAttackSfxForUnit(_ unit: Unit?, _ r: CombatEngine.ActionResult?, _ deathSfx: Bool) {
+        var hasStepSfx = false
+        if let u = unit, let sprite = getSpriteForUnit(u), let anim = sprite.findAnim(u.activeAnimName, u.dir), anim.hasStepSfx {
+            hasStepSfx = true
+        }
+        if let r = r, r.missed {
+            playWav("miss", false)
+            return
+        }
+        if !hasStepSfx { playWav("sword", false) }
+        if let r = r, r.damage > 0 {
+            if !hasStepSfx { playWav("hit", false) }
+            if deathSfx && r.killed { playWav("death", false) }
+        }
+    }
+
+    func triggerHitMark(_ x: Int, _ y: Int, _ nowMs: Int64) {
+        startBattleEffect("hitmark", "HITMARK", x, y, nowMs, GameEngine.effectNoLimit)
+    }
+
+    func startBattleEffect(_ apdName: String, _ animName: String, _ x: Int, _ y: Int, _ nowMs: Int64, _ maxMs: Int) {
+        clearBattleEffect()
+        let sprite = getSpriteCached(apdName)
+        var name = animName
+        var screenCentered = false
+        if isFt2(), animName == "EFFECT", let s = sprite {
+            let n = s.name.lowercased()
+            if (n == "mdragon" || n == "t_dragon") && s.anims["F.COMEHERE"] != nil { screenCentered = true }
+        }
+        if screenCentered { name = "F.COMEHERE" }
+        if name == "EFFECT" && GameEngine.isTransferEffect(sprite) { name = "EFFECTA" }
+        guard let s = sprite, let clip = s.findAnim(name, 0) else { return }
+        activateBattleEffect(s, clip, screenCentered, x, y, nowMs, maxMs)
+    }
+
+    func activateBattleEffect(_ apd: ApdSprite, _ clip: ApdSprite.Animation, _ screenCentered: Bool,
+                              _ x: Int, _ y: Int, _ nowMs: Int64, _ maxMs: Int) {
+        activeEffectApd = apd
+        activeEffectClip = clip
+        activeEffectScreenCentered = screenCentered
+        activeEffectX = x
+        activeEffectY = y
+        activeEffectStartMs = nowMs
+        activeEffectSpeed = getEffectiveSpeed()
+        let sp = max(1, activeEffectSpeed)
+        activeEffectEndMs = nowMs + Int64(min(maxMs, (clip.totalDurationMs + sp - 1) / sp))
+    }
+
+    static func isTransferEffect(_ apd: ApdSprite?) -> Bool {
+        guard let a = apd else { return false }
+        let n = a.name.lowercased()
+        return (n == "lsteal" || n == "drain") && a.anims["EFFECTA"] != nil && a.anims["EFFECTB"] != nil
+    }
+
+    /// Java `lambda$startSpellEffect$0`: which units get the per-target effect clip of an area spell.
+    static func spellEffectTargetFilter(_ magic: GameData.MagicDef, _ caster: Unit, _ t: Unit) -> Bool {
+        if magic.id == 41 || magic.id == 69 {
+            return caster.isSameSide(t) && !t.isAlive()
+        }
+        if !t.isAlive() { return false }
+        if magic.targetSide == 1 {
+            if !caster.isSameSide(t) { return false }
+        } else if magic.targetSide == 0 {
+            if !caster.isHostileTo(t) { return false }
+        } else if t === caster {
+            return false
+        }
+        return true
+    }
+
+    func startSpellEffect(_ magic: GameData.MagicDef, _ unit: Unit, _ x: Int, _ y: Int, _ nowMs: Int64, _ maxMs: Int) {
+        startBattleEffect(magic.apdName, "EFFECT", x, y, nowMs, maxMs)
+        guard let apd = activeEffectApd else { return }
+        let ft2 = isFt2()
+        var altAnim: String? = nil
+        var centered = false
+        if !ft2 {
+            switch magic.id {
+            case 19: altAnim = "ACTION"; centered = true
+            case 29: altAnim = "TOUCH_DOWN"; centered = true
+            case 37: altAnim = "F.STANDA"
+            case 38: altAnim = "F.RUN"
+            case 47: altAnim = "ACTION1"; centered = true
+            case 64: altAnim = "STAR"
+            case 77: altAnim = "RUN1"
+            default: break
+            }
+        } else if magic.id == 53 {
+            altAnim = "MARE"
+        } else if magic.id == 77 {
+            altAnim = "CRACK"
+        }
+        if let n = altAnim, apd.hasExactOrPrefixedAnim(n), let clip = apd.findAnim(n, unit.dir) {
+            activateBattleEffect(apd, clip, centered, x, y, nowMs, maxMs)
+        }
+        let sp = max(1, activeEffectSpeed)
+        if ft2 && (magic.id == 19 || magic.id == 26) && activeEffectScreenCentered && maxMs == GameEngine.effectNoLimit {
+            activeEffectOpeningDelayMs = 500
+            activeEffectEndMs += Int64((sp + 500 - 1) / sp)
+        }
+        guard let primary = activeEffectClip else { return }
+        if let seq = SpellEffectSequence.prepare(ft2, magic, apd, primary, currentMap, unit, x, y, units, combat) {
+            activeSpellSequence = seq
+            activeEffectEndMs = max(activeEffectEndMs, nowMs + Int64(min(maxMs, (seq.durationMs + sp - 1) / sp)))
+        } else if !activeEffectScreenCentered && !GameEngine.isTransferEffect(apd) && magic.aoeType == 1 && magic.aoeRadiusFor(unit) > 0 {
+            activeEffectTargets = combat.collectMagicTargets(currentMap, unit, magic, x, y, units)
+                .filter { GameEngine.spellEffectTargetFilter(magic, unit, $0) }
+        }
+        if maxMs == GameEngine.effectNoLimit && GameEngine.isTransferEffect(apd), let casterClip = apd.anims["EFFECTB"] {
+            activeCasterEffectClip = casterClip
+            activeCasterEffectX = unit.mapX
+            activeCasterEffectY = unit.mapY
+            activeCasterEffectStartMs = nowMs + Int64((sp + 1600 - 1) / sp)
+            activeEffectEndMs = max(activeEffectEndMs,
+                                    activeCasterEffectStartMs + Int64((casterClip.totalDurationMs + sp - 1) / sp))
+        }
+    }
+
+    public func showPrimaryBattleEffect() -> Bool {
+        activeSpellSequence == nil || !activeSpellSequence!.replacesPrimary
+    }
+
+    func startUnitDeathFade(_ unit: Unit?, _ nowMs: Int64, _ skipAnim: Bool) {
+        guard let unit = unit else { return }
+        let speed = max(1, getEffectiveSpeed())
+        unit.activeAnimName = "DAMAGE"
+        unit.animLoop = false
+        unit.animStartMs = nowMs
+        unit.hitFlashUntilMs = nowMs + 220
+        unit.dyingStartMs = nowMs
+        unit.dyingUntilMs = nowMs + Int64(skipAnim ? 180 : 540 / speed)
+    }
+
+    /// Awards exp, fills the exp meter window (player units only) and returns the level-up messages.
+    func awardExpWithWindow(_ unit: Unit?, _ amount: Int) -> [String] {
+        guard let data = data else { return [] }
+        let expBefore = unit?.exp ?? 0
+        let levelBefore = unit?.level ?? 1
+        var messages = combat.awardExpAndLevelUp(data, unit, amount)
+        guard let unit = unit, amount > 0, unit.isPlayerControlled() else { return messages }
+        let ft2 = isFt2()
+        expWindowText = String(format: ft2 ? "%3ld포인트의 경험치를 얻었다." : "%3ld포인트 경험치가 입수됐다", amount)
+        expWindowFrom = max(Float(0.0), min(Float(1.0), Float(expBefore - (levelBefore - 1) * 100) / Float(100.0)))
+        expWindowTo = unit.level <= levelBefore
+            ? max(Float(0.0), min(Float(1.0), Float(unit.exp - (unit.level - 1) * 100) / Float(100.0)))
+            : Float(1.0)
+        expWindowStartMs = currentNowMs()
+        expWindowUntilMs = expWindowStartMs + 1200
+        playWav("meter", false)
+        if unit.level > levelBefore && !messages.isEmpty {
+            messages[0] = ft2 ? unit.getDisplayName(data) + "(은)는 레벨" + String(unit.level) + "(으)로 올랐다!"
+                              : "레벨 " + String(unit.level) + "로 올랐다!"
+        }
+        return messages
+    }
+
+    // MARK: - physical attack (Java startPlayerPhysicalAttack and its lambdas)
+
+    /// Starts the attack animation, then (after the wind-up) resolves the strike. `dashFrom` = tile the attacker walked from (charge dash).
+    func runPlayerPhysicalAttack(_ unit: Unit, _ target: Unit, _ dashFrom: [Int]?) {
+        let now = currentNowMs()
+        let speed = max(1, getEffectiveSpeed())
+        let skip = config.skipAllyBattleAnim
+        let animMs = startPhysicalAttackAnimation(unit, target, now, skip, dashFrom)
+        let animEndMs = now + Int64(getPhysicalAnimationDuration(unit, animMs, speed))
+        state = .battleAnim
+        let windUp: Int64
+        if skip {
+            windUp = 70
+        } else {
+            windUp = animMs > 0 ? Int64(animMs / 2) : Int64(210 / speed)
+        }
+        animResumeAtMs = now + windUp
+        pendingAnimCallback = { [weak self] in
+            self?.resolvePlayerPhysicalStrike(unit, target, animEndMs)
+        }
+    }
+
+    func resolvePlayerPhysicalStrike(_ unit: Unit, _ target: Unit, _ animEndMs: Int64) {
+        guard let data = data else { return }
+        let now = currentNowMs()
+        let speed = max(1, getEffectiveSpeed())
+        let results = combat.executePhysicalStrike(currentMap, data, unit, target, units, cheats)
+        let primary = results.first(where: { $0.target === target }) ?? CombatEngine.ActionResult(target)
+        var expGain = 0
+        playAttackSfxForUnit(unit, primary, false)
+        let skip = config.skipAllyBattleAnim
+        var hostileHit = false
+        var hostileKilled = false
+        var anyKilled = false
+        for r in results {
+            presentPhysicalHit(r, now, skip)
+            if r.damage > 0 {
+                expGain += combat.calculateExpGain(data, unit, r.target, r.damage, r.killed, false, 0, cheats)
+                if unit.isHostileTo(r.target) {
+                    hostileKilled = r.killed || hostileKilled
+                    hostileHit = true
+                }
+            }
+            anyKilled = anyKilled || r.killed
+        }
+        if !primary.missed && primary.damage > 0 {
+            triggerHitMark(target.mapX, target.mapY, now)
+        }
+        if hostileHit {
+            playCombatImpact(hostileKilled, now)
+        }
+        let holdMs: Int64
+        if anyKilled {
+            holdMs = skip ? 180 : Int64(540 / speed)
+        } else {
+            holdMs = skip ? 120 : Int64(360 / speed)
+        }
+        let endMs: Int64 = skip ? holdMs + now : max(animEndMs, max(activeEffectEndMs, holdMs + now))
+        let exp = min(999, expGain)
+        let followup: () -> Void = { [weak self] in
+            self?.finishPlayerPhysicalFollowup(unit, target, primary, results, exp)
+        }
+        if skip {
+            showCombatResults(results)
+        }
+        if anyKilled {
+            animResumeAtMs = now + (skip ? 70 : Int64(150 / speed))
+            pendingAnimCallback = { [weak self] in
+                self?.playWav("death", false)
+                self?.schedulePlayerCombatResults(results, endMs, skip, followup)
+            }
+            return
+        }
+        schedulePlayerCombatResults(results, endMs, skip, followup)
+    }
+
+    func presentPhysicalHit(_ r: CombatEngine.ActionResult, _ nowMs: Int64, _ skipAnim: Bool) {
+        if r.missed || r.damage == 0 { return }
+        let t = r.target
+        t.hitFlashUntilMs = nowMs + 220
+        if r.killed {
+            startUnitDeathFade(t, nowMs, skipAnim)
+            return
+        }
+        t.activeAnimName = "DAMAGE"
+        t.animLoop = false
+        t.animStartMs = nowMs
+    }
+
+    func getPhysicalAnimationDuration(_ unit: Unit, _ startedMs: Int, _ speed: Int) -> Int {
+        if startedMs > 0 { return startedMs }
+        guard let sprite = getSpriteForUnit(unit), let anim = sprite.findAnim(unit.activeAnimName, unit.dir) else { return 0 }
+        return (anim.totalDurationMs + speed - 1) / speed
+    }
+
+    /// Returns the dash duration in ms when the attack is a charge dash (and animations are not skipped), else 0.
+    func startPhysicalAttackAnimation(_ unit: Unit, _ target: Unit, _ nowMs: Int64, _ skipAnim: Bool, _ dashFrom: [Int]?) -> Int {
+        dashPresentation = nil
+        unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, target.mapX, target.mapY)
+        unit.activeAnimName = "ATTACK1"
+        unit.animLoop = false
+        unit.animStartMs = nowMs
+        if unit.charged == 1, let sprite = getSpriteForUnit(unit) {
+            let name = (unit.dir < 2 ? "F." : "B.") + "ATTACK6"
+            if sprite.hasCompleteFrames(sprite.anims[name]) {
+                unit.activeAnimName = "ATTACK6"
+            }
+        }
+        if let gd = data, CombatEngine.isChargeDash(gd, unit, target, unit.dir),
+           let sprite = getSpriteForUnit(unit), sprite.hasExactOrPrefixedAnim("DASH_ATTACK1") {
+            unit.activeAnimName = "DASH_ATTACK1"
+            if !skipAnim, let anim = sprite.findAnim(unit.activeAnimName, unit.dir) {
+                let dur = max(180, JavaMath.round(Float(anim.totalDurationMs) * Float(1.6) / Float(getEffectiveSpeed())))
+                let fromX = dashFrom == nil ? unit.mapX : dashFrom![0]
+                let fromY = dashFrom == nil ? unit.mapY : dashFrom![1]
+                centerCameraOnTile((unit.mapX + fromX) / 2, (unit.mapY + fromY) / 2)
+                dashPresentation = DashPresentation(unit, nowMs, dur, fromX, fromY)
+                return dur
+            }
+        }
+        return 0
+    }
+
+    func finishPlayerPhysicalFollowup(_ unit: Unit, _ target: Unit, _ primary: CombatEngine.ActionResult,
+                                      _ results: [CombatEngine.ActionResult], _ exp: Int) {
+        let levelMessages = awardExpWithWindow(unit, exp)
+        unit.activeAnimName = "STAND"
+        unit.animLoop = true
+        for r in results {
+            if r.killed {
+                _ = handleEnemyDeathDrop(r.target)
+            } else if r.target.isAlive() {
+                r.target.activeAnimName = "STAND"
+                r.target.animLoop = true
+            }
+        }
+        if !levelMessages.isEmpty {
+            playWav("levelup", false)
+            showBanner(levelMessages[0], 2000)
+        }
+        afterUnitCombatAction(unit, target, primary.killed, false, !levelMessages.isEmpty)
+    }
+
+    // MARK: - combat result scheduling
+
+    func schedulePlayerCombatResults(_ results: [CombatEngine.ActionResult], _ atMs: Int64, _ skipAnim: Bool,
+                                     _ then: @escaping () -> Void) {
+        animResumeAtMs = atMs
+        if skipAnim {
+            pendingAnimCallback = then
+        } else {
+            pendingAnimCallback = { [weak self] in
+                guard let self = self else { return }
+                let popupMs = self.showCombatResults(results)
+                if popupMs == 0 {
+                    then()
+                } else {
+                    self.animResumeAtMs = self.currentNowMs() + Int64(popupMs)
+                    self.pendingAnimCallback = then
+                }
+            }
+        }
+    }
+
+    @discardableResult
+    func showCombatResults(_ results: [CombatEngine.ActionResult]) -> Int {
+        var longest = 0
+        for r in results {
+            longest = max(longest, showCombatPopup(r.target, r))
+        }
+        return longest
+    }
+
+    // MARK: - magic cast
+
+    func executePlayerMagicCast(_ unit: Unit, _ magic: GameData.MagicDef, _ x: Int, _ y: Int) {
+        actionInProgressUnit = unit
+        clearHighlights()
+        let now = currentNowMs()
+        let speed = max(1, getEffectiveSpeed())
+        unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, x, y)
+        unit.activeAnimName = "CAST1A"
+        unit.animLoop = false
+        unit.animStartMs = now
+        playWav(magic.wavName.isEmpty ? "magic" : magic.wavName, false)
+        let usesBattleRandom = SpellEffectSequence.usesBattleRandom(isFt2(), magic.id)
+        let skip = config.skipAllyBattleAnim
+        if !usesBattleRandom {
+            startSpellEffect(magic, unit, x, y, now, skip ? 260 : GameEngine.effectNoLimit)
+        }
+        state = .battleAnim
+        animResumeAtMs = now + Int64(skip ? 90 : 260 / speed)
+        pendingAnimCallback = { [weak self] in
+            self?.resolvePlayerMagicCast(magic, unit, x, y, usesBattleRandom)
+        }
+    }
+
+    func resolvePlayerMagicCast(_ magic: GameData.MagicDef, _ unit: Unit, _ x: Int, _ y: Int, _ startEffectNow: Bool) {
+        guard let data = data else { return }
+        let now = currentNowMs()
+        let skip = config.skipAllyBattleAnim
+        let dragonTargets = captureDragonTargets(magic, skip)
+        let results = combat.executeMagic(currentMap, data, unit, magic, x, y, units, cheats)
+        if startEffectNow {
+            startSpellEffect(magic, unit, x, y, now, skip ? 260 : GameEngine.effectNoLimit)
+        }
+        let impact: () -> Void = { [weak self] in
+            self?.presentPlayerSpellImpact(unit, magic, results, skip)
+        }
+        if !scheduleDragonImpact(dragonTargets, impact) {
+            impact()
+        }
+    }
+
+    func presentPlayerSpellImpact(_ unit: Unit, _ magic: GameData.MagicDef, _ results: [CombatEngine.ActionResult], _ skipAnim: Bool) {
+        guard let data = data else { return }
+        let now = currentNowMs()
+        let speed = max(1, getEffectiveSpeed())
+        lastCombatAttacker = unit
+        var focus: Unit? = nil
+        var focusKilled = false
+        var hostileHit = false
+        var hostileKilled = false
+        var supportIndex = 0
+        var expGain = 0
+        var anyKilled = false
+        for r in results {
+            if !r.missed && (r.damage > 0 || r.killed) && unit.isHostileTo(r.target) {
+                hostileKilled = hostileKilled || r.killed
+                hostileHit = true
+            }
+            if skipAnim {
+                showCombatPopup(r.target, r)
+            }
+            let support = magic.isHealingOrSupport() || !unit.isHostileTo(r.target)
+            if !r.missed {
+                var halvings = 0
+                if support {
+                    halvings = supportIndex
+                    supportIndex += 1
+                }
+                expGain += combat.calculateExpGain(data, unit, r.target, max(0, r.damage), r.killed, support, halvings, cheats)
+            }
+            if focus == nil || r.killed || r.target.isBossOrNamed(data) {
+                lastCombatDefender = r.target
+                focus = r.target
+                focusKilled = r.killed
+            }
+            if r.killed {
+                startUnitDeathFade(r.target, now, skipAnim)
+                anyKilled = true
+            } else if r.damage > 0 {
+                r.target.hitFlashUntilMs = now + 220
+                r.target.activeAnimName = "DAMAGE"
+                r.target.animLoop = false
+                r.target.animStartMs = now
+            }
+        }
+        if hostileHit {
+            playCombatImpact(hostileKilled, now)
+        }
+        if anyKilled {
+            playWav("death", false)
+        }
+        let exp = min(999, expGain)
+        let healing = magic.isHealingOrSupport()
+        var endMs = now + (skipAnim ? 160 : Int64((anyKilled ? 540 : 400) / speed))
+        if !skipAnim {
+            endMs = max(endMs, activeEffectEndMs)
+        }
+        let focusUnit = focus
+        let killed = focusKilled
+        schedulePlayerCombatResults(results, endMs, skipAnim) { [weak self] in
+            self?.finishPlayerSpellFollowup(unit, exp, results, focusUnit, killed, healing)
+        }
+    }
+
+    func finishPlayerSpellFollowup(_ unit: Unit, _ exp: Int, _ results: [CombatEngine.ActionResult], _ focus: Unit?,
+                                   _ focusKilled: Bool, _ healing: Bool) {
+        let levelMessages = awardExpWithWindow(unit, exp)
+        clearBattleEffect()
+        unit.activeAnimName = "STAND"
+        unit.animLoop = true
+        for r in results {
+            if r.target.isAlive() {
+                r.target.activeAnimName = "STAND"
+                r.target.animLoop = true
+            } else if r.killed {
+                _ = handleEnemyDeathDrop(r.target)
+            }
+        }
+        if !levelMessages.isEmpty {
+            playWav("levelup", false)
+            showBanner(levelMessages[0], 2000)
+        }
+        afterUnitCombatAction(unit, focus, focusKilled, healing, !levelMessages.isEmpty)
+    }
+
+    // MARK: - FT2 dragon spells (19, 26): the HP change is held back until the screen-wide clip reaches its impact
+
+    final class SpellTargetState {
+        let hp: Int
+        let recovery: Int
+        let status: Int
+        let unit: Unit
+
+        init(_ unit: Unit) {
+            self.unit = unit
+            hp = unit.curHp
+            status = unit.status
+            recovery = unit.aiState
+        }
+
+        func apply() {
+            unit.curHp = hp
+            unit.status = status
+            unit.aiState = recovery
+        }
+    }
+
+    func captureDragonTargets(_ magic: GameData.MagicDef, _ skipAnim: Bool) -> [SpellTargetState] {
+        if skipAnim || !isFt2() || (magic.id != 19 && magic.id != 26) { return [] }
+        var out: [SpellTargetState] = []
+        for u in units {
+            if let u = u, u.isAlive(), u.visible { out.append(SpellTargetState(u)) }
+        }
+        return out
+    }
+
+    func scheduleDragonImpact(_ captured: [SpellTargetState], _ then: @escaping () -> Void) -> Bool {
+        guard !captured.isEmpty, activeEffectOpeningDelayMs != 0, let clip = activeEffectClip else { return false }
+        var after: [SpellTargetState] = []
+        for s in captured {
+            let u = s.unit
+            if u.curHp != s.hp || u.status != s.status || u.aiState != s.recovery {
+                after.append(SpellTargetState(u))
+                s.apply()
+            }
+        }
+        let sp = Int64(max(1, activeEffectSpeed))
+        animResumeAtMs = activeEffectStartMs + (Int64(activeEffectOpeningDelayMs + clip.totalDurationMs) + sp - 1) / sp
+        pendingAnimCallback = {
+            for s in after { s.apply() }
+            then()
+        }
+        if state == .battleEnemy {
+            enemyStepPhase = 28
+        }
+        return true
+    }
+
+    // MARK: - consumables
+
+    public func usePartyConsumable(_ unit: Unit?, _ target: Unit?, _ bagIndex: Int) -> CombatEngine.ActionResult? {
+        guard let data = data, target != nil, bagIndex >= 0, bagIndex < bagItemIds.count, bagItemCounts[bagIndex] > 0,
+              let item = data.getItem(bagItemIds[bagIndex]), item.category == 3 else { return nil }
+        consumePartyBagSlot(bagIndex)
+        let result = combat.executeConsumableItem(data, unit, target, item)
+        let magic = item.specialMagicId > 0 ? data.getMagic(item.specialMagicId) : nil
+        playWav(magic == nil ? "heal" : magic!.wavName, false)
+        return result
+    }
+
+    public func sheetItemBlockedReason(_ unit: Unit?) -> String? {
+        if let u = unit, state == .battlePlayer, !cheats.infiniteActions, u.isPlayerControlled(), u.isAlive(),
+           isUnitOnBattleMap(u), !u.canAct {
+            return "이미 행동이 끝난 유니트입니다"
+        }
+        return nil
+    }
+
+    public func useConsumableFromSheet(_ unit: Unit?, _ bagIndex: Int) -> CombatEngine.ActionResult? {
+        if sheetItemBlockedReason(unit) != nil { return nil }
+        var inBattle = false
+        if let u = unit, state == .battlePlayer, u.isPlayerControlled(), u.isAlive(), isUnitOnBattleMap(u) { inBattle = true }
+        let result = usePartyConsumable(unit, unit, bagIndex)
+        if let r = result, inBattle {
+            actionInProgressUnit = unit
+            ui?.closeAllOverlays()
+            showCombatPopup(unit, r)
+            finishUnitTurn(unit)
+        }
+        return result
+    }
+
+    func isUnitOnBattleMap(_ unit: Unit) -> Bool {
+        for u in units where u === unit { return unit.visible }
+        return false
+    }
+
+    func executePlayerUseItem(_ unit: Unit?, _ target: Unit?, _ bagIndex: Int) {
+        guard let result = usePartyConsumable(unit, target, bagIndex) else { return }
+        actionInProgressUnit = unit
+        clearHighlights()
+        showCombatPopup(target, result)
+        if let u = unit, u.isPlayerControlled(), u.isAlive(), state == .battlePlayer {
+            beginPostActionFacing(u)
+        } else {
+            finishUnitTurn(unit)
+        }
+    }
+}

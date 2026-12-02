@@ -19,9 +19,15 @@ Source of truth: the decompiled `com.ftport` Java (jadx output). Each Swift file
 | 3 | `render/SoftwareRenderer, UiCanvas` + iOS canvas | `Render/…` | |
 | 4a | `engine/CombatRandom, CheatState, GameConfig, PlatformBridge`, `input/InputAction`, `audio/AudioBridge` | `Engine/…` | written, not compiled |
 | 4a | `engine/Pathfinder` | `Engine/Pathfinder.swift` | written, not compiled |
-| 4b | `engine/CombatEngine`, `engine/EnemyAI` | `Engine/…` | written, not compiled |
+| 4b | `engine/CombatEngine`, `engine/EnemyAI` | `Engine/…` | written, rebased to v1.0.57 |
+| 4b | `engine/Ft1NativeAI` (new in v1.0.57) | `Engine/Ft1NativeAI.swift` | written, not compiled |
 | 4b | `engine/SpellEffectSequence` | `Engine/SpellEffectSequence.swift` | written, not compiled |
-| 4c | `engine/EventVm, GameEngine` | `Engine/…` | after 4b |
+| 4c-1 | `engine/EventVm` (v1.0.57) | `Engine/EventVm.swift`, `Engine/EventVmHost.swift` | written, not compiled |
+| 4c-2 | `engine/GameEngine` drop 1: fields, ctor, sources, launch/close, palette/fade/camera/bgm, town, save/load | `Engine/GameEngine.swift`, `GameEngine+Core.swift`, `GameUi.swift`, `JavaMath.swift` | written, not compiled |
+| 4c-3..6 | `engine/GameEngine` drops 2-5 (units/map/party, turn flow, player turn, player combat) | `Engine/GameEngine+{Units,Turns,PlayerTurn,Combat}.swift` | written, not compiled |
+| 4c-7 | `engine/GameEngine` drop 6: enemy turn | `Engine/GameEngine+EnemyTurn.swift` | written, not compiled |
+| 4c-8 | `engine/GameEngine` drop 7: sfx lookup/playback, unit animation sfx clock, sprite + face caches | `Engine/GameEngine+Assets.swift` | written, not compiled |
+| 4c-9.. | `engine/GameEngine` drops 8-9 (cheats + `update`/`render`; input `onActionDown`/pointer) | | next |
 | 5 | `ui/CustomUi`, input, audio, pickers | | |
 
 ## Conventions
@@ -127,3 +133,204 @@ EnemyAI attacks an adjacent player, level-up).
   `usesBattleRandom` lists which spells consume the shared battle RNG (the engine must call `prepare` at the same moment as Android to stay in sync).
 * `render(&fb, w, h, camX, camY, t)` takes the framebuffer `inout` (Swift value-type arrays).
 * Not unit-tested against real sprites yet; the sequences need an `ApdSprite` with the spell animations, which arrives with the GameEngine port.
+
+
+## Rebase to APK v1.0.57 (supersedes the v1.0.51 notes above where they differ)
+Diff of v1.0.57 against v1.0.51 touches: `Unit`, `SaveData`, `CombatEngine`, `EnemyAI`, `EventVm`, `GameEngine`, `CustomUi`
+(+ new `Ft1NativeAI`, + `throws Throwable` noise in `SoftwareRenderer`/`EventVm`, which is only jadx and not behaviour).
+`Pathfinder`, `SpellEffectSequence`, `GameData`, `Fm2Map`, `ApdSprite`, `GameVfs` are unchanged.
+
+* **Status numbering swapped**: 6 = silence, 7 = confusion (was 6 = confusion, 7 = silence). Changed in `Unit` (constants + status text),
+  `CombatEngine`, `EnemyAI`. Anything that reads `status` as a bare number (GameEngine, EventVm, renderer icons) must use the new numbers.
+* Spell 23 -> silence (status 6). Spell 28 now ALSO inflicts silence (status 6, "침묵!"; it was confusion before). Spell 52 -> confusion (status 7).
+  Spell 53's random table is numerically identical, so its meaning changed with the numbering.
+* `EnemyAI.Decision.faceDir` (new, -1 = unchanged): `GameEngine` applies it after the unit acts (`unit.dir = faceDir`).
+  The "walk toward nearest enemy" fallback was re-structured by jadx but is equivalent.
+* `SaveData.ft2ExtraTail` (new): non-legacy FT2 saves keep the 168 raw bytes after the 12-byte header verbatim and write them back;
+  the `flags[]` array is only (re)written from memory when no raw tail was loaded. Legacy-port layout still reads `flags[]`.
+* `EventVm` (not yet ported): FT2 now shows a banner (`engine.showBanner(text, 2500)`) at one point near line 1143 of the new source.
+* `Ft1NativeAI`: see the header comment in the Swift file (smali-confirmed `continue`s, `lastIterMode` quirk, 16-bit stores).
+  Used by `GameEngine` as `ft1EnemyAI`; signature `decide(map, gd, unit, units, stayFlag, disabledFlag)`.
+
+
+## Step 4c-1: EventVm (merged onto step4b3, rebased to v1.0.57)
+Merge note: this tree is step4b3 (v1.0.57 rebase of CombatEngine/EnemyAI/Unit/SaveData + Ft1NativeAI) plus the EventVm port.
+* **`EventVmHost` protocol**: EventVm talks to the protocol in `Engine/EventVmHost.swift` (the ~60 members it uses, Java names kept).
+  `GameEngine` must conform to it. `EventVmTests` runs the VM against a recording `MockHost` with synthetic EVENTnn.DAT files.
+* **v1.0.57 changes to EventVm**: only opcode 62 (FT2 shows the objective as a 2500 ms banner). Everything else in the diff is jadx noise:
+  `case Unit.STATUS_*` labels are just jadx naming numeric opcode cases (0, 4, 5, 6, 8, 9, 11 ...) after the constants were renumbered; no behaviour change.
+  EventVm itself only uses status numbers 0, 1, 8, 9 (unchanged by the 6/7 swap).
+* **jadx traps (smali-checked)**: `renderFt2OpeningCut` `fMax` and `loadVisualFrame` `activeCgPanT` are FLOAT divisions (`div-float`) although jadx prints them like int divisions.
+  Opcode 19 really falls through into 20. Other int/float divisions checked one by one.
+* **Numeric details kept from Java**: `(short)` casts on FT2 vars and all bit ops (`wrap16`), int wrap on FT1 add/sub (`wrap32`),
+  `Math.round(float)` = floor(x+0.5) (`jround`), 32-bit shifts, the `24.0f / v` tint-speed idiom (`tintSpeed`), opcode 58 short-circuit.
+* Dropped: `ft.traceOps` tracing, `int[] pc` cell (plain `Int` passed `inout`). FT1 sweat sub-op divides by `max(1, speed)`.
+* Tests: `EventVmTests` (CI, no game data needed). Not covered: opening cut / visual scenes (need real BMPs), animation waits (need `ApdSprite`).
+
+## GameEngine v1.0.51 -> v1.0.57 delta (for the GameEngine port, which targets v1.0.57)
+* New fields: `actionInProgressUnit`, `ft1DecisionOriginX/Y`, `ft1EnemyAI` (`Ft1NativeAI`), `ft1EnemyFlags` (`IdentityHashMap<Unit,[Bool;2]>` -> keyed by `ObjectIdentifier`), `ft2ExtraTail`.
+* `saveGame`/`loadGame` copy `ft2ExtraTail`; `resetCampaignState` clears it.
+* `selectTileAtCursor`: new branch "path.size > 1 && selectedUnit.canAct" -> `plannedPlayerMove = PlayerMovePreview(path)`, `walkPlannedMove { keepCursorInView(); openSelectedActionMenu() }`.
+* `beginMagicPick` checks `status == 6` (silence) now; `endPlayerTurn` confusion scan uses `status == 7`.
+* `keepsMoveAfterAction(unit)`: FT1 player units that moved+acted may keep `canMove` (`actionInProgressUnit` is set in commitPlayerMove, magic cast, item use).
+* `stepEnemyTurn`: FT1 (except stage-2 unit 9 special case) uses `ft1EnemyAI.decide(...)` with per-unit flags; `requeueFt1EnemyIfNeeded()` after each enemy step.
+
+## GameEngine drop 1 notes (step 4c-2)
+* `GameEngine` conforms to `EventVmHost`; members not ported yet live in `GameEnginePending.swift` as **TEMPORARY no-op stubs**
+  (findUnitById, loadMap, loadStageUnits, unit add/remove, spawnEventProp, startScriptWalk, party items, shop/exp hooks,
+  onEventStartBattle/onEventFinished/onStageCompleted, playWav, sprite/face caches, hasLivingEnemies, focusFirstActiveAlly,
+  prewarmBattleSfx). Each later drop deletes the stubs it implements.
+* `ui: GameUi?` is assigned after init (`engine.ui = CustomUi(engine)`); calls use `ui?.` so tests run without a UI.
+* `getVfs()/getData()` are non-optional (EventVmHost); internal code uses the optional `vfs`/`data`.
+* jadx float-division trap: `updateBgmFade` and `DashPresentation.progress` are `div-float` in smali (jadx printed int-style division).
+* v1.0.57: `ft2ExtraTail` is reset in `resetCampaignState` and copied in `saveGame`/`loadGame`; the `1<<i` save-checkpoint quirk is kept.
+* `setTownAccess` uses the raw bit `1 << index` while `isTownSpotAvailable` maps through (index<13 -> index+1, 13 -> 0, else 14); both as in Java.
+* `listSaveSlots()` returns `[]` before a game is launched (Java: array of nulls).
+
+## Step 4c-3: GameEngine drop 2 (units, map loading, party) — rebased on v1.0.57
+New file `Engine/GameEngine+Units.swift`; the matching stubs were deleted from `GameEnginePending.swift`.
+* `loadMap`, `loadStageUnits` (+ `initUnitStatsFromRace`, `hiddenPlacementStatus`), unit slots (`clearNonPartyUnits`, `clearAllUnits`,
+  `removeUnitById`, `findUnitById/At/AnyUnitOrObjectAt`, `spawnEventProp`), walking (`startScriptWalk`, `startPathWalk`,
+  `beginNextWalkStep`, `finishUnitWalkImmediately`), party (`promoteFt1Hero`, `copyDoppelgangerStats`, `refreshAllUnitsForTurn`,
+  `restPartyBetweenStages`, party bag give/consume), `onEventStartBattle`, `onStageCompleted`, `hasLiving*`, `focusFirstActiveAlly`.
+* **jadx traps (smali-checked)**: `loadStageUnits` had inverted loop conditions; `startScriptWalk` only queues a step for s/n/e/w
+  (jadx printed the `add()` after the whole if-chain, which would queue a step for every other character too).
+* `loadStageUnits` record = 28 bytes: id, race, level, dir, x(s32), y(s32), state, team, weapon, armor, bag0, bag1.
+  Party members (team 0, id 1..9) reuse their party slot (existing slot with that id, else the home slot `id-1`, else the first free one)
+  and are only re-initialised from the race table when the slot is empty or has `maxHp <= 0`. Others append to slots 10..49.
+  `state == 9` (FT2) / `10` (FT1) means "placed hidden"; hidden team-7 objects get the new `Unit.hiddenUntilFound` (v1.0.57 field).
+* Still stubbed: `onEventFinished` (needs `checkBattleEndConditions`, `offerCompletedPlayerTurn`, `tryTriggerStageEvent`), `playWav`, sprite/face caches,
+  `prewarmBattleSfx`. Next drop: battle flow (player input, enemy turn, combat animation hooks).
+* Tests: `GameEngineUnitsTests` (CI-safe) + FT1/FT2 real-data placement checks (`FT1_ZIP` / `FT2_ZIP`).
+
+## Step 4c-4a: GameEngine drop 3 (turn flow, triggers, drops) — v1.0.57
+New file `Engine/GameEngine+Turns.swift`; `onEventFinished` stub removed from `GameEnginePending.swift`.
+* Event triggers: `tryTriggerStageEvent` (once per label, recorded in `triggeredEvents`), `...Repeatable`, `...OrGlobalEvent`, `tryTriggerEventInFile`.
+* Battle end: `checkBattleEndConditions` (gameover event -> FT2 global script 0 / FT1 file 99 -> restart stage), `triggerStageClear`, `onEventFinished`.
+* Unit turn end: `afterUnitCombatAction` (levelup/assist/beat/after/win event labels, FT2 facing prompt), `finishUnitTurn(KeepState)`,
+  `keepsMoveAfterAction` (**side effect**: clears `actionInProgressUnit`, so it is evaluated before `canMove` is read), `offerCompletedPlayerTurn`,
+  `beginPostActionFacing`, `confirmWaitFacing`, `updateUnitDashFromPath` (3+ straight tiles = charge bonus).
+* Turn flow: `endPlayerTurn` (queue order: confused party members (**status 7** in v1.0.57), NPC allies, enemies), `processTurnStartStatuses`
+  (poison 10%+1; recovery decay 15 for sleep/silence, 10 for petrify/confusion/freeze, 20 for levitate), `applyFt1RoundRecovery`, `beginNextPlayerTurn`.
+* Loot: `handleEnemyDeathDrop` (enemy with item/gold becomes a team-7 object, race 69/70 in FT1, 8/9 in FT2), `checkTreasureAt`.
+* Popups: `addPopup`, `showCombatPopup` (digit sprites from the "number" APD when available; text fallback otherwise — the sprite cache is still a stub,
+  so popups are text until the sprite drop).
+* Colours: `FloatingPopup.color` stays Java's signed Int; `GameEngine.javaColor(UiColor.x)` converts the canvas' UInt32 constants.
+* Still pending: `stepEnemyTurn` / enemy animation scheduling, player action menus (`selectTileAtCursor`, `commitPlayerMove`, attack / magic / item flows),
+  input handling (`onActionDown`, pointer), `update` / `render`, sfx + sprite caches.
+* Tests: `GameEngineTurnsTests` (CI-safe; RNG-dependent assertions rely on the first `CombatRandom` draw being 42).
+
+## Step 4c-5: GameEngine drop 4 (player turn flow) — `Engine/GameEngine+PlayerTurn.swift`
+Select / plan move / commit move, the `begin*` pickers, cancel, cursor helpers, forecast and AoE preview. The notes at the top of the file
+list the jadx traps (`cancelBattleSub`'s empty `if`, the `$SwitchMap` numbering, `beginMagicPick`'s literal 6 = silence).
+It needs the three executors from the next drop (`runPlayerPhysicalAttack`, `executePlayerMagicCast`, `executePlayerUseItem`).
+
+## Step 4c-6: GameEngine drop 5 (player combat executors) — `Engine/GameEngine+Combat.swift`
+* **Physical attack**: `runPlayerPhysicalAttack` (Java `startPlayerPhysicalAttack`, bridge-renamed by jadx) -> `startPhysicalAttackAnimation`
+  (ATTACK1 / ATTACK6 when charged / DASH_ATTACK1 charge dash with a `DashPresentation`) -> `resolvePlayerPhysicalStrike` -> `finishPlayerPhysicalFollowup`.
+* **Magic**: `executePlayerMagicCast` (cast clip, effect start, battle-RNG spells start their effect only after the roll) -> `resolvePlayerMagicCast`
+  -> `presentPlayerSpellImpact` -> `finishPlayerSpellFollowup`. FT2 dragon spells 19 / 26 hold the HP change back (`SpellTargetState`,
+  `captureDragonTargets`, `scheduleDragonImpact`) until the screen-wide clip reaches its impact.
+* **Consumables**: `usePartyConsumable`, `useConsumableFromSheet`, `sheetItemBlockedReason`, `executePlayerUseItem`.
+* **Helpers**: `startBattleEffect` / `activateBattleEffect` / `startSpellEffect`, `playAttackSfxForUnit`, `triggerHitMark`,
+  `startUnitDeathFade`, `awardExpWithWindow`, `schedulePlayerCombatResults`, `showCombatResults`.
+* **jadx traps (checked against smali / Java)**:
+  * `SaveData.FT2_EXTRA_SIZE` (= 180, **not** 168) is printed in place of the literal 180 for the charge-dash minimum, the skip-animation death delay and the dying fade.
+  * `startBattleEffect`: jadx duplicated the tail of the method; smali has a single `isTransferEffect` check on the `"EFFECT"` -> `"EFFECTA"` rename for every path.
+  * `presentPlayerSpellImpact` duration: `skip ? 160 : (dead ? 540 : 400) / speed` (division binds to the inner ternary only).
+  * Charge-dash duration is float arithmetic (`totalDurationMs * 1.6f / speed`) rounded with Java `Math.round` (`JavaMath.round`).
+  * The spell exp loop keeps a separate "support index": each non-hostile (support) target halves the exp one step further (`halvings`).
+* Java `throws Throwable` is dropped; stored `Runnable`s are closures with `[weak self]`.
+* Effects still resolve to nil sprites until the sprite/sfx drop (`GameEnginePending.swift` stubs), exactly like Java with a missing APD.
+* Still pending: `stepEnemyTurn` + enemy animation scheduling, `update` / `render`, input (`onActionDown`, pointer), sprite/face caches, sfx.
+* Tests: `GameEngineCombatTests` (CI-safe).
+
+Not compiled here (no Swift toolchain in this environment): the CI `swift test` run is the first compile check for steps 4c-5 and 4c-6.
+
+## Rebase to APK v1.0.66 (supersedes v1.0.57 where they differ)
+Diff v1.0.57 -> v1.0.66 (the supplied archive was truncated; the 117 complete files were recovered, all `sources/` Java is intact):
+only `GameEngine`, `SoftwareRenderer`, `CustomUi` (+ its jadx backport helpers) and `MainActivity` (one constant name) differ. `EventVm`, `CombatEngine`,
+`EnemyAI`, `Ft1NativeAI`, `Unit`, `SaveData`, `GameData`, `Fm2Map`, `ApdSprite`, `GameConfig` are unchanged.
+* **GameEngine** (applied): new fields `ft2TurnCardText` / `ft2TurnCardUntilMs` + `isFt2TurnCardVisible(now)`; `onEventStartBattle` shows the FT2 "턴N" card
+  (3000 ms) instead of the banner when `isFt2() && config.originalUi`; `FloatingPopup.DIGIT_INTERVAL_MS` is now **0** (was 100), so every digit of a damage
+  number starts together: `showCombatPopup` duration is `i * 0 + clip` (it uses the constant, so a future change is one edit).
+* **SoftwareRenderer** (NOT applied yet - only engine-dependent code changed; the engine-free step-3 part has jadx noise only):
+  `drawCombatNumbers` stagger `i3 * 100` -> `i3 * 0`; `drawUnitShadow(..., boolean z)` overload (`z ? i5 : i5/2`); new `isRaisedOverRear`,
+  `drawHighlightsOnDiagonal` (uses `config.originalUi`, `drawOriginalMoveDiamond`, `drawOriginalTintDiamond`); `renderBattlefield` / `drawUnitSprite`
+  were rewritten. Port these straight from v1.0.66 in the unit-drawing drop.
+* **CustomUi** (~1180 changed lines, step 5): port from v1.0.66 directly; it must conform to `GameUi`.
+
+## Step 4c-7: GameEngine drop 6 (enemy turn) - `Engine/GameEngine+EnemyTurn.swift`
+`stepEnemyTurn` phases 0/1/2/25/26/28/27/3, `requeueFt1EnemyIfNeeded`, `presentEnemySpellImpact` (jadx name `lambda$stepEnemyTurn$26`),
+`scheduleEnemyCombatResults`, `restoreEnemyActionTargets`. `update()` (later drop) must call `stepEnemyTurn(now)` while `state == .battleEnemy`.
+* **smali-checked constants**: skip-animation cap for `startSpellEffect` is the literal **180** (jadx prints `SaveData.FT2_EXTRA_SIZE`; the player side uses 260),
+  otherwise `Int32.max`; strike wait `(anyKilled ? 480 : 300) / speed` (jadx prints `SoftwareRenderer.FB_H` = 480, same value); spell impact wait
+  `(anyKilled ? 480 : 320) / speed` then follow-up 120 ms; attack wait `skip ? 60 : (dur > 0 ? dur / 2 : 190 / speed)`; cast wait `skip ? 70 : 220 / speed`;
+  phase delays 140 (no walk), 120 (after walk), 80 (idle), 110 (after strike).
+* Event-resume behaviour: a `battleNN` encounter only sets `state = .battleEnemy` when it resumes; phase 2 then runs again, the label is already consumed, so the
+  attack starts. After `beatNN`/`afterNN` events the phase is reset to 0 and `resumeCombatAfterEvent` restores `.battleEnemy` if stage and map are unchanged.
+* `ft1EnemyFlags` (`computeIfAbsent`) is filled for every unit that goes through `Ft1NativeAI`, i.e. also for FT2 enemies; `requeueFt1EnemyIfNeeded` therefore also runs for them
+  (Java does the same: the FT2 requeue only matters when the AI moved and can still act).
+* Tests: `GameEngineEnemyTurnTests` (CI-safe: queue handling, walking/callback/result phases, requeue rules, faceDir, spell impact timing).
+* Still pending: sfx (`playWav`, `prewarmBattleSfx`) + sprite/face caches, cheats, `update` / `render`, input (`onActionDown`, pointer), SoftwareRenderer unit drawing.
+
+## Step 4c-8: GameEngine drop 7 (sfx, sprite + face caches) - `Engine/GameEngine+Assets.swift`
+`GameEnginePending.swift` no longer holds any stub; it only declares `extension GameEngine: EventVmHost {}`.
+* **Sfx**: `resolveWavPath` (aliases: sword/hit/miss/death/magic/heal/click/cancel/shop, FT1 vs FT2 targets; search `wave/`, `sound/`, `voice/`, root; FT2 `whitsle` -> `wave/whistle.wav`),
+  `playWav` (skips `PORT_ONLY_CUES` names, needs `config.sfxEnabled`), `prewarmBattleSfx` (21 names), `playUnitAnimationSfx(now)` (**`update` must call it every frame**).
+  The latter is rewritten from jadx register spaghetti: plays `battleNN` for steps whose start lies in (last, now]; loops replay each cycle; the clock is `speed`x for scripted clips and DASH_ATTACK1.
+  `Unit.sfxClockClip` changed from `Any?` to `ApdSprite.Animation?` (compared by identity).
+* **Sprites**: `getSpriteCached` (lowercase key; fallbacks: spaces -> `_`, text before the first space, trailing `b` -> `a`; FT2 `breath_4` swapped for FT1's complete copy when the
+  two files are byte-identical, see `loadSharedWindBreath`), `getSpriteForUnit(unit)` and the 2-argument form used by the dash code. The sheet-selection tail was checked against smali.
+  Failed loads stay cached as misses (`[String: ApdSprite?]`, `.some(nil)`), like Java's `HashMap.containsKey`.
+* **Faces**: `getFaceCached` (`bmp/faceNNa.bmp`, cropped with `cropPortrait`, misses cached).
+* With the sprite cache live, damage numbers now use the `number` APD digit sprites (`showCombatPopup`), and spell / hit effects resolve real clips.
+* Tests: `GameEngineAssetsTests` (folder-source VFS built on the fly: alias tables, search order, port-only cues, prewarm, negative caches).
+  Not covered without real sheets: `getSpriteForUnit` branch choice and the animation sfx clock (use `FT1_ZIP` / `FT2_ZIP` runs).
+* Still pending: cheats, `update` / `render`, input (`onActionDown`, pointer), SoftwareRenderer unit drawing (v1.0.66 versions), CustomUi, audio/picker, XcodeGen + IPA workflow.
+
+## Step 4c-9: GameEngine drop 8 (frame loop) + interim battlefield render — APK v1.0.66
+Recovered the truncated v1.0.66 archive by scanning local ZIP headers (117 complete entries, all `sources/` intact; `smali/` has the engine and render classes).
+`GameEngine_PlayerTurn.swift` that was uploaded alongside is byte-identical to `Engine/GameEngine+PlayerTurn.swift` (nothing to merge).
+The cheat actions (`cheatAddGold`, `cheatFullRestoreParty`, `cheatLevelUpParty`) were already ported in step 4c-4a; the cheat *menu* is
+`GameUi.toggleCheatMenu()` and is triggered from `onActionDown` (input drop).
+
+New file `Engine/GameEngine+Frame.swift`:
+* `update(now)`: frame delta `min(0.1, max(0.001, dt))`, bgm fade, `playUnitAnimationSfx`, stick camera pan (360 px/s, battle states, no overlay), event camera scroll,
+  smoothstep camera pan, fade, palette / white-flash stepping, per-unit sprite alpha, walk progress (5 tiles/s x speed, carries the remainder across steps,
+  `keepTileInView` for the active unit), popup expiry, battle-effect expiry, then the per-state switch
+  (**SwitchMap, verified**: 1 EVENT -> `eventVm.update`, 2 BATTLE_ANIM -> run `pendingAnimCallback` once nobody walks and `animResumeAtMs` passed,
+  3 BATTLE_ENEMY -> `stepEnemyTurn`, 4 STORY_SCROLL -> `storyScrollY += dt * speed * 34`). jadx labelled these cases with `Unit.STATUS_*` names.
+* `render(canvas, now)`: title / town / CG layers / composite CG / battlefield / blank (launcher, story scroll), then `ui.render`.
+* `focusNextUnactedAlly` (returns false outside the player phase or when nobody can act; commits a planned move first and re-runs itself),
+  `cycleActiveAlly(delta)` (jadx bridge name `m21lambda$cycleActiveAlly$28...`; falls back to all living allies), `equipItemFromUnitBag`, `unequipSlot`,
+  `isFastForwardActive`, `isR2FastForwardHeld`, `clearHeldInputs`, `isExpWindowVisible`.
+
+New file `Render/SoftwareRenderer+Battlefield.swift` (**interim**): `renderBattlefield` ports the FT1 palette step, both screen shakes, background + tile passes and the
+palette / fade tail. Highlights, units, shadows, dash presentation, cursor, spell / battle effects, combat numbers and popups are the next (unit-drawing) drop.
+* **jadx trap (smali-checked)**: the combat-shake amplitude is `Math.round(amp * (1f - elapsed / (float) duration))` - jadx dropped the `(float)` casts and printed what looks
+  like an integer division (smali has `long-to-float` + `div-float`).
+
+Tests: `GameEngineFrameTests` (delta clamp, speed scaling, smoothstep pan, fade clamp, palette stepping, walking rollover, popup expiry, one-shot anim callback,
+stick pan only in battle, fast-forward flags, exp window, ally cycling both directions + fallback, focus-next, equipment guards).
+Not compiled here (no Swift toolchain): CI `swift test` is the first compile check for 4c-9, as for the earlier drops.
+
+Still pending: input (`onActionDown` incl. cheat menu toggle, `onActionUp`, `onAnalogSticks`, pointer / world tap / hover, `pickGroundTile`, `unitTileAtScreen`),
+SoftwareRenderer unit drawing (v1.0.66: `drawUnitSprite`, `drawHighlightsOnDiagonal`, `isRaisedOverRear`, `drawCombatNumbers`, `drawUnitShadow(..., Bool)`),
+CustomUi (v1.0.66, conforms to `GameUi`), audio + file picker, XcodeGen + unsigned-IPA workflow.
+
+## Step 4c-10: GameEngine drop 9 (input) — `Engine/GameEngine+Input.swift`, APK v1.0.66
+`onActionDown`, `openBattleOrTownWindow`, `onActionUp`, `onAnalogSticks`, pointer forwarding (`onPointerDown/Move/Up`, `onRightClick` -> `ui`),
+`pickGroundTile`, `unitTileAtScreen`, `onWorldTap`, `onWorldHover`. `Fm2Map.mapPixelToTile(_:_:terrainOnly:)` is the Java 4-argument overload
+(the 2-argument form delegates with `terrainOnly: false`).
+* **Order inside `onActionDown`** (matches smali): fast-forward / speed-cycle / zoom-toggle -> story-scroll confirm -> stage-card dismissal (does not return) ->
+  global hot keys outside launcher / title (shop overlay blocks cheat menu / settings / quick load; quick save only in battle states; quick load always) ->
+  `ui.onActionDown` (a consumed action stops here) -> event / town / battle routing.
+* **jadx traps (smali-verified)**: the `$SwitchMap` numbers are explicit in the dump (1 UP ... 6 CANCEL, 7 PREV_UNIT, 8 NEXT_UNIT, 9 END_TURN, 10 MENU, 11 UNIT_LIST, 12 MINIMAP);
+  in the WAIT_DIR facing prompt **every case returns** (jadx lost the `return`s and showed fall-through into the cursor switch), so END_TURN / PREV / NEXT are ignored there.
+* Stick cursor steps are throttled to one per 145 ms, dead zone 0.55, vertical axis wins over horizontal; the right stick feeds `stickCamDx/Dy` for `update`.
+* Taps: in the facing prompt a tap within 14 px of the unit's chest confirms, otherwise the quadrant (`calcQuadrantDir`) turns the unit (a tap on the current facing confirms);
+  hover only turns the unit (no sound). Unit pick box: 16 px left / right, 52 px above and 10 px below the tile centre, nearest unit (largest x + y) wins, walking units are skipped.
+* Tests: `GameEngineInputTests` (recording `GameUi`: speed / zoom, story, event, town, hot keys, shop overlay, consumed actions, facing block, sticks, pointer forwarding)
+  + real-map picking checks with `FT1_ZIP`.
+* Still pending: SoftwareRenderer unit drawing (v1.0.66), CustomUi, audio + file picker, XcodeGen + unsigned-IPA workflow.

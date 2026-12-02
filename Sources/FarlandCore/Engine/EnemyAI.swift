@@ -1,6 +1,6 @@
 import Foundation
 
-/// Java `EnemyAI`. jadx mangled the score bookkeeping (`i6 = i8` after the physical block);
+/// Java `EnemyAI` (APK v1.0.57: status 7 = confused, 6 = silenced). jadx mangled the score bookkeeping (`i6 = i8` after the physical block);
 /// smali confirms the running best score IS updated whenever a candidate beats it.
 public final class EnemyAI {
     public final class Decision {
@@ -11,6 +11,8 @@ public final class EnemyAI {
         public var magicTargetX = 0
         public var magicTargetY = 0
         public var path: [[Int]]? = nil
+        /// v1.0.57: direction to face after acting (set by Ft1NativeAI); -1 = unchanged.
+        public var faceDir = -1
         public init() {}
     }
 
@@ -29,7 +31,7 @@ public final class EnemyAI {
         decision.destY = unit.mapY
         guard let map = map, unit.isAlive(), !unit.isImmobileStatus() else { return decision }
 
-        let confused = unit.status == 6
+        let confused = unit.status == 7
         let stationary = forceStay || (unit.team == 3 && !confused)
         let guardOnly = unit.team == 4 && !confused
         let moveMap: Pathfinder.MoveMap? = stationary ? nil : Pathfinder.computeMoveRange(map, gd, unit, units)
@@ -78,7 +80,7 @@ public final class EnemyAI {
             }
 
             // --- magic from this tile (silenced units cast nothing)
-            if unit.status == 7 { continue }
+            if unit.status == 6 { continue }
             for magic in known {
                 if magic.actualMpCost() > unit.curMp { continue }
                 if magic.isSelfChargeSkill() { continue }

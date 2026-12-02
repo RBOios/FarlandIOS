@@ -26,6 +26,8 @@ public final class SaveData {
     public var bagItemCounts = [Int](repeating: 0, count: 80)
     public var units: [Unit] = []
     public var ft2ExpPool = 0
+    /// v1.0.57: raw 168-byte FT2 tail kept verbatim (flags are only re-written from `flags` when this is nil).
+    public var ft2ExtraTail: [UInt8]? = nil
     public var eventVars = [Int](repeating: 0, count: 26)
     public var completedEvents = OrderedStringSet()
     public var townTimeOfDay = 0
@@ -169,10 +171,14 @@ public final class SaveData {
             SaveData.put32(&b, unitsEnd, SaveData.FT2_EXTRA_SIZE)
             SaveData.put32(&b, unitsEnd + 4, ft2ExpPool)
             SaveData.put32(&b, unitsEnd + 8, townTimeOfDay)
-            for i in 0..<50 {
-                let p = unitsEnd + 12 + i * 2
-                if p + 2 > total { break }
-                SaveData.put16(&b, p, flags[i])
+            if let tail = ft2ExtraTail {
+                for k in 0..<min(tail.count, 168) { b[unitsEnd + 12 + k] = tail[k] }
+            } else {
+                for i in 0..<50 {
+                    let p = unitsEnd + 12 + i * 2
+                    if p + 2 > total { break }
+                    SaveData.put16(&b, p, flags[i])
+                }
             }
         }
         var out = Data(b)
@@ -283,11 +289,15 @@ public final class SaveData {
             if b.count >= flagBase {
                 sd.ft2ExpPool = max(0, Bytes.s32(b, base + 4))
                 sd.townTimeOfDay = Bytes.s32(b, base + 8)
-                for i in 0..<50 {
-                    let p = i * 2 + flagBase
-                    if p + 2 > b.count { break }
-                    let v = Bytes.u16(b, p)
-                    if v != 0 { sd.flags[i] = v }
+                if legacy {
+                    for i in 0..<50 {
+                        let p = i * 2 + flagBase
+                        if p + 2 > b.count { break }
+                        let v = Bytes.u16(b, p)
+                        if v != 0 { sd.flags[i] = v }
+                    }
+                } else if b.count >= base + FT2_EXTRA_SIZE {
+                    sd.ft2ExtraTail = Array(b[flagBase..<(base + FT2_EXTRA_SIZE)])
                 }
             }
         }

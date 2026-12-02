@@ -1,0 +1,561 @@
+// GameEngine drop 4 (step 4c-5): player-turn flow — select / plan move / commit move, the begin* pickers,
+// cancel, cursor helpers, forecast and AoE preview. Port of the matching members of GameEngine (APK v1.0.57).
+//
+// jadx traps resolved against smali / the SwitchMap:
+//  * `cancelBattleSub`: jadx printed an EMPTY `if (state != BATTLE_PLAYER) {}`; smali has `return` there.
+//  * The `$SwitchMap` case numbers jadx prints (and mislabels as Unit.STATUS_* constants) are, from AnonymousClass1:
+//      1 IDLE, 2 MOVE_SELECT, 3 ATTACK_SELECT, 4 MAGIC_TARGET, 5 ITEM_TARGET, 6 MAGIC_PICK, 7 ITEM_PICK, 8 WAIT_DIR, 9 ACTION_MENU.
+//    So in `cancelBattleSub` the "undo planned move / deselect" branch (case 9) belongs to ACTION_MENU, and
+//    MOVE/ATTACK_SELECT, MAGIC_PICK, ITEM_PICK, WAIT_DIR all go back to the action menu.
+//  * `beginMagicPick` compares the status with literal 6 = SILENCE (swapped with CONFUSE in v1.0.57).
+//  * `updateAoePreviewForCursor`'s `case Unit.STATUS_PETRIFY /* 5 */` is simply aoeType 5.
+//
+// Swift notes:
+//  * Java `Runnable` closures that are stored on the engine (`pendingAnimCallback`, `resumeCombatAfterEvent`) capture
+//    `self` weakly to avoid a retain cycle.
+//  * Java `ui` may be unset in tests; every call is `ui?.`.
+//  * The three attack/magic/item executors belong to the next drop and are stubbed in GameEnginePending.swift.
+
+import Foundation
+
+extension GameEngine {
+    // MARK: - small helpers
+
+    /// Java `isTileInList(List<int[]>, x, y)`
+    static func isTileInList(_ list: [[Int]]?, _ x: Int, _ y: Int) -> Bool {
+        guard let list = list else { return false }
+        for t in list where t[0] == x && t[1] == y { return true }
+        return false
+    }
+
+    func isTileInList(_ list: [[Int]]?, _ x: Int, _ y: Int) -> Bool {
+        GameEngine.isTileInList(list, x, y)
+    }
+
+    /// Java `calcQuadrantDir(dx, dy)`
+    public static func calcQuadrantDir(_ dx: Int, _ dy: Int) -> Int {
+        if dy >= 0 { return dx >= 0 ? 1 : 0 }
+        return dx >= 0 ? 3 : 2
+    }
+
+    func isCurrentCombatant(_ unit: Unit?) -> Bool {
+        guard let u = unit, u.slotIndex >= 0, u.slotIndex < units.count else { return false }
+        return units[u.slotIndex] === u && u.visible && u.isAlive()
+    }
+
+    // MARK: - cursor
+
+    func moveCursor(_ dx: Int, _ dy: Int) {
+        guard let map = currentMap else { return }
+        let x = max(0, min(map.gridSize - 1, cursorX + dx))
+        let y = max(0, min(map.gridSize - 1, cursorY + dy))
+        if map.inBounds(x, y) {
+            cursorX = x
+            cursorY = y
+            keepCursorInView()
+            updateForecastForCursor()
+            updateAoePreviewForCursor()
+        }
+    }
+
+    func keepCursorInView() { keepTileInView(cursorX, cursorY) }
+
+    func keepTileInView(_ tx: Int, _ ty: Int) {
+        guard let map = currentMap else { return }
+        let p = map.tileToMapPixel(tx, ty)
+        let sx = Float(p.x) - camX
+        let sy = Float(p.y) - camY
+        if sx < 80.0 {
+            camX = Float(p.x - 80)
+        } else if sx > 560.0 {
+            camX = Float(p.x - 560)
+        }
+        if sy < 72.0 {
+            camY = Float(p.y - 72)
+        } else if sy > 388.0 {
+            camY = Float(p.y - 388)
+        }
+        clampCamera()
+    }
+
+    public func updateForecastForCursor() {
+        activeForecast = nil
+        forecastTarget = nil
+        guard state == .battlePlayer, battleSub == .attackSelect, let unit = selectedUnit,
+              let target = findUnitAt(cursorX, cursorY), target.isEnemy(),
+              isTileInList(actionHighlightTiles, cursorX, cursorY), let gd = data else { return }
+        forecastTarget = target
+        guard let plan = plannedPlayerMove else {
+            activeForecast = combat.forecastPhysical(currentMap, gd, unit, target, cheats)
+            return
+        }
+        // Forecast from the planned destination: temporarily move the unit and restore it afterwards.
+        let ox = unit.mapX, oy = unit.mapY, steps = unit.dashSteps, dir = unit.dashDir
+        updateUnitDashFromPath(unit, plan.path)
+        unit.mapX = plan.x
+        unit.mapY = plan.y
+        defer {
+            unit.mapX = ox
+            unit.mapY = oy
+            unit.dashSteps = steps
+            unit.dashDir = dir
+        }
+        activeForecast = combat.forecastPhysical(currentMap, gd, unit, target, cheats)
+    }
+
+    public func updateAoePreviewForCursor() {
+        aoePreviewTiles = nil
+        guard state == .battlePlayer, battleSub == .magicTarget, let unit = selectedUnit, let magic = selectedMagic,
+              isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+        switch magic.aoeType {
+        case 1:
+            let r = magic.aoeRadiusFor(unit)
+            if r > 0 { aoePreviewTiles = Pathfinder.computeRangeDiamond(currentMap, cursorX, cursorY, 0, r) }
+        case 2:
+            aoePreviewTiles = Pathfinder.computeDirectionalLine(
+                currentMap, unit.mapX, unit.mapY, Pathfinder.calcDirection(unit.mapX, unit.mapY, cursorX, cursorY),
+                max(1, magic.minRange), max(1, magic.maxRange))
+        case 3:
+            if magic.maxRange > 0 {
+                aoePreviewTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY,
+                                                                 max(0, magic.minRange), magic.maxRange)
+            }
+        case 5:
+            let dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, cursorX, cursorY)
+            var tiles = Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir, magic.minRange, magic.maxRange)
+            tiles += Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir ^ 3, magic.minRange, magic.maxRange)
+            aoePreviewTiles = tiles
+        default:
+            break
+        }
+    }
+
+    // MARK: - confirm key on the map
+
+    public func selectTileAtCursor() {
+        guard state == .battlePlayer, currentMap != nil else { return }
+        switch battleSub {
+        case .idle:
+            playHaptic(.confirm)
+            let u = findUnitAt(cursorX, cursorY)
+            if let u = u, u.isPlayerControlled(), u.canMove || u.canAct, !u.isImmobileStatus() {
+                selectedUnit = u
+                discardPlannedMove()
+                battleSub = .actionMenu
+                ui?.openActionMenu(u)
+                playWav("click", false)
+            } else if let u = u, u.team == 7 {
+                // chests / loot objects: show the gold amount or the item name
+                playWav("click", false)
+                let text: String
+                if u.bag[0] != 0 || u.bag[1] <= 0 {
+                    text = data.map { u.getDisplayName($0) } ?? ""
+                } else {
+                    text = "\(u.bag[1]) G"
+                }
+                showBanner(text, 1250)
+            } else if let u = u {
+                playWav("click", false)
+                ui?.openUnitSheetFor(u)
+            } else {
+                ui?.openSystemMenu()
+            }
+
+        case .moveSelect:
+            guard let unit = selectedUnit, let moveMap = currentMoveMap, moveMap.canReach(cursorX, cursorY) else { return }
+            playHaptic(.confirm)
+            let path = moveMap.getPath(cursorX, cursorY)
+            clearHighlights()
+            let afterWalk: () -> Void = { [weak self] in
+                self?.keepCursorInView()
+                self?.openSelectedActionMenu()
+            }
+            if path.count > 1 && unit.canAct && hasEnemyInAttackRange(cursorX, cursorY) {
+                plannedPlayerMove = PlayerMovePreview(path)
+                if config.walkBeforeAction {
+                    walkPlannedMove(afterWalk)
+                } else {
+                    keepCursorInView()
+                    openSelectedActionMenu()
+                }
+            } else if path.count > 1 && unit.canAct {
+                plannedPlayerMove = PlayerMovePreview(path)
+                walkPlannedMove(afterWalk)
+            } else if path.count > 1 {
+                plannedPlayerMove = PlayerMovePreview(path)
+                commitPlayerMove(nil) { [weak self] in self?.openSelectedActionMenu() }
+            } else {
+                openSelectedActionMenu()
+            }
+            playWav("click", false)
+
+        case .attackSelect:
+            guard let unit = selectedUnit, let target = findUnitAt(cursorX, cursorY), target.isEnemy(),
+                  isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+            playHaptic(.confirm)
+            if plannedPlayerMove == nil {
+                startPlayerPhysicalAttack(unit, target, nil)
+            } else {
+                commitPlayerMove(target, nil)
+            }
+
+        case .magicTarget:
+            guard let unit = selectedUnit, let magic = selectedMagic,
+                  isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+            playHaptic(.confirm)
+            let x = cursorX, y = cursorY
+            ui?.confirmMagicCast { [weak self] in
+                guard let self = self, self.state == .battlePlayer, self.battleSub == .magicTarget,
+                      self.selectedUnit === unit, self.selectedMagic === magic else { return }
+                self.executePlayerMagicCast(unit, magic, x, y)
+            }
+
+        case .itemTarget:
+            guard let unit = selectedUnit, selectedConsumableBagIdx >= 0,
+                  let target = findUnitAt(cursorX, cursorY), unit.isSameSide(target),
+                  isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+            playHaptic(.confirm)
+            executePlayerUseItem(unit, target, selectedConsumableBagIdx)
+
+        case .actionMenu, .magicPick, .itemPick, .waitDir:
+            break
+        }
+    }
+
+    // MARK: - move planning
+
+    public func hasPlannedPlayerMove() -> Bool { plannedPlayerMove != nil }
+
+    public func getPlayerMovePreview(_ unit: Unit?) -> PlayerMovePreview? {
+        if unit === selectedUnit && state == .battlePlayer { return plannedPlayerMove }
+        return nil
+    }
+
+    func hasEnemyInAttackRange(_ x: Int, _ y: Int) -> Bool {
+        guard let gd = data, let me = selectedUnit else { return false }
+        for slot in units {
+            if let u = slot, u.visible, u.isAlive(), u.isEnemy(),
+               CombatEngine.isPhysicalTargetInRange(currentMap, gd, me, x, y, u) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func openSelectedActionMenu() {
+        guard let unit = selectedUnit else { return }
+        if unit.canAct {
+            battleSub = .actionMenu
+            ui?.openActionMenu(unit)
+        } else {
+            finishUnitTurn(unit)
+        }
+    }
+
+    /// Walks the unit along the planned path, then runs `then` (only if the plan is still the same one).
+    func walkPlannedMove(_ then: @escaping () -> Void) {
+        guard let preview = plannedPlayerMove, let unit = selectedUnit else { return }
+        preview.unit = unit
+        preview.originX = unit.mapX
+        preview.originY = unit.mapY
+        preview.originDir = unit.dir
+        let now = currentNowMs()
+        startPathWalk(unit, preview.path, now)
+        state = .battleAnim
+        animResumeAtMs = now
+        pendingAnimCallback = { [weak self] in
+            guard let self = self else { return }
+            self.state = .battlePlayer
+            unit.mapX = preview.x
+            unit.mapY = preview.y
+            unit.dir = preview.dir
+            preview.walked = self.plannedPlayerMove === preview
+            if preview.walked { then() }
+        }
+    }
+
+    /// Commits the planned move. `target` is set when the move ends in a physical attack on that unit;
+    /// otherwise `runnable` is what to do after arriving.
+    func commitPlayerMove(_ target: Unit?, _ runnable: (() -> Void)?) {
+        guard let mover = selectedUnit, let preview = plannedPlayerMove else { return }
+        var path = preview.path
+        let alreadyWalked = preview.walked
+        var chargeFrom: [Int]? = nil
+        plannedPlayerMove = nil
+        clearHighlights()
+        let dest = path[path.count - 1]
+        updateUnitDashFromPath(mover, path)
+
+        if let target = target, !config.skipAllyBattleAnim, let gd = data {
+            // Would the attack be a charge-dash from the destination? (needs the unit "standing" there to ask)
+            let ox = mover.mapX, oy = mover.mapY
+            mover.mapX = dest[0]
+            mover.mapY = dest[1]
+            defer {
+                mover.mapX = ox
+                mover.mapY = oy
+            }
+            if CombatEngine.isChargeDash(gd, mover, target, Pathfinder.calcDirection(mover.mapX, mover.mapY, target.mapX, target.mapY)),
+               let sheet = getSpriteForUnit(mover, "DASH_ATTACK1"), sheet.hasExactOrPrefixedAnim("DASH_ATTACK1"),
+               path.count >= 3 {
+                chargeFrom = path[path.count - 3]
+            }
+        }
+
+        var after = runnable
+        if let target = target {
+            let from = chargeFrom
+            after = { [weak self] in self?.startPlayerPhysicalAttack(mover, target, from) }
+        }
+        let finalAction = after
+
+        let arrive: () -> Void = { [weak self] in
+            guard let self = self else { return }
+            self.state = .battlePlayer
+            mover.mapX = dest[0]
+            mover.mapY = dest[1]
+            if !self.cheats.infiniteActions { mover.canMove = false }
+            self.checkTreasureAt(mover)
+            if self.state == .event {
+                // a treasure event started: finish the action once it is over (if the combatants still stand)
+                self.resumeCombatAfterEvent = { [weak self] in
+                    guard let self = self, self.isCurrentCombatant(mover) else { return false }
+                    if let t = target, !self.isCurrentCombatant(t) { return false }
+                    self.state = .battlePlayer
+                    finalAction?()
+                    return true
+                }
+            } else {
+                finalAction?()
+            }
+        }
+
+        if alreadyWalked {
+            arrive()
+            return
+        }
+        let now = currentNowMs()
+        if chargeFrom != nil { path = Array(path[0..<(path.count - 2)]) }   // the last two steps are the dash itself
+        startPathWalk(mover, path, now)
+        state = .battleAnim
+        animResumeAtMs = now
+        pendingAnimCallback = arrive
+    }
+
+    // MARK: - begin* (menu entries)
+
+    public func beginMoveSelect() {
+        guard let unit = selectedUnit, unit.canMove, !hasPlannedPlayerMove(), let gd = data else { return }
+        let moveMap = Pathfinder.computeMoveRange(currentMap, gd, unit, units)
+        currentMoveMap = moveMap
+        moveHighlightTiles = moveMap.reachableTiles
+        actionHighlightTiles = nil
+        aoePreviewTiles = nil
+        battleSub = .moveSelect
+    }
+
+    public func beginAttackSelect() {
+        guard let unit = selectedUnit, unit.canAct, let gd = data, let map = currentMap else { return }
+        clearHighlights()
+        let px = plannedPlayerMove?.x ?? unit.mapX
+        let py = plannedPlayerMove?.y ?? unit.mapY
+        var tiles = Pathfinder.computeRangeDiamond(map, px, py, unit.getAttackMinRange(gd), unit.getAttackMaxRange(gd))
+        if CombatEngine.isPiercingWeapon(gd, unit) {
+            // piercing weapons only hit straight lines at (almost) the same height
+            let h = map.getTileHeight(px, py)
+            tiles.removeAll { t in
+                !(t[0] == px || t[1] == py) || abs(map.getTileHeight(t[0], t[1]) - h) > 4
+            }
+        }
+        actionHighlightTiles = tiles
+        actionHighlightSupport = false
+        battleSub = .attackSelect
+        for t in tiles {
+            if let u = findUnitAt(t[0], t[1]), u.isEnemy() {
+                cursorX = t[0]
+                cursorY = t[1]
+                keepCursorInView()
+                updateForecastForCursor()
+                return
+            }
+        }
+    }
+
+    public func beginMagicPick() {
+        guard let unit = selectedUnit, unit.canAct else { return }
+        if unit.status == Unit.STATUS_SILENCE {
+            showBanner("침묵 상태에서는 마법을 사용할 수 없습니다!", 1500)
+        } else if hasPlannedPlayerMove() {
+            commitPlayerMove(nil) { [weak self] in self?.beginMagicPick() }
+        } else {
+            battleSub = .magicPick
+            ui?.openMagicPicker(unit)
+        }
+    }
+
+    public func beginMagicTarget(_ magic: GameData.MagicDef?) {
+        guard let unit = selectedUnit, let magic = magic else { return }
+        if !cheats.godMode && unit.curMp < magic.actualMpCost() {
+            showBanner("MP가 부족합니다!", 1400)
+            return
+        }
+        selectedMagic = magic
+        clearHighlights()
+        let minR = max(0, magic.minRange)
+        let maxR = max(minR, magic.maxRange)
+        if magic.isSelfChargeSkill() || magic.aoeType == 4 || (magic.aoeType == 3 && maxR == 0) {
+            actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, 0, 0)
+            cursorX = unit.mapX
+            cursorY = unit.mapY
+        } else if magic.aoeType == 2 || magic.aoeType == 5 {
+            var tiles: [[Int]] = []
+            for dir in 0..<4 {
+                tiles += Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir, max(1, minR), max(1, maxR))
+            }
+            actionHighlightTiles = tiles
+        } else {
+            actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, minR, maxR)
+        }
+        actionHighlightSupport = magic.isHealingOrSupport()
+        battleSub = .magicTarget
+
+        if magic.id == 41 || magic.id == 69 {
+            // revive spells start on the first fallen party member in range
+            for slot in units {
+                if let u = slot, u.isActive(), u.visible, u.isPlayerControlled(), !u.isAlive(),
+                   isTileInList(actionHighlightTiles, u.mapX, u.mapY) {
+                    cursorX = u.mapX
+                    cursorY = u.mapY
+                    break
+                }
+            }
+        } else if !magic.isSelfChargeSkill() && magic.aoeType != 4 {
+            for t in actionHighlightTiles ?? [] {
+                guard let u = findUnitAt(t[0], t[1]) else { continue }
+                if !actionHighlightSupport {
+                    if u.isEnemy() {
+                        cursorX = t[0]
+                        cursorY = t[1]
+                        break
+                    }
+                } else if u.isPlayerControlled() {
+                    cursorX = t[0]
+                    cursorY = t[1]
+                    break
+                }
+            }
+        }
+        updateAoePreviewForCursor()
+    }
+
+    public func beginItemPick() {
+        guard let unit = selectedUnit, unit.canAct else { return }
+        if hasPlannedPlayerMove() {
+            commitPlayerMove(nil) { [weak self] in self?.beginItemPick() }
+        } else {
+            battleSub = .itemPick
+            ui?.openItemPicker()
+        }
+    }
+
+    public func beginItemTarget(_ bagIndex: Int) {
+        guard let unit = selectedUnit, bagIndex >= 0, bagIndex < 80, bagItemIds[bagIndex] != 0 else { return }
+        selectedConsumableBagIdx = bagIndex
+        clearHighlights()
+        actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, 0, 1)
+        actionHighlightSupport = true
+        cursorX = unit.mapX
+        cursorY = unit.mapY
+        battleSub = .itemTarget
+    }
+
+    public func waitSelectedUnit() {
+        guard let unit = selectedUnit else { return }
+        if hasPlannedPlayerMove() {
+            commitPlayerMove(nil) { [weak self] in self?.waitSelectedUnit() }
+            return
+        }
+        centerCameraOnTile(unit.mapX, unit.mapY)
+        cursorX = unit.mapX
+        cursorY = unit.mapY
+        clearHighlights()
+        waitDirAfterAction = false
+        battleSub = .waitDir
+    }
+
+    // MARK: - cancel
+
+    public func cancelBattleSub() {
+        guard state == .battlePlayer else { return }          // jadx lost this `return`
+        if battleSub == .waitDir && waitDirAfterAction {
+            confirmWaitFacing()
+            return
+        }
+        playWav("cancel", false)
+        switch battleSub {
+        case .idle:
+            ui?.openSystemMenu()
+        case .moveSelect, .attackSelect, .magicPick, .itemPick, .waitDir:
+            clearHighlights()
+            if let plan = plannedPlayerMove {
+                cursorX = plan.x
+                cursorY = plan.y
+                keepCursorInView()
+            }
+            battleSub = .actionMenu
+            if let unit = selectedUnit { ui?.openActionMenu(unit) }
+        case .magicTarget:
+            clearHighlights()
+            battleSub = .magicPick
+            if let unit = selectedUnit { ui?.openMagicPicker(unit) }
+        case .itemTarget:
+            clearHighlights()
+            battleSub = .itemPick
+            ui?.openItemPicker()
+        case .actionMenu:
+            if let plan = plannedPlayerMove {
+                // undo the planned move and go back to choosing a destination
+                cursorX = plan.x
+                cursorY = plan.y
+                discardPlannedMove()
+                beginMoveSelect()
+            } else {
+                clearHighlights()
+                selectedUnit = nil
+                battleSub = .idle
+            }
+        }
+    }
+
+    // MARK: - physical attack entry (the animation/resolution half is the next drop)
+
+    /// Java `m18lambda$commitPlayerMove$5` ("startPlayerPhysicalAttack"): optional battle-start event, then the attack.
+    /// `dashFrom` is the tile the charge-dash starts from (nil = ordinary attack).
+    func startPlayerPhysicalAttack(_ attacker: Unit, _ defender: Unit, _ dashFrom: [Int]?) {
+        actionInProgressUnit = attacker
+        clearHighlights()
+        lastCombatAttacker = attacker
+        lastCombatDefender = defender
+        if startBattleEncounter(defender.unitId, attacker, defender, { [weak self] in
+            self?.runPlayerPhysicalAttack(attacker, defender, dashFrom)
+        }) {
+            return
+        }
+        runPlayerPhysicalAttack(attacker, defender, dashFrom)
+    }
+
+    /// Runs a `battleNN` stage event when the defender's unit id has one; `run` continues the attack after the event.
+    func startBattleEncounter(_ defenderUnitId: Int, _ attacker: Unit, _ defender: Unit, _ run: @escaping () -> Void) -> Bool {
+        guard let map = currentMap else { return false }
+        let stage = currentStage
+        let mapId = map.mapId
+        if !tryTriggerStageEvent(String(format: "battle%02ld", defenderUnitId)) { return false }
+        resumeCombatAfterEvent = { [weak self] in
+            guard let self = self, self.currentStage == stage, self.currentMap?.mapId == mapId,
+                  self.isCurrentCombatant(attacker), self.isCurrentCombatant(defender) else { return false }
+            run()
+            return true
+        }
+        return true
+    }
+}

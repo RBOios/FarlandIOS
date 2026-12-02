@@ -116,3 +116,58 @@ final class SpellEffectPureTests: XCTestCase {
         XCTAssertFalse(SpellEffectSequence.usesBattleRandom(false, 1))
     }
 }
+
+final class V1057Tests: XCTestCase {
+    func testStatusNumberingSwap() {
+        XCTAssertEqual(FarlandCore.Unit.STATUS_SILENCE, 6)
+        XCTAssertEqual(FarlandCore.Unit.STATUS_CONFUSE, 7)
+        let u = FarlandCore.Unit()
+        u.status = 6; XCTAssertEqual(u.getStatusText(), "침묵")
+        u.status = 7; XCTAssertEqual(u.getStatusText(), "혼란")
+    }
+
+    func testFt1HostileFlipsWhenAttackerConfused() {
+        let a = FarlandCore.Unit(); a.unitId = 20; a.team = 2
+        let p = FarlandCore.Unit(); p.unitId = 1; p.team = 0
+        XCTAssertTrue(Ft1NativeAI.hostile(a, p))
+        a.status = 7                                   // confused (v1.0.57 numbering)
+        XCTAssertFalse(Ft1NativeAI.hostile(a, p))
+        a.status = 6                                   // silenced: still hostile
+        XCTAssertTrue(Ft1NativeAI.hostile(a, p))
+        let npc = FarlandCore.Unit(); npc.unitId = 30; npc.team = 1
+        XCTAssertFalse(Ft1NativeAI.hostile(a, npc))     // team 1 is never hostile
+    }
+
+    func testSaveDataKeepsRawFt2Tail() {
+        let sd = SaveData()
+        XCTAssertNil(sd.ft2ExtraTail)
+        sd.ft2ExtraTail = [UInt8](repeating: 7, count: 168)
+        XCTAssertEqual(sd.ft2ExtraTail?.count, 168)
+    }
+}
+
+final class Ft1NativeAIRealDataTests: XCTestCase {
+    func testAdjacentEnemyAttacksPlayer() throws {
+        guard let path = ProcessInfo.processInfo.environment["FT1_ZIP"] else { throw XCTSkip("FT1_ZIP not set") }
+        let vfs = try GameVfs(source: URL(fileURLWithPath: path), cacheDir: nil)
+        let gd = GameData.load(vfs, hard: false, newData: false)
+        let map = try XCTUnwrap(Fm2Map.load(vfs, 1))
+        var pair: (Int, Int, Int, Int)? = nil
+        search: for y in 0..<map.gridSize { for x in 0..<(map.gridSize - 1) {
+            if let a = map.getTile(x, y), let b = map.getTile(x + 1, y),
+               a.blockA == 0, b.blockA == 0, a.blockB == 0, b.blockB == 0, a.terrain > 0, b.terrain > 0, a.height == b.height {
+                pair = (x, y, x + 1, y); break search
+            }
+        } }
+        let (ax, ay, bx, by) = try XCTUnwrap(pair)
+        func mk(_ id: Int, _ team: Int, _ x: Int, _ y: Int) -> FarlandCore.Unit {
+            let u = FarlandCore.Unit(); u.unitId = id; u.team = team; u.raceId = 1; u.level = 5
+            u.maxHp = 50; u.curHp = 50; u.maxMp = 10; u.curMp = 10; u.mapX = x; u.mapY = y
+            return u
+        }
+        let player = mk(1, 0, ax, ay), enemy = mk(20, 2, bx, by)
+        let d = Ft1NativeAI().decide(map, gd, enemy, [player, enemy], false, false)
+        XCTAssertTrue(d.attackTarget === player)
+        if let path = d.path { XCTAssertEqual(path.first, [enemy.mapX, enemy.mapY]); XCTAssertEqual(path.last, [d.destX, d.destY]) }
+    }
+}
