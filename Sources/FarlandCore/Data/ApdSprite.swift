@@ -24,8 +24,10 @@ public final class ApdSprite {
         public let moveX: Int
         public let moveY: Int
         public let sfxId: Int
-        public init(_ frame: Int, _ dur: Int, _ mx: Int, _ my: Int, _ sfx: Int = 0) {
-            frameIndex = frame; durationMs = dur; moveX = mx; moveY = my; sfxId = sfx
+        /// v1.0.75: the step carries an `A` marker (outside parentheses) = the moment a strike/arrow lands.
+        public let impact: Bool
+        public init(_ frame: Int, _ dur: Int, _ mx: Int, _ my: Int, _ sfx: Int = 0, _ impact: Bool = false) {
+            frameIndex = frame; durationMs = dur; moveX = mx; moveY = my; sfxId = sfx; self.impact = impact
         }
     }
 
@@ -35,6 +37,8 @@ public final class ApdSprite {
         public let triggerSfxId: Int
         public let hasStepSfx: Bool
         public let totalDurationMs: Int
+        /// v1.0.75: cumulative time at the first impact step, -1 when the script has none.
+        public let impactMs: Int
 
         public init(name: String, steps: [AnimStep], triggerSfxId: Int) {
             self.name = name
@@ -44,8 +48,13 @@ public final class ApdSprite {
             for s in steps { sfx = sfx || s.sfxId > 0 }
             hasStepSfx = sfx
             var total = 0
-            for s in steps { total += max(16, s.durationMs) }
+            var impactAt = -1
+            for s in steps {
+                if s.impact && impactAt < 0 { impactAt = total }
+                total += max(16, s.durationMs)
+            }
             totalDurationMs = max(16, total)
+            impactMs = impactAt
         }
     }
 
@@ -55,10 +64,13 @@ public final class ApdSprite {
     public let frames: [Frame?]
     public let anims: [String: Animation]
     public let firstAnim: Animation?
+    /// v1.0.75: the raw per-animation scripts (keys upper-cased), used by the arrow-flight code.
+    public let rawScripts: [String: String]
 
-    private init(name: String, bmps: [BmpImage?], cells: [Cell?], frames: [Frame?], anims: [String: Animation], firstAnim: Animation?) {
+    private init(name: String, bmps: [BmpImage?], cells: [Cell?], frames: [Frame?], anims: [String: Animation], firstAnim: Animation?,
+                 rawScripts: [String: String] = [:]) {
         self.name = name; self.bmps = bmps; self.cells = cells; self.frames = frames
-        self.anims = anims; self.firstAnim = firstAnim
+        self.anims = anims; self.firstAnim = firstAnim; self.rawScripts = rawScripts
     }
 
     // MARK: - load
@@ -183,7 +195,8 @@ public final class ApdSprite {
             synthesizeCombinedStride(&anims, pre + "WALKA1", pre + "WALKA2", pre + "WALKA")
             synthesizeCombinedStride(&anims, pre + "WALKB1", pre + "WALKB2", pre + "WALKB")
         }
-        return ApdSprite(name: trimmed, bmps: bmps, cells: cells, frames: frames, anims: anims, firstAnim: first)
+        return ApdSprite(name: trimmed, bmps: bmps, cells: cells, frames: frames, anims: anims, firstAnim: first,
+                         rawScripts: scripts)
     }
 
     private static func synthesizeCombinedStride(_ map: inout [String: Animation], _ a: String, _ b: String, _ out: String) {
@@ -266,7 +279,7 @@ public final class ApdSprite {
         }
     }
 
-    private static func parseAnimScript(_ script: String, _ frameCount: Int, _ sfxOut: inout Int,
+    static func parseAnimScript(_ script: String, _ frameCount: Int, _ sfxOut: inout Int,
                                         _ map: [String: String]?, _ depth: Int, _ moves: Bool) -> [AnimStep] {
         var steps: [AnimStep] = []
         let ns = script as NSString
@@ -321,7 +334,7 @@ public final class ApdSprite {
                         // Java long arithmetic, division truncates toward zero
                         let mx = accX + Int((Int64(dx) * Int64(cum)) / Int64(total))
                         let my = accY + Int((Int64(dy) * Int64(cum)) / Int64(total))
-                        steps[k] = AnimStep(st.frameIndex, st.durationMs, mx, my, st.sfxId)
+                        steps[k] = AnimStep(st.frameIndex, st.durationMs, mx, my, st.sfxId, st.impact)
                     }
                     accX += dx
                     accY += dy
@@ -337,31 +350,35 @@ public final class ApdSprite {
                     if t.isEmpty { continue }
                     var prev = -1
                     var pendingSfx = 0
+                    var pendingImpact = false
                     for sub in javaSplit(t, "-") {
                         let s = TextCodec.javaTrim(sub)
                         if s.isEmpty { continue }
                         let marker = markerSfx(s)
                         if marker > 0 && sfxOut < 0 { sfxOut = marker }
                         let sfx = marker <= 0 ? pendingSfx : marker
+                        let impact = pendingImpact || s.replacingOccurrences(of: "\\([^)]*\\)", with: "", options: .regularExpression).contains("A")
                         let value = parseIntSafe(stripSfxMarkers(s), -1) ?? -1
                         if value < 0 {
                             pendingSfx = sfx
+                            pendingImpact = impact
                             continue
                         }
                         let f = clampFrame(value, frameCount)
                         if prev < 0 {
-                            steps.append(AnimStep(f, duration, accX, accY, sfx))
+                            steps.append(AnimStep(f, duration, accX, accY, sfx, impact))
                         } else if prev != f {
                             let dir = prev < f ? 1 : -1
                             var k = prev + dir
                             while true {
-                                steps.append(AnimStep(clampFrame(k, frameCount), duration, accX, accY, k == f ? sfx : 0))
+                                steps.append(AnimStep(clampFrame(k, frameCount), duration, accX, accY, k == f ? sfx : 0, k == f && impact))
                                 if k == f { break }
                                 k += dir
                             }
                         }
                         prev = f
                         pendingSfx = 0
+                        pendingImpact = false
                     }
                 }
             }

@@ -17,3 +17,9 @@
 - FT2에는 BGM/TrackNN.mp3 와 MUSIC/TrackNN.ogg 가 같은 25곡(02~26)으로 둘 다 있음 -> 후보 순서(mp3 먼저) 때문에 평소엔 mp3만 재생되고 ogg는 쓰이지 않음
 - Diagnostics: 9번 항목(ogg 파일을 SFBAudioEngine으로 열 수 있는지 + mp3 없이 ogg만 있는 트랙 수) 추가
 - Diagnostics: '재생 시험' 옆에 'ogg 들어보기' 버튼 — music 폴더의 첫/중간/마지막 곡을 4초씩 직접 재생
+
+# Step 5a-2: 유닛 그리기 (v1.0.75)
+- Render/SoftwareRenderer+Battlefield.swift : renderBattlefield 전체 (타일/하이라이트/유닛 대각선 인터리브, 유닛 스프라이트, 쓰러진 아군 DEAD/DOWN2, 대시 잔상, 화살 비행, 이펙트, 커서, HP바, 방향 화살표, 데미지 숫자, 대시 줌)
+- smali 확인: 전투 흔들림/화살 진행도/사망 페이드는 실수 나눗셈, HP바 색(아군 초록↔회색, 적 -1092784)
+- 테스트: RendererBattlefieldTests (맵 없는 프레임, 쓰러진 아군 판정, 페이드)
+- 다음(5b): CustomUi (메뉴/대사창/HUD)

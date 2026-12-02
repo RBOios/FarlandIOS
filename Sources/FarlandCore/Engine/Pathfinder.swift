@@ -120,9 +120,10 @@ public enum Pathfinder {
         let jumpDown = flying ? 99 : ((race == nil || race!.jumpDown <= 0) ? 4 : race!.jumpDown)
 
         // Other living, visible, non-object units block tiles (later units overwrite earlier ones, like HashMap.put).
+        // v1.0.75: fallen party members (team 0, status 1) keep blocking their tile as well.
         var occupied: [Int: Unit] = [:]
         for u in units {
-            if let u = u, u.isAlive(), u.visible, u !== unit, u.team != 7 {
+            if let u = u, u.isAlive() || (u.isActive() && u.team == 0 && u.status == 1), u.visible, u !== unit, u.team != 7 {
                 occupied[(u.mapY * n) + u.mapX] = u
             }
         }

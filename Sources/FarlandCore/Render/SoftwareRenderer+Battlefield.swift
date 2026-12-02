@@ -1,26 +1,42 @@
-// INTERIM port of SoftwareRenderer.renderBattlefield (APK v1.0.66).
+// Port of SoftwareRenderer.renderBattlefield and its helpers (APK v1.0.75) — step 5a-2 (unit drawing).
 //
-// What is ported exactly: FT1 event palette step, the two screen shakes (event shake + combat shake), the map background and both tile
-// passes (via `renderMap`), and the palette / fade tail. What is NOT ported yet (the unit-drawing drop): the highlight mask and
-// `drawHighlightsOnDiagonal`, units between the two tile passes (`drawUnitSprite`, shadows, dash presentation), the cursor, spell /
-// battle effects, combat numbers and popups. Until then battles show the bare map, which is enough to check camera, shake and fades.
+// Order of one frame (smali-verified call sequence):
+//   background -> tile pass 1 (ground parts, whole map) -> per iso diagonal d: [tall parts, with the extra ground draw for tiles
+//   raised over their rear neighbours] -> highlights -> units whose depth <= d -> pass-1 layer parts -> units left over ->
+//   "hidden behind obstacle" ghosts (alpha 58) -> battle effect / caster effect / spell sequence -> arrow flight (v1.0.75) ->
+//   cursor brackets -> HP bars + selection diamond -> facing arrows -> combat numbers -> palette / fade -> dash zoom.
 //
-// jadx dropped the `(float)` casts in the combat-shake amplitude; smali (`long-to-float` / `div-float`) confirms float division:
-//   amp = Math.round(combatShakeAmp * (1f - (elapsed / (float) duration)))
+// jadx traps found while porting (all checked in smali, so the Swift code uses the smali behaviour):
+//  * combat-shake amplitude, arrow-flight progress and the dying-fade progress are FLOAT divisions (long-to-float + div-float)
+//    although jadx prints `long / int`;
+//  * HP bar colour: player units -> green while they can still move or act, grey (-9730699) when done; every other unit -> -1092784
+//    (v1.0.66 jadx showed this inverted);
+//  * v1.0.75 jadx output of drawUnitSprite is mangled (`!z3`, `isPlayerControlled() ||`); the instruction sequence is identical to
+//    v1.0.66 except for the knocked-out-ally DEAD / DOWN2 selection, so the v1.0.66 logic plus that change is ported.
 
 import Foundation
 
 extension SoftwareRenderer {
+
+    private static let turnDirNames = ["SOUTH", "EAST", "WEST", "NORTH"]
+
+    // MARK: - renderBattlefield
+
     public func renderBattlefield(_ engine: GameEngine, _ nowMs: Int64) {
         let step = engine.getFt1EventPaletteStep(nowMs)
+        dash = engine.getDashPresentation(nowMs)
         guard let map = engine.currentMap else {
-            beginEmptyField(step: step, engine: engine)
-            applyPaletteAndFade(engine.palR, engine.palG, engine.palB, engine.whiteFlash, engine.fadeAlpha)
+            ft1PaletteStep = step
+            clear(argb(-16117990))
+            worldScaleX = 1
+            worldScaleY = 1
+            worldLeft = Float(Int(engine.camX))
+            worldTop = Float(Int(engine.camY))
+            applyPaletteAndFade(engine.palR, engine.palG, engine.palB, engine.whiteFlash, engine.getFadeAlpha())
             return
         }
         var camX = Int(engine.camX)            // Java (int) cast truncates toward zero, as Swift's Int(Float) does
         var camY = Int(engine.camY)
-
         if nowMs < engine.screenShakeEndMs && engine.screenShakeAmp > 0 {
             let amp = engine.screenShakeAmp
             camX += ((nowMs / 32) & 1) == 0 ? amp : -amp
@@ -29,7 +45,7 @@ extension SoftwareRenderer {
             camY += dy
         }
         if nowMs < engine.combatShakeEndMs {
-            let elapsed = max(0, nowMs - engine.combatShakeStartMs)
+            let elapsed = max(Int64(0), nowMs - engine.combatShakeStartMs)
             let duration = Float(engine.combatShakeEndMs - engine.combatShakeStartMs)
             var amp = Int(JavaMath.round(Float(engine.combatShakeAmp) * (1.0 - Float(elapsed) / duration)))
             camX += ((elapsed / 30) & 1) == 0 ? amp : -amp
@@ -37,15 +53,470 @@ extension SoftwareRenderer {
             camY += amp / 2
         }
 
-        renderMap(map, camX: camX, camY: camY, ft1Step: step)
-        applyPaletteAndFade(engine.palR, engine.palG, engine.palB, engine.whiteFlash, engine.fadeAlpha)
+        beginMap(map, camX: camX, camY: camY, ft1Step: step)
+
+        let grid = map.gridSize
+        let lastDiag = grid * 2 - 2
+        let inBattle = engine.isInBattleState()
+        if inBattle { buildHighlightMask(engine, map, grid) }
+
+        // pass 1: ground parts of the whole map
+        drawMapTiles(map, camX: camX, camY: camY, tallParts: false)
+
+        var list: [Unit] = []
+        for case let u? in engine.units
+        where u.isActive() && u.visible
+            && (u.isAlive() || u.dyingUntilMs > nowMs || u.team == 7 || u.customApdName != nil || SoftwareRenderer.isKnockedOutAlly(u)) {
+            list.append(u)
+        }
+        list.sort { unitDepthDiag(engine, $0) * 100 + $0.slotIndex < unitDepthDiag(engine, $1) * 100 + $1.slotIndex }
+
+        var next = 0
+        var d = 0
+        while d <= lastDiag {
+            let gxStart = max(0, d - grid + 1)
+            let gxEnd = min(grid - 1, d)
+            var gx = gxStart
+            while gx <= gxEnd {
+                let gy = d - gx
+                if let tile = map.getTile(gx, gy) {
+                    let sx = ((gx - gy) * 32 + map.originX) - camX
+                    let sy = (((gx + gy) * 16 + map.originY) - tile.height * 8) - camY
+                    if !(sx < -160 || sx > 800 || sy < -280 || sy > 660) {
+                        if SoftwareRenderer.isRaisedOverRear(map, gx, gy, tile) {
+                            drawTilePartsFiltered(map, tile, sx, sy, pass: 0, tall: false, alpha: 255)
+                        }
+                        drawTilePartsFiltered(map, tile, sx, sy, pass: 0, tall: true, alpha: 255)
+                    }
+                }
+                gx += 1
+            }
+            if inBattle {
+                drawHighlightsOnDiagonal(engine, map, grid, d, gxStart, gxEnd, camX, camY, nowMs)
+            }
+            while next < list.count && unitDepthDiag(engine, list[next]) <= d {
+                drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255)
+                next += 1
+            }
+            gx = gxStart
+            while gx <= gxEnd {
+                let gy = d - gx
+                if let tile = map.getTile(gx, gy) {
+                    let sx = ((gx - gy) * 32 + map.originX) - camX
+                    let sy = (((gx + gy) * 16 + map.originY) - tile.height * 8) - camY
+                    if !(sx < -160 || sx > 800 || sy < -280 || sy > 660) {
+                        drawTileParts(map, tile, sx, sy, pass: 1, alpha: 255)
+                    }
+                }
+                gx += 1
+            }
+            d += 1
+        }
+        while next < list.count {
+            drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255)
+            next += 1
+        }
+
+        if engine.config.showHiddenBehindObstacles && inBattle {
+            for u in list where u.isPlayerControlled() || u.isEnemy() {
+                if isUnitBehindMapObstacle(engine, map, u, list) {
+                    drawUnitSprite(engine, map, u, camX, camY, nowMs, 58)
+                }
+            }
+        }
+
+        drawBattleEffects(engine, map, camX, camY, nowMs)
+        drawArrowFlight(engine, map, camX, camY, nowMs)
+
+        if inBattle && engine.battleSub != .waitDir && map.inBounds(engine.cursorX, engine.cursorY) {
+            let p = map.tileToMapPixel(engine.cursorX, engine.cursorY)
+            drawCursorBracketsOverlay(p.x - camX, p.y - camY, timeMs: nowMs)
+        }
+
+        if engine.isInBattleState() {
+            for u in list where u.isAlive() && u.team != 7 && !u.isFt1Scenery() {
+                let pos = unitScreenPos(engine, map, u, camX, camY)
+                if u === engine.selectedUnit {
+                    drawIsoDiamond(pos.x, pos.y, UiColor.accent, 65, argb(-1))
+                }
+                let bx = pos.x - 14
+                let by = pos.y + 11
+                let w = u.maxHp > 0 ? max(1, (u.curHp * 28) / u.maxHp) : 0
+                let color: UInt32
+                if u.isPlayerControlled() {
+                    color = (u.canMove || u.canAct) ? UiColor.hpGreen : argb(-9730699)
+                } else {
+                    color = argb(-1092784)
+                }
+                drawAlphaRect(bx - 1, by - 1, 30, 5, argb(-16777216), 195)
+                drawAlphaRect(bx, by, w, 3, color, 245)
+            }
+            if engine.battleSub == .waitDir, let su = engine.selectedUnit, su.isAlive() {
+                let pos = unitScreenPos(engine, map, su, camX, camY)
+                drawTurnDirectionArrows(engine, pos.x, pos.y, su.dir & 3, nowMs)
+            }
+        }
+        drawCombatNumbers(engine, camX, camY, nowMs)
+        applyPaletteAndFade(engine.palR, engine.palG, engine.palB, engine.whiteFlash, engine.getFadeAlpha())
+        if dash != nil { zoomOnDash(camX, camY, nowMs) }
     }
 
-    private func beginEmptyField(step: Int, engine: GameEngine) {
-        clear(argb(-16117990))
-        worldScaleX = 1
-        worldScaleY = 1
-        worldLeft = Float(Int(engine.camX))
-        worldTop = Float(Int(engine.camY))
+    // MARK: - highlight mask
+
+    private func buildHighlightMask(_ engine: GameEngine, _ map: Fm2Map, _ grid: Int) {
+        let n = grid * grid
+        if highlightMask.count < n {
+            highlightMask = [UInt8](repeating: 0, count: n)
+        } else {
+            for i in 0..<n { highlightMask[i] = 0 }
+        }
+        func mark(_ tiles: [[Int]]?, _ bit: UInt8) {
+            guard let tiles = tiles else { return }
+            for t in tiles where t[0] >= 0 && t[0] < grid && t[1] >= 0 && t[1] < grid {
+                highlightMask[t[1] * grid + t[0]] |= bit
+            }
+        }
+        mark(engine.moveHighlightTiles, 1)
+        mark(engine.actionHighlightTiles, 2)
+        mark(engine.aoePreviewTiles, 4)
+        if engine.battleSub != .waitDir && map.inBounds(engine.cursorX, engine.cursorY) {
+            highlightMask[engine.cursorY * grid + engine.cursorX] |= 8
+        }
+    }
+
+    private func drawHighlightsOnDiagonal(_ engine: GameEngine, _ map: Fm2Map, _ grid: Int, _ d: Int,
+                                          _ gxStart: Int, _ gxEnd: Int, _ camX: Int, _ camY: Int, _ nowMs: Int64) {
+        let support = engine.actionHighlightSupport
+        let actionColor = support ? UiColor.hpGreen : argb(-46261)
+        let actionEdge = support ? argb(-3604512) : argb(-12080)
+        var gx = gxStart
+        while gx <= gxEnd {
+            let gy = d - gx
+            let m = Int(highlightMask[gy * grid + gx])
+            if m != 0 {
+                let p = map.tileToMapPixel(gx, gy)
+                let x = p.x - camX
+                let y = p.y - camY
+                if (m & 1) != 0 {
+                    if engine.config.originalUi {
+                        drawOriginalMoveDiamond(x, y)
+                    } else {
+                        drawIsoDiamond(x, y, argb(-12604939), 115, argb(-4658945))
+                    }
+                }
+                if (m & 2) != 0 {
+                    if !engine.config.originalUi || support {
+                        drawIsoDiamond(x, y, actionColor, 125, actionEdge)
+                    } else if let u = engine.findUnitAt(gx, gy), u.isEnemy() {
+                        drawOriginalTintDiamond(x, y, 939, 22, 634, 30, 641, 34)
+                    }
+                }
+                if (m & 4) != 0 { drawIsoDiamond(x, y, argb(-16121), 145, argb(-2659)) }
+                if (m & 8) != 0 { drawCursorDiamondBase(x, y, timeMs: nowMs) }
+            }
+            gx += 1
+        }
+    }
+
+    static func isRaisedOverRear(_ map: Fm2Map, _ x: Int, _ y: Int, _ tile: Fm2Map.Tile) -> Bool {
+        let a = map.getTile(x - 1, y)
+        let b = map.getTile(x, y - 1)
+        return tile.height > min(a?.height ?? tile.height, b?.height ?? tile.height)
+    }
+
+    // MARK: - unit helpers
+
+    static func isKnockedOutAlly(_ u: Unit) -> Bool {
+        u.team == 0 && u.status == 1 && u.unitId >= 1 && u.unitId <= 9
+    }
+
+    private func unitDepthDiag(_ engine: GameEngine, _ u: Unit) -> Int {
+        if let p = engine.getPlayerMovePreview(u) { return p.x + p.y }
+        if u.isWalking { return max(u.mapX + u.mapY, u.walkFromX + u.walkFromY) }
+        return u.mapX + u.mapY
+    }
+
+    private func unitScreenPos(_ engine: GameEngine, _ map: Fm2Map, _ u: Unit, _ camX: Int, _ camY: Int) -> (x: Int, y: Int) {
+        if let s = u.scriptedScreenPosition { return (s[0], s[1]) }
+        if u.isWalking {
+            let a = map.tileToMapPixel(u.walkFromX, u.walkFromY)
+            let b = map.tileToMapPixel(u.mapX, u.mapY)
+            let x = Int(Float(a.x) + Float(b.x - a.x) * u.walkProgress)
+            let y = Int(Float(a.y) + Float(b.y - a.y) * u.walkProgress)
+            return ((x - camX) + Int(u.renderOffX), (y - camY) + Int(u.renderOffY))
+        }
+        let preview = engine.getPlayerMovePreview(u)
+        let p = map.tileToMapPixel(preview?.x ?? u.mapX, preview?.y ?? u.mapY)
+        return ((p.x - camX) + Int(u.renderOffX), (p.y - camY) + Int(u.renderOffY))
+    }
+
+    /// A unit is "behind" an obstacle when a tall layer part of its own tile or of the tiles in front of it covers it,
+    /// unless another unit already stands directly in front (then the ghost would only add noise).
+    private func isUnitBehindMapObstacle(_ engine: GameEngine, _ map: Fm2Map, _ u: Unit, _ list: [Unit]) -> Bool {
+        let pu = engine.getPlayerMovePreview(u)
+        let ux = pu?.x ?? u.mapX
+        let uy = pu?.y ?? u.mapY
+        for o in list where o !== u {
+            let po = engine.getPlayerMovePreview(o)
+            let dx = (po?.x ?? o.mapX) - ux
+            let dy = (po?.y ?? o.mapY) - uy
+            let sum = dx + dy
+            if dx >= 0 && dy >= 0 && sum >= 1 && sum <= 2 && abs(dx - dy) <= 1 { return false }
+        }
+        if let tile = map.getTile(ux, uy) {
+            for part in tile.parts where part.layerPass == 1 && part.srcBottom - part.srcTop >= 32 { return true }
+        }
+        let offsets = [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]]
+        for o in offsets {
+            if let tile = map.getTile(o[0] + ux, o[1] + uy) {
+                for part in tile.parts where (part.layerPass == 1 || part.offY < -44) && part.srcBottom - part.srcTop >= 48 {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // MARK: - drawUnitSprite
+
+    private func drawUnitSprite(_ engine: GameEngine, _ map: Fm2Map, _ unit: Unit, _ camX: Int, _ camY: Int,
+                                _ now: Int64, _ baseAlpha: Int) {
+        let pos = unitScreenPos(engine, map, unit, camX, camY)
+        let scripted = unit.hasScriptedAnimation()
+        let applyMove = scripted && unit.scriptedAnimDisplacement
+        let isDashAttacker = dash != nil && unit === dash!.attacker
+        let progress: Float = isDashAttacker ? dash!.progress(now) : 0
+        var offX = 0, offY = 0
+        var px = pos.x, py = pos.y
+        if isDashAttacker, let ds = dash {
+            let from = map.tileToMapPixel(ds.fromX, ds.fromY)
+            offX = (from.x - camX) - pos.x
+            offY = (from.y - camY) - pos.y
+            let k = max(Float(0), 1.0 - progress * 2.0)
+            px = pos.x + Int(JavaMath.round(Float(offX) * k))
+            py = pos.y + Int(JavaMath.round(k * Float(offY)))
+        }
+        if px < -96 || px > 736 || py < -96 || py > 576 { return }
+
+        var alpha = baseAlpha
+        if unit.spriteAlpha < 0.99 && baseAlpha == 255 {
+            alpha = max(0, min(255, Int(Float(baseAlpha) * unit.spriteAlpha)))
+            if alpha <= 3 { return }
+        }
+
+        let knocked = SoftwareRenderer.isKnockedOutAlly(unit)
+        if knocked && !(unit.dyingUntilMs > now || unit.activeAnimName == "DEAD" || unit.activeAnimName == "DOWN2") {
+            // v1.0.75: use DEAD when the sheet has it, otherwise the DOWN2 pose
+            let sheet = engine.getSpriteCached(unit.getSpriteAssetName())
+            let hasDead = sheet != nil && (sheet!.anims["F.DEAD"] != nil || sheet!.anims["B.DEAD"] != nil)
+            unit.activeAnimName = hasDead ? "DEAD" : "DOWN2"
+            unit.animLoop = false
+            unit.animStartMs = now - 60000
+        }
+
+        let drawAlpha: Int
+        if unit.isAlive() || unit.dyingUntilMs <= now || baseAlpha != 255 {
+            let finished = unit.isPlayerControlled() && !unit.canMove && !unit.canAct && engine.isInBattleState() && baseAlpha == 255
+            drawAlpha = finished ? 200 : alpha
+        } else {
+            let span = max(Int64(1), unit.dyingUntilMs - unit.dyingStartMs)
+            let fade = max(Float(0), min(Float(1), Float(now - unit.dyingStartMs) / Float(span)))   // float division (smali)
+            var a = ((now - unit.dyingStartMs) / 55) % 2 == 0 ? 255 : 130
+            if !knocked { a = max(0, Int((1.0 - fade) * Float(a))) }
+            if a <= 4 { return }
+            drawAlpha = a
+        }
+
+        // size ring under the unit (system.apd SMALL.M / MIDDLE.M / LARGE.M / HUGE.M)
+        if baseAlpha == 255 && unit.team != 7 && !unit.isFt1Scenery()
+            && (unit.customApdName == nil || unit.customApdName!.isEmpty) {
+            let flag = engine.data?.getRace(unit.raceId)?.spriteFlag ?? 2
+            if flag > 0, let sys = engine.getSpriteCached("system") {
+                let name = flag == 1 ? "SMALL.M" : (flag == 2 ? "MIDDLE.M" : (flag == 3 ? "LARGE.M" : "HUGE.M"))
+                if let ring = sys.anims[name] {
+                    sys.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px, y: py, anim: ring, timeMs: 0, loop: false, flip: false,
+                                       applyMove: false, alpha: drawAlpha, eventStep: ft1PaletteStep)
+                }
+            }
+        }
+
+        let flash = (unit.hitFlashUntilMs > now && baseAlpha == 255) ? (((now / 35) & 1) == 0 ? -2 : 2) : 0
+
+        if let sheet = engine.getSpriteForUnit(unit) {
+            let dir = engine.getPlayerMovePreview(unit)?.dir ?? unit.dir
+            let clip = sheet.findAnim(unit.activeAnimName, dir)
+            let flipped = scripted ? unit.scriptedAnimFlipped : ApdSprite.isDirFlipped(dir)
+            var elapsed = now - unit.animStartMs
+            if scripted || unit.activeAnimName == "DASH_ATTACK1" {
+                elapsed *= Int64(max(1, engine.getEffectiveSpeed()))
+            }
+            var time = elapsed
+            if isDashAttacker, let clip = clip {
+                if baseAlpha == 255 {
+                    let trail = sheet.hasExactOrPrefixedAnim("DASH_ATTACK1C") ? sheet.findAnim("DASH_ATTACK1C", unit.dir) : clip
+                    if let trail = trail {
+                        var n = 3
+                        while n >= 1 {
+                            let f3 = progress - Float(n) * 0.055
+                            if f3 < 0 || progress > 0.66 {
+                                // no ghost
+                            } else if offX == 0 && offY == 0 {
+                                // no ghost
+                            } else {
+                                let k = max(Float(0), 1.0 - f3 * 2.0)
+                                sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480,
+                                                     x: pos.x + Int(JavaMath.round(Float(offX) * k)),
+                                                     y: pos.y + Int(JavaMath.round(k * Float(offY))),
+                                                     anim: trail, timeMs: Int64(Float(trail.totalDurationMs) * f3),
+                                                     loop: false, flip: flipped, applyMove: false, alpha: (4 - n) * 35)
+                            }
+                            n -= 1
+                        }
+                    }
+                }
+                time = Int64(Float(clip.totalDurationMs) * progress)
+            }
+            sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px + flash, y: py, anim: clip, timeMs: time,
+                                 loop: unit.animLoop, flip: flipped, applyMove: applyMove, alpha: drawAlpha,
+                                 eventStep: ft1PaletteStep)
+        } else {
+            drawAlphaRect((px - 10) + flash, pos.y - 26, 20, 26,
+                          unit.isPlayerControlled() ? UiColor.mpBlue : argb(-42406), drawAlpha)
+        }
+
+        if baseAlpha == 255 && now >= unit.eventSweatStartMs && now < unit.eventSweatEndMs,
+           let sys = engine.getSpriteCached("system"), let sweat = sys.findAnim("SWEAT", unit.dir) {
+            let t = ((now - unit.eventSweatStartMs) * Int64(sweat.totalDurationMs)) / (unit.eventSweatEndMs - unit.eventSweatStartMs)
+            sys.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px, y: py, anim: sweat, timeMs: t, loop: false,
+                               flip: ApdSprite.isDirFlipped(unit.dir), applyMove: true, alpha: drawAlpha,
+                               eventStep: ft1PaletteStep)
+        }
+    }
+
+    // MARK: - battle effects, arrows, numbers, facing arrows
+
+    private func drawBattleEffects(_ engine: GameEngine, _ map: Fm2Map, _ camX: Int, _ camY: Int, _ now: Int64) {
+        guard let apd = engine.activeEffectApd, now < engine.activeEffectEndMs else { return }
+        let speed = Int64(engine.activeEffectSpeed)
+        let t = (now - engine.activeEffectStartMs) * speed
+        let t2 = t - Int64(engine.activeEffectOpeningDelayMs)
+        if let clip = engine.activeEffectClip, engine.showPrimaryBattleEffect(), t2 >= 0, t2 < Int64(clip.totalDurationMs) {
+            if engine.activeEffectScreenCentered {
+                apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: 320, y: 240, anim: clip, timeMs: t2, loop: false, flip: false,
+                                   applyMove: true, alpha: 255)
+            } else if engine.activeEffectTargets.isEmpty {
+                let p = map.tileToMapPixel(engine.activeEffectX, engine.activeEffectY)
+                apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: p.x - camX, y: p.y - camY, anim: clip, timeMs: t2, loop: false,
+                                   flip: false, applyMove: true, alpha: 255)
+            } else {
+                for target in engine.activeEffectTargets {
+                    let p = map.tileToMapPixel(target.mapX, target.mapY)
+                    apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: p.x - camX, y: p.y - camY, anim: clip, timeMs: t2, loop: false,
+                                       flip: false, applyMove: true, alpha: 255)
+                }
+            }
+        }
+        if let caster = engine.activeCasterEffectClip, now >= engine.activeCasterEffectStartMs {
+            let tc = (now - engine.activeCasterEffectStartMs) * speed
+            if tc < Int64(caster.totalDurationMs) {
+                let p = map.tileToMapPixel(engine.activeCasterEffectX, engine.activeCasterEffectY)
+                apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: p.x - camX, y: p.y - camY, anim: caster, timeMs: tc, loop: false,
+                                   flip: false, applyMove: true, alpha: 255)
+            }
+        }
+        engine.activeSpellSequence?.render(&fb, 640, 480, camX, camY, t)
+    }
+
+    /// v1.0.75: bow arrow in flight (`arrow.apd`, RUN1 for a straight shot, RUN scrubbed over the flight for a lob).
+    private func drawArrowFlight(_ engine: GameEngine, _ map: Fm2Map, _ camX: Int, _ camY: Int, _ now: Int64) {
+        guard let af = engine.arrowFlight, now >= af.startMs, now < af.startMs + Int64(af.durationMs),
+              let arrow = engine.getSpriteCached("arrow") else { return }
+        let t = Float(now - af.startMs) / Float(max(1, af.durationMs))      // float division (smali)
+        let a = map.tileToMapPixel(af.fromX, af.fromY)
+        let b = map.tileToMapPixel(af.toX, af.toY)
+        let x0 = a.x, y0 = a.y - 24
+        let x1 = b.x, y1 = b.y - 24
+        let manhattan = abs(af.toX - af.fromX) + abs(af.toY - af.fromY)
+        let lift: Float = af.lob ? Float(manhattan * 8 + 24) * 4.0 * t * (1.0 - t) : 0.0
+        let ax = Int(JavaMath.round(Float(x0) + Float(x1 - x0) * t))
+        let ay = Int(JavaMath.round((Float(y0) + Float(y1 - y0) * t) - lift))
+        let key = (af.dir < 2 ? "F." : "B.") + (af.lob ? "RUN" : "RUN1")
+        guard let clip = arrow.anims[key] else { return }
+        let time: Int64 = af.lob ? Int64(Float(clip.totalDurationMs - 1) * t) : 0
+        arrow.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: ax - camX, y: ay - camY, anim: clip, timeMs: time, loop: false,
+                             flip: ApdSprite.isDirFlipped(af.dir), alpha: 255)
+    }
+
+    private func drawCombatNumbers(_ engine: GameEngine, _ camX: Int, _ camY: Int, _ now: Int64) {
+        for popup in engine.popups {
+            guard let glyphs = popup.glyphs else { continue }
+            guard let sheet = engine.getSpriteCached("number") else { return }
+            let t = (now - popup.startMs) * Int64(popup.speed)
+            for (i, glyph) in glyphs.enumerated() {
+                guard let clip = glyph else { continue }
+                let ti = t - Int64(i * GameEngine.FloatingPopup.DIGIT_INTERVAL_MS)
+                if ti >= 0 && ti < Int64(clip.totalDurationMs) {
+                    sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: (Int(popup.mapX) - camX) - i * 16,
+                                         y: Int(popup.mapY) - camY, anim: clip, timeMs: ti, loop: false, flip: false,
+                                         applyMove: true, alpha: 255)
+                }
+            }
+        }
+    }
+
+    private func drawTurnDirectionArrows(_ engine: GameEngine, _ x: Int, _ y: Int, _ facing: Int, _ now: Int64) {
+        let ay = y - SoftwareRenderer.waitDirArrowOffsetY
+        let sheet = engine.getSpriteCached("system")
+        for i in 0..<4 {
+            let selected = i == facing
+            let name = (selected ? "S.TURN_" : "TURN_") + SoftwareRenderer.turnDirNames[i]
+            if let sheet = sheet, let clip = sheet.anims[name] {
+                sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: x, y: ay, anim: clip, timeMs: now, loop: true, flip: false,
+                                     alpha: 255)
+            } else {
+                drawFallbackTurnArrow(x, ay, i, selected)
+            }
+        }
+    }
+
+    private func drawFallbackTurnArrow(_ x: Int, _ y: Int, _ dir: Int, _ selected: Bool) {
+        let body = selected ? argb(-44462) : argb(-7292673)
+        let edge = selected ? argb(-2659) : argb(-1)
+        let sx = (dir == 1 || dir == 3) ? 1 : -1
+        let sy = (dir == 0 || dir == 1) ? 1 : -1
+        let ox = x + sx * 30
+        let oy = y + sy * 20
+        for i in 0...12 {
+            let px = ox - sx * i
+            let h = (i * 2) / 3
+            for j in 0...h {
+                let py = oy - sy * j
+                if px >= 0 && px < 640 && py >= 0 && py < 480 {
+                    fb[py * 640 + px] = (j == 0 || j == h || i == 12) ? edge : body
+                }
+            }
+        }
+    }
+
+    // MARK: - dash zoom
+
+    private func zoomOnDash(_ camX: Int, _ camY: Int, _ now: Int64) {
+        guard let ds = dash else { return }
+        let scale = max(2, 8 - Int((now - ds.startMs) / 16))
+        let halfW = (SoftwareRenderer.fbW / scale) / 2
+        let halfH = (SoftwareRenderer.fbH / scale) / 2
+        let w = 640 - halfW * 2
+        let h = 480 - halfH * 2
+        worldScaleX = 640.0 / Float(w)
+        worldScaleY = 480.0 / Float(h)
+        worldLeft = Float(camX + halfW)
+        worldTop = Float(camY + halfH)
+        let src = fb
+        for y in 0..<480 {
+            let row = (((y * h) / SoftwareRenderer.fbH) + halfH) * SoftwareRenderer.fbW
+            for x in 0..<640 {
+                fb[y * 640 + x] = src[row + halfW + ((x * w) / SoftwareRenderer.fbW)]
+            }
+        }
     }
 }

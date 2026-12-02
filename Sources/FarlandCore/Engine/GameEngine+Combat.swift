@@ -199,7 +199,10 @@ extension GameEngine {
         } else {
             windUp = animMs > 0 ? Int64(animMs / 2) : Int64(210 / speed)
         }
-        animResumeAtMs = now + windUp
+        var wait = windUp
+        let flight = startArrowFlight(unit, target, now, skip)
+        if flight >= 0 { wait = Int64(flight) }
+        animResumeAtMs = now + wait
         pendingAnimCallback = { [weak self] in
             self?.resolvePlayerPhysicalStrike(unit, target, animEndMs)
         }
@@ -285,7 +288,18 @@ extension GameEngine {
         unit.activeAnimName = "ATTACK1"
         unit.animLoop = false
         unit.animStartMs = nowMs
-        if unit.charged == 1, let sprite = getSpriteForUnit(unit) {
+        let item = data?.getItem(unit.equipWeapon)
+        let isBow = item != nil && item!.category == 0 && item!.specialParam1 == 3
+        if let item = item, item.category == 0 {
+            let clip = isBow ? bowAimClip(unit.mapX, unit.mapY, target.mapX, target.mapY) + 1 : max(1, item.specialMagicId)
+            if clip != 1, let sprite = getSpriteForUnit(unit) {
+                let name = (unit.dir < 2 ? "F." : "B.") + "ATTACK\(clip)"
+                if sprite.hasCompleteFrames(sprite.anims[name]) {
+                    unit.activeAnimName = "ATTACK\(clip)"
+                }
+            }
+        }
+        if unit.charged == 1 && !isBow, let sprite = getSpriteForUnit(unit) {
             let name = (unit.dir < 2 ? "F." : "B.") + "ATTACK6"
             if sprite.hasCompleteFrames(sprite.anims[name]) {
                 unit.activeAnimName = "ATTACK6"
@@ -304,6 +318,60 @@ extension GameEngine {
             }
         }
         return 0
+    }
+
+    /// Java `bowAimClip`: 0 = straight shot, 1 = lob (target or any sampled tile is raised by more than 16 px relative to the archer).
+    func bowAimClip(_ x1: Int, _ y1: Int, _ x2: Int, _ y2: Int) -> Int {
+        guard let map = currentMap else { return 0 }
+        let h0 = map.getTileHeight(x1, y1)
+        if abs(map.getTileHeight(x2, y2) - h0) * 8 > 16 { return 1 }
+        let n = bowSampleCount(x1, y1, x2, y2)
+        let f = Float(n)
+        let dx = Float(x2 - x1) / f
+        let dy = Float(y2 - y1) / f
+        var fx = Float(x1)
+        var fy = Float(y1)
+        for _ in 0..<n {
+            let rx = GameEngine.roundHalfAway(fx)
+            let ry = GameEngine.roundHalfAway(fy)
+            if map.inBounds(rx, ry) && abs(map.getTileHeight(rx, ry) - h0) * 8 > 16 { return 1 }
+            fx += dx
+            fy += dy
+        }
+        return 0
+    }
+
+    func bowSampleCount(_ x1: Int, _ y1: Int, _ x2: Int, _ y2: Int) -> Int {
+        let dx = x2 - x1
+        let dy = y2 - y1
+        let flat = Float(Double(dx * dx + dy * dy).squareRoot())
+        let h = (abs((currentMap?.getTileHeight(x2, y2) ?? 0) - (currentMap?.getTileHeight(x1, y1) ?? 0)) * 8) >> 5
+        let len = Float(Double(flat * flat + Float(h * h)).squareRoot())
+        return max(11, min(255, Int(Double(len) * 2.3)))
+    }
+
+    static func roundHalfAway(_ f: Float) -> Int {
+        let i = Int(f)
+        if abs(f - Float(i)) >= 0.5 { return i + (f > 0 ? 1 : -1) }
+        return i
+    }
+
+    /// Java `startArrowFlight`: returns the wait (impact offset + flight time) in ms, or -1 when this attack is not a visible bow shot.
+    func startArrowFlight(_ unit: Unit, _ target: Unit, _ nowMs: Int64, _ skipAnim: Bool) -> Int {
+        arrowFlight = nil
+        guard let gd = data, !skipAnim, let item = gd.getItem(unit.equipWeapon), item.category == 0, item.specialParam1 == 3 else { return -1 }
+        let sprite = getSpriteForUnit(unit)
+        let anim = sprite?.findAnim(unit.activeAnimName, unit.dir)
+        let impact = anim != nil ? max(0, anim!.impactMs) : 0
+        var f = ArrowFlight()
+        f.fromX = unit.mapX; f.fromY = unit.mapY
+        f.toX = target.mapX; f.toY = target.mapY
+        f.dir = unit.dir
+        f.lob = unit.activeAnimName == "ATTACK2"
+        f.startMs = nowMs + Int64(impact)
+        f.durationMs = bowSampleCount(unit.mapX, unit.mapY, target.mapX, target.mapY) * 30
+        arrowFlight = f
+        return impact + f.durationMs
     }
 
     func finishPlayerPhysicalFollowup(_ unit: Unit, _ target: Unit, _ primary: CombatEngine.ActionResult,

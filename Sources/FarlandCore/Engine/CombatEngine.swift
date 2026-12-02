@@ -316,6 +316,8 @@ public final class CombatEngine {
                 if unit.isSameSide(t) && !t.isAlive() {
                     let r = ActionResult(t)
                     t.status = 0
+                    t.activeAnimName = "STAND"                         // v1.0.75: a revived unit stands up
+                    t.animLoop = true
                     let hp = min(t.maxHp, max(1, unit.getEffInt(gd) / 2))
                     t.curHp = hp
                     r.damage = -hp
@@ -549,6 +551,8 @@ public final class CombatEngine {
         guard let item = item else { return r }
         if item.specialMagicId == 69 && !target.isAlive() {
             target.status = 0
+            target.activeAnimName = "STAND"                            // v1.0.75
+            target.animLoop = true
             target.curHp = min(target.maxHp, max(20, item.hpBonus))
             r.damage = -target.curHp
             r.note = "부활!"

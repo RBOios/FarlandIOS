@@ -247,6 +247,8 @@ extension GameEngine {
         if unit.canAct {
             battleSub = .actionMenu
             ui?.openActionMenu(unit)
+        } else if unit.isPlayerControlled() && unit.isAlive() {
+            beginPostActionFacing(unit)
         } else {
             finishUnitTurn(unit)
         }

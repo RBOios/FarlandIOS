@@ -19,6 +19,13 @@ public final class GameConfig {
     public var translucentWindows = false
     public var walkBeforeAction = false
     public var originalUi = true
+    /// v1.0.75: on-screen HUD buttons (CustomUi) and what happens when the whole party falls.
+    public var hudUnitButton = true
+    public var hudMapButton = true
+    public var hudSaveButton = true
+    public var hudCheatButton = true
+    public var hudMenuButton = true
+    public var restartStageOnWipe = false
     public var r2Speed = 2
     public var gameSpeed = 1
     public var hapticStrength = 2
@@ -56,6 +63,12 @@ public final class GameConfig {
         crispPixels = GameConfig.parseBool(p.getPreference("crispPixels", "true"))
         translucentWindows = GameConfig.parseBool(p.getPreference("translucentWindows", "false"))
         originalUi = GameConfig.parseBool(p.getPreference("originalUi", "true"))
+        hudUnitButton = GameConfig.parseBool(p.getPreference("hudUnitButton", "true"))
+        restartStageOnWipe = GameConfig.parseBool(p.getPreference("restartStageOnWipe", "false"))
+        hudMapButton = GameConfig.parseBool(p.getPreference("hudMapButton", "true"))
+        hudSaveButton = GameConfig.parseBool(p.getPreference("hudSaveButton", "true"))
+        hudCheatButton = GameConfig.parseBool(p.getPreference("hudCheatButton", "true"))
+        hudMenuButton = GameConfig.parseBool(p.getPreference("hudMenuButton", "true"))
         r2Speed = GameConfig.clampInt(p.getPreference("r2Speed", "2"), 2, 3, r2Speed)
         gameSpeed = GameConfig.clampInt(p.getPreference("gameSpeed", "1"), 1, 3, gameSpeed)
         hapticStrength = GameConfig.clampInt(p.getPreference("hapticStrength", "2"), 0, 3, hapticStrength)
@@ -82,6 +95,12 @@ public final class GameConfig {
         p.setPreference("crispPixels", String(crispPixels))
         p.setPreference("translucentWindows", String(translucentWindows))
         p.setPreference("originalUi", String(originalUi))
+        p.setPreference("hudUnitButton", String(hudUnitButton))
+        p.setPreference("restartStageOnWipe", String(restartStageOnWipe))
+        p.setPreference("hudMapButton", String(hudMapButton))
+        p.setPreference("hudSaveButton", String(hudSaveButton))
+        p.setPreference("hudCheatButton", String(hudCheatButton))
+        p.setPreference("hudMenuButton", String(hudMenuButton))
         p.setPreference("r2Speed", String(r2Speed))
         p.setPreference("gameSpeed", String(gameSpeed))
         p.setPreference("hapticStrength", String(hapticStrength))

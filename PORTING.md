@@ -358,3 +358,33 @@ Also removed an unused-variable warning in `RealDataSmokeTests`.
 * `App/Diagnostics.swift` is the on-device replacement for the real-data XCTests (11 skipped in CI). It reports PASS/FAIL lines
   and keeps a crash breadcrumb (`UserDefaults diag.currentStep`) because a Swift trap cannot be caught.
 * The App target had never been compiled before this step: first CI run of `build-ipa` may surface app-only compile errors.
+
+## Rebase to APK v1.0.75 (engine/data layer, on step5a3)
+Note: my earlier "step 4c-9" drop (Update/render) was never delivered; the user's `GameEngine+Frame.swift` / `+Input.swift` replace it.
+Ported from the v1.0.66 -> v1.0.75 diff (smali-checked where jadx was unclear):
+* `ApdSprite`: `AnimStep.impact` (an `A` outside parentheses marks the strike/arrow landing, carried across `M` rescaling), `Animation.impactMs` (cumulative time at the first impact step, -1 if none), `rawScripts`.
+* Bow: `GameEngine.ArrowFlight`, `startArrowFlight` (wait = impact offset + `bowSampleCount*30` ms, only for category-0 weapons with `specialParam1 == 3`, never when the battle animation is skipped), `bowAimClip`/`bowSampleCount`/`roundHalfAway`; `startPhysicalAttackAnimation` picks `ATTACKn` (bow: lob when height differs > 16 px along the line; other weapons: `specialMagicId`) and skips the ATTACK6 charge clip for bows. Player attack and enemy phase 2 use the flight time as the wait. The renderer must draw `arrowFlight` (sprite "arrow", `RUN`/`RUN1`; see `SoftwareRenderer.java` ~535).
+* `GameConfig`: `hudUnitButton/MapButton/SaveButton/CheatButton/MenuButton`, `restartStageOnWipe`.
+* Wipe handling: `checkBattleEndConditions` only tries the file-level `gameover` event (0 / 99); `onEventFinished` returns to title unless `restartStageOnWipe`.
+* Revive (magic 41/69 and the consumable) resets the anim to STAND; dead party members still block tiles in `Pathfinder`; `DOWN1/DOWN2` come from `char_NNb` when it has them; an actor who cannot act gets the post-action facing step; equip refusal text changed; `GameUi.showNotice` (default no-op) is called after the ENDING story scroll.
+* Still pending: SoftwareRenderer unit drawing + arrow drawing (v1.0.75), CustomUi (v1.0.75, implements `showNotice` and the HUD flags), gamepad, audio/picker polish.
+
+
+## Step 5a-2: unit drawing (SoftwareRenderer.renderBattlefield, APK v1.0.75) — `Render/SoftwareRenderer+Battlefield.swift`
+Replaces the interim battlefield renderer. All of `SoftwareRenderer.java` v1.0.75 that needs the engine is now ported:
+`renderBattlefield` (per-diagonal interleave of tile parts, highlights and units), `drawHighlightsOnDiagonal` + the highlight bit mask,
+`isRaisedOverRear`, `drawUnitSprite` (size ring, hit flash, dying blink / fade, dash charge ghosts, sweat, placeholder box), `getUnitScreenPos`,
+`getUnitDepthDiag`, `isUnitBehindMapObstacle` (alpha-58 ghosts), battle / caster effects, **arrow flight (new in v1.0.75)**, cursor brackets,
+HP bars, facing arrows (+ fallback arrow), combat numbers, dash zoom. `SoftwareRenderer` gained `dash`, `highlightMask` and a settable `ft1PaletteStep`.
+
+smali diff v1.0.66 -> v1.0.75 of the whole renderer: only `renderBattlefield` (arrow flight block) and `drawUnitSprite` (knocked-out ally) changed.
+* **drawUnitSprite v1.0.75**: a knocked-out ally whose dying time is over switches to `DEAD` if the sheet has `F.DEAD` or `B.DEAD`, else `DOWN2`
+  (never re-selected while it already plays DEAD / DOWN2). jadx 75 output of this method is mangled (`!z3`, `isPlayerControlled() ||`); the instruction
+  sequence is otherwise identical to v1.0.66, so the v1.0.66 logic is used (dash ghosts for the dash attacker, 200 alpha for a finished player unit).
+* **Float divisions that jadx prints as integer division (smali: long-to-float + div-float)**: combat shake amplitude, arrow-flight progress, dying fade progress.
+* **HP bar colour (smali)**: player units green while `canMove || canAct`, grey `-9730699` when done; all others `-1092784`.
+* Arrow flight: from / to tile centres lifted 24 px, lob arc `((|dx|+|dy|)*8+24) * 4 * t * (1-t)` px, straight shots use `RUN1` frame 0, lobs scrub `RUN`
+  over the flight (`(totalMs-1) * t`), `F.`/`B.` by `dir < 2`, mirrored with `isDirFlipped`. Drawn after the spell effects, before the cursor.
+* Not ported on purpose: `drawUnitShadow(..., Boolean)` overloads are dead code in v1.0.75 (never called).
+* Tests: `RendererBattlefieldTests` (no-map frame, knocked-out predicate, fade). Real-map / sprite drawing needs `FT1_ZIP` + a device (Diagnostics).
+* Still pending: CustomUi (5b: menus, dialogs, HUD, `showNotice`), gamepad, audio / picker polish.

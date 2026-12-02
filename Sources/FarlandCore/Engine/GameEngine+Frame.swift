@@ -35,7 +35,7 @@ extension GameEngine {
         let itemId = unit.bag[slot]
         guard itemId > 0, let item = data.getItem(itemId), item.category != 3 else { return false }
         if !item.canUnitEquip(unit.unitId) {
-            showBanner(unit.getDisplayName(data) + "은(는) 이 장비를 장착할 수 없습니다.", 1400)
+            showBanner("이것은 장비할 수 없습니다", 1400)
             return false
         }
         let previous: Int

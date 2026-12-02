@@ -96,21 +96,20 @@ extension GameEngine {
     // MARK: - battle end
 
     @discardableResult
+    /// v1.0.75: all allies down -> `gameover` event from the global/FT1 file (99) only; otherwise the stage restarts.
     func checkBattleEndConditions() -> Bool {
-        if !hasLivingAllies() {
-            if tryTriggerStageEvent("gameover") {
-                triggeredEvents.insert("gameover")
-            } else if tryTriggerEventInFile(isFt2() ? 0 : 99, "gameover") {
-                triggeredEvents.insert("gameover")
-            } else {
-                showBanner("아군이 전멸했습니다! 스테이지를 재시작합니다.", 2400)
-                restPartyBetweenStages()
-                startStage(currentStage, "start")
-            }
+        if hasLivingAllies() {
+            if hasLivingEnemies() { return false }
+            triggerStageClear()
             return true
         }
-        if hasLivingEnemies() { return false }
-        triggerStageClear()
+        if tryTriggerEventInFile(isFt2() ? 0 : 99, "gameover") {
+            triggeredEvents.insert("gameover")
+        } else {
+            showBanner("아군이 전멸했습니다! 스테이지를 재시작합니다.", 2400)
+            restPartyBetweenStages()
+            startStage(currentStage, "start")
+        }
         return true
     }
 
@@ -128,6 +127,10 @@ extension GameEngine {
         resumeCombatAfterEvent = nil
         if currentMap != nil {
             if !hasLivingAllies() && triggeredEvents.contains("gameover") {
+                if !config.restartStageOnWipe {
+                    exitEventToTitle()
+                    return
+                }
                 showBanner("아군이 전멸했습니다! 스테이지를 재시작합니다.", 2400)
                 restPartyBetweenStages()
                 startStage(currentStage, "start")

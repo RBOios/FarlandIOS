@@ -176,6 +176,18 @@ public final class GameEngine {
     public var cursorX = 5
     public var cursorY = 5
     var dashPresentation: DashPresentation? = nil
+    /// v1.0.75: bow shot in flight (drawn by the renderer from the "arrow" sprite).
+    public struct ArrowFlight {
+        public var dir = 0
+        public var durationMs = 0
+        public var fromX = 0
+        public var fromY = 0
+        public var lob = false
+        public var startMs: Int64 = 0
+        public var toX = 0
+        public var toY = 0
+    }
+    public var arrowFlight: ArrowFlight? = nil
     var data: GameData? = nil
     public let enemyAI = EnemyAI()
     var enemyQueue: [Unit] = []

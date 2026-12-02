@@ -87,6 +87,8 @@ extension GameEngine {
                     wait = duration > 0 ? duration / 2 : 190 / speed
                 }
                 animResumeAtMs = j + Int64(wait)
+                let flight = startArrowFlight(unit, target, j, skip)
+                if flight >= 0 { animResumeAtMs = j + Int64(flight) }
                 enemyStepPhase = 25
                 return
             }

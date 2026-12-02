@@ -43,6 +43,8 @@ public protocol GameUi: AnyObject {
     func onRightClick(_ x: Float, _ y: Float)
     /// Java `CustomUi.cancelPointer()`: abandon an in-flight touch (surface resize, insets change, app backgrounded).
     func cancelPointer()
+    /// v1.0.75: show a modal notice. Java `GameUi.showNotice(String)`.
+    func showNotice(_ message: String)
     /// Returns true when the UI consumed the action.
     func onActionDown(_ action: InputAction) -> Bool
 }
@@ -50,4 +52,6 @@ public protocol GameUi: AnyObject {
 public extension GameUi {
     /// Default so existing conformers (tests) keep compiling.
     func cancelPointer() {}
+    /// v1.0.75: modal notice (e.g. after the ending credits). Default no-op.
+    func showNotice(_ message: String) {}
 }

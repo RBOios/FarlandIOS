@@ -41,8 +41,12 @@ extension GameEngine {
         if state == .storyScroll {
             if action == .confirm || action == .cancel {
                 playHaptic(.confirm)
+                let wasEnding = storyTitle == "ENDING"
                 state = stateAfterStory
                 if state == .title { ui?.onEnterTitle() }
+                if wasEnding && state == .title {
+                    ui?.showNotice(isFt2() ? "게임을 종료합니다. 수고하셨습니다." : "게임을 종료합니다．수고했습니다")
+                }
             }
             return
         }

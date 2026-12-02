@@ -15,7 +15,11 @@ public final class SoftwareRenderer {
     public static let waitDirArrowOffsetY = 24
 
     public var fb = [UInt32](repeating: 0, count: 640 * 480)
-    public private(set) var ft1PaletteStep = 0
+    public internal(set) var ft1PaletteStep = 0
+    /// Dash presentation of the current frame (Java field `dash`, set at the top of renderBattlefield).
+    var dash: GameEngine.DashPresentation? = nil
+    /// Per-tile highlight bits for the current frame: 1 move, 2 action, 4 AoE preview, 8 cursor (Java `highlightMask`).
+    var highlightMask = [UInt8]()
     public var worldLeft: Float = 0
     public var worldTop: Float = 0
     public var worldScaleX: Float = 1
