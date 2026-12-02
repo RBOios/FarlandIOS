@@ -28,6 +28,7 @@ Source of truth: the decompiled `com.ftport` Java (jadx output). Each Swift file
 | 4c-7 | `engine/GameEngine` drop 6: enemy turn | `Engine/GameEngine+EnemyTurn.swift` | compiled (CI) |
 | 4c-8 | `engine/GameEngine` drop 7: sfx lookup/playback, unit animation sfx clock, sprite + face caches | `Engine/GameEngine+Assets.swift` | compiled (CI) |
 | 4c-9, 4c-10 | `engine/GameEngine` drops 8-9: cheats, `update`/`render` frame loop, input (`onActionDown`/pointer/hover) | `Engine/GameEngine+Frame.swift`, `GameEngine+Input.swift` | compiled (CI) — **GameEngine is fully ported (0 Java methods left)** |
+| 4d | App target (XcodeGen `project.yml`), `build-ipa` workflow, on-device self-check | `App/*`, `project.yml`, `.github/workflows/build-ipa.yml`, `INSTALL.md` | written, not built yet |
 | 5 | `ui/CustomUi` (5.5k lines), iOS `AudioBridge`/`PlatformBridge`, touch + game-controller input, document pickers, SwiftUI shell | | next |
 
 ## Conventions
@@ -349,3 +350,11 @@ Also removed an unused-variable warning in `RealDataSmokeTests`.
 **Still unverified (needs real data / a device):** everything marked "real data" in the tests — run
 `FT1_ZIP=… FT2_ZIP=… swift test` locally once; `getSpriteForUnit` sheet choice, `startSpellEffect` alternative clips and the
 `ApdSprite.parseAnimScript` reconstruction are the riskiest spots.
+
+## Step 4d: first installable build (no Mac)
+* `project.yml` (XcodeGen) generates `FarlandTactics.xcodeproj` in CI; the app target = `App/` + product `FarlandCore`.
+* `build-ipa.yml` builds Release for `iphoneos` with signing disabled and zips `Payload/FarlandTactics.app` into
+  `FarlandTactics-unsigned.ipa` (artifact + rolling `latest-ipa` pre-release).
+* `App/Diagnostics.swift` is the on-device replacement for the real-data XCTests (11 skipped in CI). It reports PASS/FAIL lines
+  and keeps a crash breadcrumb (`UserDefaults diag.currentStep`) because a Swift trap cannot be caught.
+* The App target had never been compiled before this step: first CI run of `build-ipa` may surface app-only compile errors.
