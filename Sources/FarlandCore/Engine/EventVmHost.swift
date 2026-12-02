@@ -69,7 +69,8 @@ public protocol EventVmHost: AnyObject {
     func clearNonPartyUnits()
     func clearAllUnits()
     func spawnEventProp(_ id: Int, _ apd: String?, _ x: Int, _ y: Int)
-    func startScriptWalk(_ unit: Unit, _ path: String, _ pace: String, _ nowMs: Int64)
+    /// Java `startScriptWalk(Unit, String anim, String path, long)`: `anim` may be empty (-> "WALK"), `path` is a string of s/n/e/w steps.
+    func startScriptWalk(_ unit: Unit, _ anim: String?, _ path: String, _ nowMs: Int64)
     func refreshAllUnitsForTurn()
     func promoteFt1Hero(_ a: Int, _ b: Int, _ c: Int)
     func copyDoppelgangerStats(_ attacker: Unit?, _ defender: Unit?)

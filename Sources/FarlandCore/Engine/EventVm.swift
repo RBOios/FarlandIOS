@@ -678,11 +678,11 @@ public final class EventVm {
             return true
         case 25:
             let id = script.readVarInt(&pc)
-            let path = script.readAsciiString(&pc)
-            let pace = script.readAsciiString(&pc).lowercased()
-            if let u = resolveUnit(id), !pace.isEmpty {
+            let anim = script.readAsciiString(&pc)                    // Java asciiString3: animation name (may be empty)
+            let path = script.readAsciiString(&pc).lowercased()       // Java lowerCase: s/n/e/w step string
+            if let u = resolveUnit(id), !path.isEmpty {
                 if !ft2 { u.visible = true }
-                engine.startScriptWalk(u, path, pace, now)
+                engine.startScriptWalk(u, anim, path, now)
             }
             return false
         case 26:

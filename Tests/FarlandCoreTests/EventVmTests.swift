@@ -69,7 +69,7 @@ final class MockHost: EventVmHost {
     func clearNonPartyUnits() { log.append("clearNonParty") }
     func clearAllUnits() {}
     func spawnEventProp(_ id: Int, _ apd: String?, _ x: Int, _ y: Int) { log.append("spawn \(id) \(apd ?? "nil") \(x) \(y)") }
-    func startScriptWalk(_ unit: FarlandCore.Unit, _ path: String, _ pace: String, _ nowMs: Int64) {}
+    func startScriptWalk(_ unit: FarlandCore.Unit, _ anim: String?, _ path: String, _ nowMs: Int64) {}
     func refreshAllUnitsForTurn() {}
     func promoteFt1Hero(_ a: Int, _ b: Int, _ c: Int) {}
     func copyDoppelgangerStats(_ attacker: FarlandCore.Unit?, _ defender: FarlandCore.Unit?) {}
