@@ -12,3 +12,8 @@
 - App/IosAudio.swift     : .ogg 후보를 OggBgmPlayer로 재생(실패하면 예전처럼 다음 후보로). mp3/mid 경로는 그대로
 - project.yml            : 패키지 SFBAudioEngine 0.15.0 (정확히 이 버전) 추가
 - 알려진 한계: ogg 곡은 BGM 볼륨(페이드) 조절이 안 됨 — setBgmVolume은 mp3에만 적용
+
+# Step 5a-1c (앱 0.2.2): ogg 점검
+- FT2에는 BGM/TrackNN.mp3 와 MUSIC/TrackNN.ogg 가 같은 25곡(02~26)으로 둘 다 있음 -> 후보 순서(mp3 먼저) 때문에 평소엔 mp3만 재생되고 ogg는 쓰이지 않음
+- Diagnostics: 9번 항목(ogg 파일을 SFBAudioEngine으로 열 수 있는지 + mp3 없이 ogg만 있는 트랙 수) 추가
+- Diagnostics: '재생 시험' 옆에 'ogg 들어보기' 버튼 — music 폴더의 첫/중간/마지막 곡을 4초씩 직접 재생

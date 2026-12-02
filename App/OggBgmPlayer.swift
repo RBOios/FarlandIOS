@@ -55,3 +55,15 @@ final class OggBgmPlayer: NSObject, AudioPlayer.Delegate {
         }
     }
 }
+
+/// Header-only check used by the on-device diagnostics: can SFBAudioEngine open this file?
+enum OggProbe {
+    /// Returns a short description (sample rate) or nil when the file cannot be opened.
+    static func describe(_ url: URL) -> String? {
+        guard let file = try? AudioFile(readingPropertiesAndMetadataFrom: url) else { return nil }
+        let rate = String(describing: file.properties.sampleRate)
+            .replacingOccurrences(of: "Optional(", with: "")
+            .replacingOccurrences(of: ")", with: "")
+        return rate + " Hz"
+    }
+}

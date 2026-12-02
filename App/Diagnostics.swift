@@ -4,6 +4,7 @@
 // Crash breadcrumbs: before every heavy step the current step is stored in UserDefaults. If the app dies in the
 // middle of a check (a Swift trap cannot be caught), the next launch shows the step that was running.
 
+import AVFoundation
 import SwiftUI
 import UIKit
 import FarlandCore
@@ -15,6 +16,7 @@ final class Diagnostics: ObservableObject {
 
     private static let stepKey = "diag.currentStep"
     private static let runKey = "diag.running"
+    private let previewQueue = DispatchQueue(label: "ft.diag.ogg")
 
     init() {
         let d = UserDefaults.standard
@@ -25,6 +27,58 @@ final class Diagnostics: ObservableObject {
     }
 
     var report: String { lines.joined(separator: "\n") }
+
+    /// Plays a few real music/*.ogg tracks (first, middle, last; 4 s each) so the SFBAudioEngine path can be heard.
+    func previewOgg(vfs: GameVfs) {
+        guard !running else { return }
+        running = true
+        previousCrash = nil
+        lines.append("")
+        lines.append("── ogg 들어보기 (곡마다 4초)")
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: Self.runKey)
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            func say(_ s: String) { DispatchQueue.main.async { self.lines.append(s) } }
+            func finish() {
+                defaults.set(false, forKey: Self.runKey)
+                DispatchQueue.main.async { self.running = false }
+            }
+            let all = vfs.listFiles("music", ".ogg")
+            guard !all.isEmpty else {
+                say("music/*.ogg 가 없어요 (FT1이거나 ogg가 없는 데이터)")
+                finish()
+                return
+            }
+            var picks = [all[0]]
+            if all.count > 2 { picks.append(all[all.count / 2]) }
+            if all.count > 1 { picks.append(all[all.count - 1]) }
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .default, options: [])
+            try? session.setActive(true)
+            let player = self.previewQueue.sync { OggBgmPlayer(queue: self.previewQueue) }
+            var failed = 0
+            for path in picks {
+                defaults.set("ogg 들어보기 \(path)", forKey: Self.stepKey)
+                guard let url = vfs.fileForStreaming(path) else {
+                    say("FAIL  파일 준비 실패: \(path)")
+                    failed += 1
+                    continue
+                }
+                if self.previewQueue.sync(execute: { player.start(url) }) {
+                    say("▶ 재생 중: \(path) — 소리가 나는지 들어보세요")
+                    Thread.sleep(forTimeInterval: 4)
+                } else {
+                    say("FAIL  재생 시작 실패: \(path)")
+                    failed += 1
+                }
+                self.previewQueue.sync { player.stop() }
+            }
+            say(failed == 0 ? "PASS  ogg \(picks.count)곡 재생 시작 성공 (실제로 소리가 났는지는 귀로 확인)" : "FAIL  ogg 재생 실패 \(failed)곡")
+            finish()
+        }
+    }
 
     func run(vfs: GameVfs) {
         guard !running else { return }
@@ -206,6 +260,31 @@ final class Diagnostics: ObservableObject {
             check(pathProblems.isEmpty, "이동 범위/경로 규칙 위반 없음")
             pathProblems.prefix(8).forEach { say("   ! \($0)") }
 
+            // 9. ogg BGM (Farland Tactics 2: music/trackNN.ogg, played through SFBAudioEngine)
+            section("9. ogg BGM")
+            let oggs = vfs.listFiles("music", ".ogg")
+            if oggs.isEmpty {
+                say("   music/*.ogg 없음 (정보용: FT1에는 없음)")
+            } else {
+                var opened = 0
+                var badOgg: [String] = []
+                var oggOnly = 0
+                for p in oggs {
+                    step("ogg \(p)")
+                    if let url = vfs.fileForStreaming(p), let info = OggProbe.describe(url) {
+                        opened += 1
+                        if opened <= 2 { say("   \(p): \(info)") }
+                    } else {
+                        badOgg.append(p)
+                    }
+                    if !vfs.exists("bgm/" + (p as NSString).lastPathComponent.replacingOccurrences(of: ".ogg", with: ".mp3")) { oggOnly += 1 }
+                }
+                check(badOgg.isEmpty, "ogg \(opened)/\(oggs.count) 열기 성공")
+                badOgg.prefix(8).forEach { say("   ! \($0)") }
+                say("   mp3 없이 ogg만 있는 트랙: \(oggOnly)개 (mp3가 있는 트랙은 mp3가 먼저 재생돼서 ogg는 쓰이지 않아요)")
+                say("   실제로 들어보려면 아래 'ogg 들어보기'를 누르세요.")
+            }
+
             // summary
             say("")
             say(String(format: "== 완료: PASS %d / FAIL %d, %.1f초", passes, failures, Date().timeIntervalSince(started)))
@@ -239,6 +318,10 @@ struct DiagnosticsView: View {
                 HStack {
                     Button(diag.running ? "점검 중…" : "점검 시작") {
                         if let v = vfs { diag.run(vfs: v) }
+                    }
+                    .disabled(vfs == nil || diag.running)
+                    Button("ogg 들어보기") {
+                        if let v = vfs { diag.previewOgg(vfs: v) }
                     }
                     .disabled(vfs == nil || diag.running)
                     Button("결과 복사") { UIPasteboard.general.string = diag.report }
