@@ -23,3 +23,13 @@
 - smali 확인: 전투 흔들림/화살 진행도/사망 페이드는 실수 나눗셈, HP바 색(아군 초록↔회색, 적 -1092784)
 - 테스트: RendererBattlefieldTests (맵 없는 프레임, 쓰러진 아군 판정, 페이드)
 - 다음(5b): CustomUi (메뉴/대사창/HUD)
+
+# Step 5b-1 (앱 0.3.0): CustomUi 뼈대 + 공통 위젯  (APK v1.0.75)
+- Sources/FarlandCore/UI/CustomUi.swift         : 필드, GameUi 구현, render() 분기, 뷰포트/dp/sp, 포인터·액션 입력 (title / yes-no / 스테이지 선택 / BGM 테스트 범위)
+- Sources/FarlandCore/UI/CustomUi+Widgets.swift: drawRpgWindow, drawModalFrame, drawMenuRow, drawButton, drawPillButton, drawHoldPillButton, drawGauge, drawScrollFooter, drawWrappedText, drawItemDescription
+- Sources/FarlandCore/UI/CustomUi+Scenes.swift : 타이틀 메뉴, 이벤트 대사창(원작/현대 레이아웃), 스테이지·FT2 턴·경험치 카드, 스토리 스크롤, 데미지 팝업, 배너, 예/아니오·알림·선택 모달, 스테이지 선택, BGM 테스트
+- App/StubUi.swift 삭제, GameHost 가 CustomUi 사용 (CustomUi 는 FarlandCore 안 — 엔진 내부 상태를 읽고 단위 테스트하기 위해)
+- Tests/CustomUiTests.swift
+- 일부러 뺀 것: renderLauncher (SwiftUI 런처 사용), renderVirtualGamepad (virtualPadImplemented=false, iOS 기본값은 패드 꺼짐)
+- 아직 "UI 미구현" 배너가 뜨는 것: 시스템 메뉴, 행동 메뉴, 마법/아이템 선택, 유닛 정보, 상점, 환경 설정, 미니맵, 경험치 분배, 치트, 저장/불러오기 (5b-2: 전투 HUD·행동 메뉴 / 5b-3: 나머지)
+- 알려진 불확실: 데미지 팝업 진행도(jadx 가 캐스트를 생략) 는 실수 나눗셈으로 가정

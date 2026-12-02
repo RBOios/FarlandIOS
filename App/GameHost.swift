@@ -1,5 +1,5 @@
 // Step 5a: the real game loop on iOS.
-//   GameHost   = owns IosPlatform + GameEngine + (temporary) StubUi            (Java: MainActivity's setup)
+//   GameHost   = owns IosPlatform + GameEngine + CustomUi (FarlandCore)         (Java: MainActivity's setup)
 //   GameUIView = CADisplayLink loop + touch forwarding + CoreGraphicsCanvas     (Java: GameSurfaceView)
 //   GameScreen = SwiftUI wrapper: launcher overlay (pick data / start) and a small debug bar (stage warp)
 //
@@ -12,7 +12,7 @@ import FarlandCore
 final class GameHost: ObservableObject {
     let platform = IosPlatform()
     let engine: GameEngine
-    private let ui: StubUi
+    private let ui: CustomUi
 
     @Published var isLauncher = true
     @Published var ft1Info = ""
@@ -21,7 +21,7 @@ final class GameHost: ObservableObject {
 
     init() {
         engine = GameEngine(platform: platform, restoreSources: true)
-        ui = StubUi(engine)
+        ui = CustomUi(engine)
         engine.ui = ui
         platform.onToast = { [weak self] message in self?.engine.showBanner(message, 2400) }
         platform.onExit = { [weak self] in self?.engine.returnToLauncher() }
