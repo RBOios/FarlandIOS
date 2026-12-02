@@ -10,6 +10,10 @@ options:
 packages:
   FarlandiOS:
     path: .
+  # Ogg Vorbis BGM (Farland Tactics 2). AVFoundation cannot decode .ogg. Pinned exactly: the 0.x API still changes between releases.
+  SFBAudioEngine:
+    url: https://github.com/sbooth/SFBAudioEngine
+    exactVersion: 0.15.0
 
 targets:
   FarlandTactics:
@@ -22,6 +26,8 @@ targets:
     dependencies:
       - package: FarlandiOS
         product: FarlandCore
+      - package: SFBAudioEngine
+        product: SFBAudioEngine
     info:
       path: App/Info.plist
       properties:
@@ -47,8 +53,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.farlandport.ios
-        MARKETING_VERSION: "0.2.0"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.2.1"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Manual

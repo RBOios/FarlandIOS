@@ -1,8 +1,9 @@
 // iOS implementation of AudioBridge (Java: AndroidAudio).
 //
 // BGM  : candidates are tried in the same order as AndroidAudio (midi first only when `loop` – Java's flag `z` – is true;
-//        then bgm/trackNN.mp3, music/trackNN.ogg, midi/bgmNN.mid). AVAudioPlayer plays mp3; AVMIDIPlayer plays .mid.
-//        .ogg is NOT supported by AVFoundation: such a track is skipped (falls through to the next candidate).
+//        then bgm/trackNN.mp3, music/trackNN.ogg, midi/bgmNN.mid). AVAudioPlayer plays mp3; AVMIDIPlayer plays .mid;
+//        .ogg (Farland Tactics 2) is played by SFBAudioEngine through OggBgmPlayer, because AVFoundation cannot decode Ogg Vorbis.
+//        If an .ogg cannot be started the loop falls through to the next candidate, as before.
 // SFX  : short clips are decoded once to a common 44.1 kHz stereo PCM buffer and played on a pool of 12 AVAudioPlayerNodes
 //        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Voice clips (name contains "stage"/"voice") and big files
 //        (> 360000 bytes) use one-shot AVAudioPlayers like Java's MediaPlayer path.
@@ -17,6 +18,7 @@ final class IosAudio: AudioBridge {
     // BGM
     private var bgmPlayer: AVAudioPlayer?
     private var midiPlayer: AVMIDIPlayer?
+    private var oggPlayer: OggBgmPlayer?   // created on first use (FT1 has no ogg), only touched on `queue`
     private var bgmGeneration = 0
     private var activeBgmId = -1
     private var bgmVolume: Float = 0.85
@@ -72,7 +74,7 @@ final class IosAudio: AudioBridge {
 
     private func isBgmPlaying() -> Bool {
         // Called from the main thread only; the players are owned by `queue`.
-        queue.sync { (bgmPlayer?.isPlaying ?? false) || (midiPlayer?.isPlaying ?? false) }
+        queue.sync { (bgmPlayer?.isPlaying ?? false) || (midiPlayer?.isPlaying ?? false) || (oggPlayer?.isActive ?? false) }
     }
 
     private func startBgm(_ vfs: GameVfs, _ track: Int, _ preferMidi: Bool, _ generation: Int) {
@@ -95,8 +97,9 @@ final class IosAudio: AudioBridge {
                 if startMidi(url, generation) { return }
             } else if path.hasSuffix(".mp3") {
                 if startAudioPlayer(url, generation) { return }
+            } else if path.hasSuffix(".ogg") {
+                if startOgg(url, generation) { return }
             }
-            // .ogg: unsupported by AVFoundation -> try the next candidate
         }
     }
 
@@ -109,6 +112,12 @@ final class IosAudio: AudioBridge {
         player.play()
         bgmPlayer = player
         return true
+    }
+
+    private func startOgg(_ url: URL, _ generation: Int) -> Bool {
+        if generation != bgmGeneration { return true }   // superseded while we were decoding: stop trying other candidates
+        if oggPlayer == nil { oggPlayer = OggBgmPlayer(queue: queue) }
+        return oggPlayer!.start(url)
     }
 
     private func startMidi(_ url: URL, _ generation: Int) -> Bool {
@@ -143,8 +152,10 @@ final class IosAudio: AudioBridge {
         let m = midiPlayer
         midiPlayer = nil
         m?.stop()
+        oggPlayer?.stop()
     }
 
+    /// Affects mp3 tracks only (see OggBgmPlayer: ogg volume is not controllable yet).
     func setBgmVolume(_ volume: Float) {
         bgmVolume = max(0, min(1, volume))
         queue.async { [weak self] in
