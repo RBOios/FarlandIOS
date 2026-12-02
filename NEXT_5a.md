@@ -62,3 +62,10 @@
 - 점검은 게임별로 해당 데이터를 다시 열어서 실행(DiagnosticsView 는 그대로)
 - 플레이 중 화면 자동 잠금 끔
 가상 패드(0.5.0 분): 위 5b-4 항목 참고
+
+# Step 7 (앱 0.7.0): 컨트롤러·키보드 입력
+- App/GamepadInput.swift: GameController(MFi/Xbox/PS/Switch Pro) — A 확인, B 취소, X 유닛, Y 지도, L1/R1 이전·다음 유닛, L2 화면비·R2 배속(누름/뗌), Menu 메뉴, Options 치트, 십자키, 스틱(데드존 0.18, Y 반전) → engine.onAnalogSticks
+- 컨트롤러가 연결되면 engine.setPhysicalGamepadConnected(true) → 가상 패드 숨김 + 필드 터치 허용 (연결 해제하면 복귀)
+- 하드웨어 키보드(GCKeyboard): RemasterActivity.mapAndroidKey 와 같은 키표(WASD/방향키, Z·Enter·Space 확인, X·Esc·Backspace 취소, U/F2 유닛, M/F3 지도, Q·E / PageUp·PageDown 이전·다음, V 화면비, R 배속, Shift 빨리감기, Tab 메뉴, C/F12 치트, F5/F1 빠른 저장·불러오기, F10 턴 종료, F11 설정). 방향키는 0.35초 뒤부터 0.08초 간격 반복
+- GameHost: gamepad 소유, 프레임마다 tick, 백그라운드 진입 시 releaseAll
+- 컴파일 안 해봄: GCKeyCode 상수 이름(.keyA, .returnOrEnter, .spacebar, .deleteOrBackspace, .F1 …)이 SDK 와 다르면 CI 에서 에러로 드러남

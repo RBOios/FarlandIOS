@@ -13,6 +13,7 @@ final class GameHost: ObservableObject {
     let platform = IosPlatform()
     let engine: GameEngine
     private let ui: CustomUi
+    private(set) var gamepad: GamepadInput!
 
     @Published var isLauncher = true
     @Published var ft1Info = ""
@@ -30,6 +31,7 @@ final class GameHost: ObservableObject {
         }
         // Java discoverGameSources(): look inside the app's Documents folder (Files app -> "파랜드 택틱스").
         engine.autoScanDirectories([IosPlatform.documentsDir])
+        gamepad = GamepadInput(engine: engine)
         syncState()
     }
 
@@ -89,6 +91,7 @@ final class GameUIView: UIView {
     @objc private func willResign() {
         host.engine.ui?.cancelPointer()
         host.engine.clearHeldInputs()
+        host.gamepad.releaseAll()
     }
 
     override func safeAreaInsetsDidChange() {
@@ -103,6 +106,7 @@ final class GameUIView: UIView {
 
     @objc private func tick() {
         let now = Int64((Date().timeIntervalSince1970 * 1000).rounded(.down))
+        host.gamepad.tick(ProcessInfo.processInfo.systemUptime)
         host.engine.update(now)
         host.syncState()
         setNeedsDisplay()
