@@ -462,3 +462,23 @@ Only `GameVfs` changed on top of the v1.0.75 / latest-unified state (details and
 junk archive entries ignored, shortest wrapper prefix, `hasCoreGameAssets` gate in `probeSource`.
 Real FT1 / FT2 zips pass the gate (checked against their entry lists). `ANDROID-RECONSTRUCTION.txt` of that decompile reports one failed method
 and 79 methods without bytecode; none of them is in the classes compared.
+
+
+## Unified launcher screen (APK `com.ftunified` v1.0.3) — iOS: `App/LauncherView.swift`, `Sources/FarlandCore/Engine/LauncherSettings.swift`
+The Android app starts in `MainActivity` (title, 3 control-mode tabs, two game cards, 6 option pills, 공통 설정 dialog) and hands over to
+`RemasterActivity` (this engine) or `OrigActivity` (original FT.EXE / FT2.EXE through a native PE loader). iOS now has the same screen:
+* `LauncherView` (SwiftUI): sizes, gradients and ARGB values copied from `buildLauncherUi` / `makeGameCard` / `makeRpgButton` / `styleRpgTab` /
+  `styleStatusBadge`. Wide (landscape or >= 600 pt): cards side by side, container max 960 pt; otherwise stacked, max 540 pt.
+* `SettingsSheet` = `showSettingsDialog`: the same 14 rows in the same order; tapping a row cycles it (thresholds in `LauncherSettings`).
+* `LauncherSettings` = `OrigConfig` + `syncSharedSettingsToRemaster`: shared values are mirrored into the keys `GameConfig` reads
+  (`virtualGamepadEnabled = controlMode == 0`, padScale clamped 0.85...1.45, r2Speed 2...3, gameSpeed 1...3). Launcher-only values live under `orig.*`.
+  On load the remaster's keys win (the in-game settings screen may have changed them); a first launch shows 직접 터치 because the iOS pad default is off.
+* `IosPlatform.requestPickGameData(_, pickZip)` now opens a folder picker or a ZIP picker (separate buttons like Android); a pick for the wrong
+  game is registered for the game it really is, with a toast.
+* The old self-check stays as two small text buttons under the pills.
+
+**Not ported: "◆ 원본 시작".** The button is there, but it only shows a notice. The original-binary player is native code
+(`pe_loader`, `ddraw_hle`, `audio_hle` ... in the Android project's `src/native`, loaded through `com.ftorig.android.NativeBridge`); iOS has no counterpart
+and cannot JIT, so it would need an interpreter-based x86 core. `원본 디버그` and `마우스 감도 (원본)` / `원본 BGM 볼륨` are stored but unused for the same reason.
+Also not ported: ZIP extraction and the busy badge (iOS reads ZIPs in place) and SAF folder import (the iOS picker returns a security-scoped URL).
+Tests: `LauncherSettingsTests` (cycles, names, sync + clamps through `GameConfig`, in-game changes, first launch). Not compiled here: CI is the first check.

@@ -28,6 +28,7 @@ final class IosPlatform: NSObject, PlatformBridge, UIDocumentPickerDelegate {
     private let prefix = "ft_port_prefs."
     private var scopedURLs: [URL] = []
     private var pendingPick: GameVfs.GameVersion = .unknown
+    private var pendingZip = false
     private var lastHaptic = Date.distantPast
 
     override init() {
@@ -78,15 +79,17 @@ final class IosPlatform: NSObject, PlatformBridge, UIDocumentPickerDelegate {
         DispatchQueue.main.async { UIImpactFeedbackGenerator(style: style).impactOccurred() }
     }
 
+    /// `flag` = pick a ZIP (Java `pickZip`); otherwise a game folder. The launcher has separate buttons for both.
     func requestPickGameData(_ version: GameVfs.GameVersion, _ flag: Bool) {
         pendingPick = version
+        pendingZip = flag
         DispatchQueue.main.async { self.presentPicker() }
     }
 
     // MARK: Document picker
 
     private func presentPicker() {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.zip, .folder], asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: pendingZip ? [.zip] : [.folder], asCopy: false)
         picker.delegate = self
         picker.allowsMultipleSelection = false
         IosPlatform.topViewController()?.present(picker, animated: true)
@@ -104,6 +107,9 @@ final class IosPlatform: NSObject, PlatformBridge, UIDocumentPickerDelegate {
         guard probed == .ft1 || probed == .ft2 else {
             showToast("유효한 파랜드 택틱스 1 또는 2 데이터(폴더/ZIP)가 아닙니다: " + url.lastPathComponent)
             return
+        }
+        if pendingPick != .unknown && pendingPick != probed {
+            showToast("선택한 데이터는 파랜드 택틱스 \(probed == .ft1 ? "1" : "2")이라 그쪽에 등록했어요.")
         }
         if let bookmark = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
             defaults.set(bookmark, forKey: "bookmark." + probed.rawValue)

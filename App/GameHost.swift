@@ -18,6 +18,10 @@ final class GameHost: ObservableObject {
     @Published var isLauncher = true
     @Published var ft1Info = ""
     @Published var ft2Info = ""
+    /// 공통 설정 (Java OrigConfig). Every change is saved and mirrored into the remaster's preferences at once.
+    @Published var settings = LauncherSettings()
+    /// Message for the launcher's alert (e.g. "original binary not available on iOS").
+    @Published var notice: String? = nil
 
     init() {
         engine = GameEngine(platform: platform, restoreSources: true)
@@ -32,22 +36,67 @@ final class GameHost: ObservableObject {
         // Java discoverGameSources(): look inside the app's Documents folder (Files app -> "파랜드 택틱스").
         engine.autoScanDirectories([IosPlatform.documentsDir])
         gamepad = GamepadInput(engine: engine)
+        settings = LauncherSettings.load(platform)
         syncState()
     }
 
     func syncState() {
         let launcher = engine.state == .launcher
-        if launcher != isLauncher { isLauncher = launcher }
+        if launcher != isLauncher {
+            isLauncher = launcher
+            if launcher { settings = LauncherSettings.load(platform) }   // the in-game settings may have changed since
+        }
         if engine.ft1SourceInfo != ft1Info { ft1Info = engine.ft1SourceInfo }
         if engine.ft2SourceInfo != ft2Info { ft2Info = engine.ft2SourceInfo }
     }
 
+    /// Java `saveAndSyncSettings()` after a launcher change.
+    func mutate(_ change: (inout LauncherSettings) -> Void) {
+        var s = settings
+        change(&s)
+        settings = s
+        s.save(platform)
+        engine.config.load(platform)
+    }
+
+    /// "★ 리마스터 시작"
     func start(_ version: GameVfs.GameVersion) {
-        _ = engine.launchGame(version)
+        settings.save(platform)
+        engine.config.load(platform)
+        if !engine.launchGame(version) {
+            notice = "게임을 시작하지 못했어요. 데이터 폴더 또는 ZIP을 다시 선택해 주세요."
+        }
         syncState()
     }
 
-    func pick(_ version: GameVfs.GameVersion) { platform.requestPickGameData(version, false) }
+    /// "◆ 원본 시작": the original-binary player (native PE loader) exists only in the Android app.
+    func startOriginal(_ version: GameVfs.GameVersion) {
+        notice = "iOS 버전에서는 아직 원본 바이너리 실행을 지원하지 않아요.\n★ 리마스터 시작을 이용해 주세요."
+    }
+
+    func pickFolder(_ version: GameVfs.GameVersion) { platform.requestPickGameData(version, false) }
+    func pickZip(_ version: GameVfs.GameVersion) { platform.requestPickGameData(version, true) }
+
+    func sourceStatus(_ version: GameVfs.GameVersion) -> LauncherSourceStatus {
+        guard hasSource(version) else { return .make(.none, path: "", voicePack: false) }
+        let path = platform.getPreference(version == .ft1 ? "ft1_path" : "ft2_path", "")
+        var isDir: ObjCBool = false
+        let exists = FileManager.default.fileExists(atPath: path, isDirectory: &isDir)
+        let folder = exists ? isDir.boolValue : URL(fileURLWithPath: path).pathExtension.lowercased() != "zip"
+        return .make(folder ? .folder : .zip, path: path, voicePack: folder && GameHost.hasVoicePack(path))
+    }
+
+    /// Java `hasVoicePack`: DATA/VOICE01.DAT in the game folder (case-insensitive).
+    static func hasVoicePack(_ path: String) -> Bool {
+        let fm = FileManager.default
+        guard let top = try? fm.contentsOfDirectory(atPath: path) else { return false }
+        for name in top where name.lowercased() == "data" {
+            let dataDir = (path as NSString).appendingPathComponent(name)
+            if let files = try? fm.contentsOfDirectory(atPath: dataDir),
+               files.contains(where: { $0.lowercased() == "voice01.dat" }) { return true }
+        }
+        return false
+    }
 
     /// True once a data source for this game was picked / found (the engine stores its path under these keys).
     func hasSource(_ version: GameVfs.GameVersion) -> Bool {
@@ -186,49 +235,17 @@ struct GameScreen: View {
     var body: some View {
         ZStack {
             GameCanvas(host: host).ignoresSafeArea()
-            if host.isLauncher { launcher }
+            if host.isLauncher {
+                LauncherView(host: host, appVersion: appVersion) { version in
+                    diagVfs = host.openVfsForDiagnostics(version)
+                    showDiag = true
+                }
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .statusBar(hidden: true)
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }       // no auto-lock while playing
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .sheet(isPresented: $showDiag) { DiagnosticsView(diag: diag, vfs: diagVfs) }
-    }
-
-    private var launcher: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                Text("파랜드 택틱스").font(.title.bold()).foregroundColor(.white)
-                card("파랜드 택틱스 1", host.ft1Info, .ft1)
-                card("파랜드 택틱스 2", host.ft2Info, .ft2)
-                Text("Files 앱의 \u{201C}파랜드 택틱스\u{201D} 폴더에 게임 ZIP을 넣어 두면 자동으로 찾아요.")
-                    .font(.caption).foregroundColor(.gray).multilineTextAlignment(.center)
-                Text(appVersion).font(.caption2).foregroundColor(.gray)
-            }
-            .padding(24)
-        }
-        .frame(maxWidth: 560, maxHeight: 520)
-        .background(Color.black.opacity(0.78))
-        .cornerRadius(16)
-    }
-
-    private func card(_ title: String, _ info: String, _ v: GameVfs.GameVersion) -> some View {
-        let ready = host.hasSource(v)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(title).foregroundColor(.white).font(.headline)
-            Text(info).foregroundColor(ready ? .gray : .orange).font(.footnote).lineLimit(2)
-            HStack {
-                Button("데이터 선택") { host.pick(v) }
-                Button("시작") { host.start(v) }.disabled(!ready)
-                Button("점검") {
-                    diagVfs = host.openVfsForDiagnostics(v)
-                    showDiag = true
-                }.disabled(!ready)
-            }.buttonStyle(.bordered)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.white.opacity(0.07))
-        .cornerRadius(12)
     }
 }
