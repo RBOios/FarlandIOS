@@ -195,7 +195,24 @@ public final class EventVm {
 
     // MARK: - callbacks from the engine / UI
 
+    /// Opt-in diagnostics (app sets it). Receives one line per executed opcode / unit animation change / confirm.
+    public static var traceSink: ((String) -> Void)?
+    private var traceLast: [Int: String] = [:]
+
+    private func traceUnits(_ now: Int64) {
+        guard let sink = EventVm.traceSink else { return }
+        for (i, u) in engine.units.enumerated() {
+            guard let u = u, u.isActive() else { continue }
+            let d = "\(u.activeAnimName ?? "-")|st=\(u.animStartMs)|sc=\(u.scriptedAnimName ?? "-")/\(u.scriptedAnimStartMs)|loop=\(u.animLoop)|pos=\(u.mapX),\(u.mapY)dir=\(u.dir)"
+            if traceLast[i] != d {
+                traceLast[i] = d
+                sink("t=\(now) unit\(u.unitId) \(d)")
+            }
+        }
+    }
+
     public func onUserConfirm() {
+        if let sink = EventVm.traceSink { sink("confirm waitingForClick=\(waitingForClick)") }
         if ft2OpeningActive || activeVisualFrames != nil {
             finishActiveVisualScene()
         } else if waitingForClick {
@@ -426,6 +443,7 @@ public final class EventVm {
     // MARK: - update loop
 
     public func update(_ now: Int64) {
+        if running { traceUnits(now) }
         if !running || script == nil || waitingForYesNo || waitingForShop || waitingForExpDist { return }
 
         if ft2OpeningActive {
@@ -510,6 +528,7 @@ public final class EventVm {
                 }
                 let op = Int(sc.code[pc])
                 pc += 1
+                if let sink = EventVm.traceSink { sink("t=\(now) pc=\(pc - 2) op=\(op)") }
                 if executeOpcode(op, now) || waitingForClick || waitingForYesNo || waitingForShop || waitingForExpDist
                     || waitingUnitId >= 0 || waitingForFade || waitingForCamPan || waitingForBgmFade || waitUntilMs > 0 {
                     return
