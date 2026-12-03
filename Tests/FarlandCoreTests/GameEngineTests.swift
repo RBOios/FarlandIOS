@@ -17,6 +17,7 @@ final class GameEngineTests: XCTestCase {
         var store: [String: String] = [:]
         var vibrations: [(Int, Int)] = []
         var toasts: [String] = []
+        var handlesReturnToLauncher = false
         var audio: AudioBridge { mock }
         var cacheDir: URL { URL(fileURLWithPath: NSTemporaryDirectory()) }
         var isAndroid: Bool { false }
@@ -24,6 +25,7 @@ final class GameEngineTests: XCTestCase {
         func setPreference(_ k: String, _ v: String) { store[k] = v }
         func getSaveDir(_ v: GameVfs.GameVersion) -> URL { cacheDir }
         func requestExit() {}
+        func onReturnToLauncher() -> Bool { handlesReturnToLauncher }
         func requestPickGameData(_ v: GameVfs.GameVersion, _ f: Bool) {}
         func showToast(_ m: String) { toasts.append(m) }
         func vibrate(_ a: Int, _ b: Int) { vibrations.append((a, b)) }

@@ -426,3 +426,33 @@ Notes:
 * Save row strings use `String(format:)` with `%2ld` etc. (same padding as Java `%2d`); town saves are `turn > 32768`.
 * Colors written as `0xAARRGGBB` literals are UInt32 (canvas) or `i32(...)` (Int32 widget parameters).
 * Tests: `CustomUiMenuTests` (stat text, item brief, sheet keys, save rows, shop sell entries / buy rules, exp math, settings toggles, cheats). Not compiled here.
+
+## Rebase to the latest unified APK (`FarlandTactics12-Unified-Android`, app 1.0.2) — on step7
+The new APK is a *unified* launcher (`com.ftunified`) that hosts two apps: the remaster (`com.ftport`, what this port follows) and an
+emulator-based original (`com.ftorig`, `NativeBridge` / `EmuSurfaceView`, out of scope). Only `com.ftport.android.*` and a handful of
+`core` classes differ from v1.0.75.
+
+**How the delta was found.** jadx text diffs of `GameEngine` / `SoftwareRenderer` / `CustomUi` / `EventVm` look huge (hundreds of lines) but
+are renumbered locals, `throws Throwable` annotations, `switch (enum)` instead of `$SwitchMap`, and `VirtualPadOverlay.BTN_R1` instead of the
+literal `10`. A register- and label-normalised comparison of the smali, method by method, shows the *only* changed methods in `core`:
+* `GameEngine.returnToLauncher()`,
+* `PlatformBridge` (new `onReturnToLauncher()` + its `$default$` stub),
+* `SoftwareRenderer.renderBattlefield()` (and the deletion of `drawTilePartsFiltered` / `isRaisedOverRear`).
+Everything else - `CustomUi`, `EventVm`, `CombatEngine`, `Unit`, `GameData`, `GameConfig`, `Ft1NativeAI`, audio, input - is instruction-for-instruction
+identical to v1.0.75, so no UI / engine port work is needed for this APK.
+
+**Ported**
+* `renderBattlefield` (instruction-level diff): the separate whole-map ground pass is gone; the diagonal sweep draws **all pass-0 parts** with
+  `drawTileParts` (no ground / tall split, no redraw for tiles raised over their rear neighbours - `isRaisedOverRear` deleted); tile culling in both
+  the pass-0 and pass-1 loops is now **x -160...800, y -360...720** (was y -280...660). Highlights, units, HP bars, effects, arrow flight, cursor,
+  numbers, fade, dash zoom are unchanged. `drawMapTiles` / `drawTilePartsFiltered` stay only for the old map viewer.
+* `PlatformBridge.onReturnToLauncher() -> Bool` (default `false`) and `GameEngine.returnToLauncher()`: after `closeActiveGame()` and
+  `state = .launcher` the engine asks the platform; `true` skips `ui.onEnterLauncher()`. Android's `RemasterActivity` finishes itself and returns `true`;
+  iOS keeps its launcher in the engine state machine (SwiftUI overlay reads `engine.state`), so `IosPlatform` uses the default.
+* Test seam `Fm2Map.synthetic(grid:layerBmps:_:)` (internal, tests only).
+
+**Tests** (`LatestApkRebaseTests`, CI-safe, no game data): vertical culling edges (-360 / -361, 720 / 721) for pass 0 and pass 1, unchanged horizontal edges
+(-160 / -161, 800 / 801), every pass-0 `offY` drawn by the sweep, pass 0 under units / pass 1 over units, `returnToLauncher` with and without a handling host.
+`MockPlatform` got `handlesReturnToLauncher`. Not compiled here (no Swift toolchain): CI is the first check.
+
+**Not ported on purpose**: `com.ftorig.*`, `com.ftunified.*` (Android launcher), `RemasterActivity` (Android key map is already mirrored by `GamepadInput`).

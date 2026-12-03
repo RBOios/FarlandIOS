@@ -29,6 +29,9 @@ public protocol PlatformBridge: AnyObject {
     func setPreference(_ key: String, _ value: String)
     func getSaveDir(_ version: GameVfs.GameVersion) -> URL
     func requestExit()
+    /// Latest APK: `returnToLauncher` first asks the platform. Android's RemasterActivity finishes itself and returns true, so the
+    /// engine skips `ui.onEnterLauncher()`. iOS keeps its launcher inside the engine state machine and uses the default (false).
+    func onReturnToLauncher() -> Bool
     func requestPickGameData(_ version: GameVfs.GameVersion, _ flag: Bool)
     func showToast(_ message: String)
     func vibrate(_ a: Int, _ b: Int)
@@ -38,4 +41,5 @@ public extension PlatformBridge {
     static var launcherIconSize: Int { 32 }
     func getLauncherIcon(_ flag: Bool) -> [UInt32]? { nil }
     func vibrate(_ a: Int, _ b: Int) {}
+    func onReturnToLauncher() -> Bool { false }
 }

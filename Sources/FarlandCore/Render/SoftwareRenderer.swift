@@ -215,6 +215,7 @@ public final class SoftwareRenderer {
         }
     }
 
+    /// Map-viewer only (`renderMap`): the battlefield renderer no longer splits ground / tall parts (see SoftwareRenderer+Battlefield.swift).
     public func drawTilePartsFiltered(_ map: Fm2Map, _ tile: Fm2Map.Tile, _ x: Int, _ y: Int,
                                       pass: Int, tall: Bool, alpha: Int) {
         for p in tile.parts where p.layerPass == pass {

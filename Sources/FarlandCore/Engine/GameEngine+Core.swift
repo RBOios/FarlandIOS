@@ -158,6 +158,7 @@ extension GameEngine {
     public func returnToLauncher() {
         closeActiveGame()
         state = .launcher
+        if platform.onReturnToLauncher() { return }      // latest APK: the host handled the return (Android finishes the activity)
         ui?.onEnterLauncher()
     }
 

@@ -69,3 +69,9 @@
 - 하드웨어 키보드(GCKeyboard): RemasterActivity.mapAndroidKey 와 같은 키표(WASD/방향키, Z·Enter·Space 확인, X·Esc·Backspace 취소, U/F2 유닛, M/F3 지도, Q·E / PageUp·PageDown 이전·다음, V 화면비, R 배속, Shift 빨리감기, Tab 메뉴, C/F12 치트, F5/F1 빠른 저장·불러오기, F10 턴 종료, F11 설정). 방향키는 0.35초 뒤부터 0.08초 간격 반복
 - GameHost: gamepad 소유, 프레임마다 tick, 백그라운드 진입 시 releaseAll
 - 컴파일 안 해봄: GCKeyCode 상수 이름(.keyA, .returnOrEnter, .spacebar, .deleteOrBackspace, .F1 …)이 SDK 와 다르면 CI 에서 에러로 드러남
+
+# Rebase to the latest unified APK (on step7, 앱 버전은 그대로)
+- Render/SoftwareRenderer+Battlefield.swift: 전체 지도 지면 패스와 isRaisedOverRear 제거, 대각선 스윕이 pass 0 파츠 전부(drawTileParts)를 그림, 컬링 y -280..660 → -360..720 (smali 명령 단위 비교로 확인)
+- Engine/Bridges.swift + GameEngine+Core.swift: PlatformBridge.onReturnToLauncher() (기본 false), returnToLauncher 가 먼저 플랫폼에 물어봄 (true 면 ui.onEnterLauncher 생략). iOS 는 기본값 사용
+- 나머지 core(CustomUi, EventVm, CombatEngine, …)는 v1.0.75 와 smali 가 동일 → 이식할 것 없음. jadx 텍스트 diff 의 수백 줄은 변수 번호/throws/상수 이름 노이즈
+- Tests/LatestApkRebaseTests.swift (컴파일 안 해봄, CI 로 확인)

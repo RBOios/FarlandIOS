@@ -1,10 +1,17 @@
-// Port of SoftwareRenderer.renderBattlefield and its helpers (APK v1.0.75) — step 5a-2 (unit drawing).
+// Port of SoftwareRenderer.renderBattlefield and its helpers (latest unified APK; unit drawing was ported from v1.0.75, step 5a-2).
 //
 // Order of one frame (smali-verified call sequence):
-//   background -> tile pass 1 (ground parts, whole map) -> per iso diagonal d: [tall parts, with the extra ground draw for tiles
-//   raised over their rear neighbours] -> highlights -> units whose depth <= d -> pass-1 layer parts -> units left over ->
-//   "hidden behind obstacle" ghosts (alpha 58) -> battle effect / caster effect / spell sequence -> arrow flight (v1.0.75) ->
-//   cursor brackets -> HP bars + selection diamond -> facing arrows -> combat numbers -> palette / fade -> dash zoom.
+//   background -> per iso diagonal d: [pass-0 layer parts of the diagonal's tiles] -> highlights -> units whose depth <= d ->
+//   [pass-1 layer parts of the same tiles] -> units left over -> "hidden behind obstacle" ghosts (alpha 58) ->
+//   battle effect / caster effect / spell sequence -> arrow flight -> cursor brackets -> HP bars + selection diamond ->
+//   facing arrows -> combat numbers -> palette / fade -> dash zoom.
+//
+// Rebase v1.0.75 -> latest (smali diff of renderBattlefield, instruction by instruction):
+//  * the separate whole-map "ground parts" pass is gone;
+//  * `isRaisedOverRear` / `drawTilePartsFiltered` were deleted: the sweep now draws ALL pass-0 parts of a tile with `drawTileParts`
+//    (no ground / tall split, no extra redraw for tiles raised over their rear neighbours);
+//  * tile culling in both sweeps widened vertically: -280...660 became -360...720 (x stays -160...800).
+//  `drawMapTiles` / `drawTilePartsFiltered` in SoftwareRenderer.swift stay for the old map viewer (`renderMap`) only.
 //
 // jadx traps found while porting (all checked in smali, so the Swift code uses the smali behaviour):
 //  * combat-shake amplitude, arrow-flight progress and the dying-fade progress are FLOAT divisions (long-to-float + div-float)
@@ -60,9 +67,6 @@ extension SoftwareRenderer {
         let inBattle = engine.isInBattleState()
         if inBattle { buildHighlightMask(engine, map, grid) }
 
-        // pass 1: ground parts of the whole map
-        drawMapTiles(map, camX: camX, camY: camY, tallParts: false)
-
         var list: [Unit] = []
         for case let u? in engine.units
         where u.isActive() && u.visible
@@ -82,11 +86,8 @@ extension SoftwareRenderer {
                 if let tile = map.getTile(gx, gy) {
                     let sx = ((gx - gy) * 32 + map.originX) - camX
                     let sy = (((gx + gy) * 16 + map.originY) - tile.height * 8) - camY
-                    if !(sx < -160 || sx > 800 || sy < -280 || sy > 660) {
-                        if SoftwareRenderer.isRaisedOverRear(map, gx, gy, tile) {
-                            drawTilePartsFiltered(map, tile, sx, sy, pass: 0, tall: false, alpha: 255)
-                        }
-                        drawTilePartsFiltered(map, tile, sx, sy, pass: 0, tall: true, alpha: 255)
+                    if !(sx < -160 || sx > 800 || sy < -360 || sy > 720) {
+                        drawTileParts(map, tile, sx, sy, pass: 0, alpha: 255)
                     }
                 }
                 gx += 1
@@ -104,7 +105,7 @@ extension SoftwareRenderer {
                 if let tile = map.getTile(gx, gy) {
                     let sx = ((gx - gy) * 32 + map.originX) - camX
                     let sy = (((gx + gy) * 16 + map.originY) - tile.height * 8) - camY
-                    if !(sx < -160 || sx > 800 || sy < -280 || sy > 660) {
+                    if !(sx < -160 || sx > 800 || sy < -360 || sy > 720) {
                         drawTileParts(map, tile, sx, sy, pass: 1, alpha: 255)
                     }
                 }
@@ -216,12 +217,6 @@ extension SoftwareRenderer {
             }
             gx += 1
         }
-    }
-
-    static func isRaisedOverRear(_ map: Fm2Map, _ x: Int, _ y: Int, _ tile: Fm2Map.Tile) -> Bool {
-        let a = map.getTile(x - 1, y)
-        let b = map.getTile(x, y - 1)
-        return tile.height > min(a?.height ?? tile.height, b?.height ?? tile.height)
     }
 
     // MARK: - unit helpers

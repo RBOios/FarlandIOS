@@ -272,4 +272,20 @@ public final class Fm2Map {
         }
         return nil
     }
+
+    /// Test seam (not used by the game): a synthetic `grid` x `grid` map. `tile(x, y)` returns nil for holes.
+    static func synthetic(grid g: Int, layerBmps: [BmpImage?] = [], _ tile: (Int, Int) -> Tile?) -> Fm2Map {
+        var tiles: [Tile?] = []
+        var index = [Int](repeating: -1, count: g * g)
+        for y in 0..<g {
+            for x in 0..<g {
+                if let t = tile(x, y) {
+                    index[y * g + x] = tiles.count
+                    tiles.append(t)
+                }
+            }
+        }
+        return Fm2Map(mapId: 0, w: g, h: 1, bgBmpName: "", layerBmpNames: [], bgBmp: nil, layerBmps: layerBmps,
+                      tiles: tiles, gridToTile: index, hdr: [Int](repeating: 0, count: 8))
+    }
 }
