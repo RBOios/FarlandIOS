@@ -75,3 +75,7 @@
 - Engine/Bridges.swift + GameEngine+Core.swift: PlatformBridge.onReturnToLauncher() (기본 false), returnToLauncher 가 먼저 플랫폼에 물어봄 (true 면 ui.onEnterLauncher 생략). iOS 는 기본값 사용
 - 나머지 core(CustomUi, EventVm, CombatEngine, …)는 v1.0.75 와 smali 가 동일 → 이식할 것 없음. jadx 텍스트 diff 의 수백 줄은 변수 번호/throws/상수 이름 노이즈
 - Tests/LatestApkRebaseTests.swift (컴파일 안 해봄, CI 로 확인)
+
+# 앱 아이콘 (step7b 위에)
+- App/Assets.xcassets/AppIcon.appiconset: 1024x1024 단일 아이콘(Xcode 14+ 방식, 알파 없음). 안드로이드 런처 아이콘의 픽셀 캐릭터(ic_launcher_fg)를 정수 3배 확대 + 같은 남색(#020935) 배경 + 금색 테두리
+- project.yml: ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
