@@ -27,6 +27,17 @@ final class GameHost: ObservableObject {
         engine = GameEngine(platform: platform, restoreSources: true)
         ui = CustomUi(engine)
         engine.ui = ui
+        // Event trace (diagnostic): Documents/event_trace.txt (Files app -> On My iPhone -> FarlandTactics)
+        let traceURL = IosPlatform.documentsDir.appendingPathComponent("event_trace.txt")
+        try? FileManager.default.removeItem(at: traceURL)
+        EventVm.traceSink = { line in
+            let data = Data((line + "\n").utf8)
+            if let h = try? FileHandle(forWritingTo: traceURL) {
+                h.seekToEndOfFile(); h.write(data); try? h.close()
+            } else {
+                try? data.write(to: traceURL)
+            }
+        }
         platform.onToast = { [weak self] message in self?.engine.showBanner(message, 2400) }
         platform.onExit = { [weak self] in self?.engine.returnToLauncher() }
         platform.onSourcePicked = { [weak self] url, version in
