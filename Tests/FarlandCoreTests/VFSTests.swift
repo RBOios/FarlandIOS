@@ -146,9 +146,12 @@ final class GameVfsTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("dir-\(UUID().uuidString)")
         let data = root.appendingPathComponent("Wrapper/Data")
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
-        try Data([1]).write(to: data.appendingPathComponent("Race.DAT"))
-        try Data([1]).write(to: data.appendingPathComponent("grplist.dat"))
-        try Data([1]).write(to: data.appendingPathComponent(".hidden"))
+        let map = root.appendingPathComponent("Wrapper/Map")
+        try FileManager.default.createDirectory(at: map, withIntermediateDirectories: true)
+        for name in ["Race.DAT", "grplist.dat", "item.dat", "magic.dat", "event01.dat", "stage001.dat", ".hidden"] {
+            try Data([1]).write(to: data.appendingPathComponent(name))
+        }
+        try Data([1]).write(to: map.appendingPathComponent("stage01.map"))      // v1.0.3: probe needs the core game files
         defer { try? FileManager.default.removeItem(at: root) }
 
         let vfs = try GameVfs(source: root, cacheDir: nil)
@@ -158,5 +161,69 @@ final class GameVfsTests: XCTestCase {
         XCTAssertEqual(vfs.version, .ft1)
         XCTAssertEqual(GameVfs.probeSource(root), .ft1)
         XCTAssertEqual(GameVfs.probeSource(root.appendingPathComponent("nope")), .unknown)
+    }
+
+    // MARK: v1.0.3 (Unified APK): junk entries, shortest wrapper prefix, core-asset probe
+
+    private func makeDir(_ files: [String]) throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vfs-\(UUID().uuidString)")
+        for f in files {
+            let url = root.appendingPathComponent(f)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: url)
+        }
+        return root
+    }
+
+    func testIgnoredArchiveEntries() {
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry(nil))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry(""))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry("__macosx/data/race.dat"))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry("ft/__macosx/data/race.dat"))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry("data/._race.dat"))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry("data/.ds_store"))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry("thumbs.db"))
+        XCTAssertTrue(GameVfs.isIgnoredArchiveEntry("data/"))
+        XCTAssertFalse(GameVfs.isIgnoredArchiveEntry("data/race.dat"))
+        XCTAssertFalse(GameVfs.isIgnoredArchiveEntry("data/a._b"))
+    }
+
+    func testShortestWrapperPrefixWins() throws {
+        // Sorted order would pick "a/inner/" first; the outermost wrapper "z/" is the shortest.
+        let root = try makeDir(["a/inner/data/race.dat", "z/data/race.dat"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vfs = try GameVfs(source: root, cacheDir: nil)
+        XCTAssertTrue(vfs.exists("data/race.dat"))
+        XCTAssertFalse(vfs.exists("z/data/race.dat"))             // remapped
+        XCTAssertTrue(vfs.exists("a/inner/data/race.dat"))        // untouched
+    }
+
+    func testWrapperFallsBackToItemDat() throws {
+        let root = try makeDir(["w/data/item.dat", "w/data/grplist.dat"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vfs = try GameVfs(source: root, cacheDir: nil)
+        XCTAssertTrue(vfs.exists("data/item.dat"))
+        XCTAssertFalse(vfs.exists("w/data/item.dat"))
+    }
+
+    func testCoreAssetsRequiredForProbe() throws {
+        let ft2 = ["data/race.dat", "data/item.dat", "data/magic.dat", "data/vsllst.dat", "data/event00.dat", "map/stage02.map"]
+        let ok = try makeDir(ft2)
+        defer { try? FileManager.default.removeItem(at: ok) }
+        XCTAssertTrue(try GameVfs(source: ok, cacheDir: nil).hasCoreGameAssets())
+        XCTAssertEqual(GameVfs.probeSource(ok), .ft2)
+
+        let noMap = try makeDir(Array(ft2.dropLast()))             // stage map missing
+        defer { try? FileManager.default.removeItem(at: noMap) }
+        XCTAssertFalse(try GameVfs(source: noMap, cacheDir: nil).hasCoreGameAssets())
+        XCTAssertEqual(GameVfs.probeSource(noMap), .unknown)
+
+        let unrelated = try makeDir(["docs/readme.txt"])
+        defer { try? FileManager.default.removeItem(at: unrelated) }
+        XCTAssertEqual(GameVfs.probeSource(unrelated), .unknown)
+
+        let ft1Partial = try makeDir(["data/race.dat", "data/item.dat", "data/magic.dat", "data/grplist.dat", "data/event01.dat"])
+        defer { try? FileManager.default.removeItem(at: ft1Partial) }
+        XCTAssertEqual(GameVfs.probeSource(ft1Partial), .unknown) // FT1 also needs stage001/stage01 data and map/stage01.map
     }
 }

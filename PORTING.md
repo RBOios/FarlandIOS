@@ -456,3 +456,9 @@ identical to v1.0.75, so no UI / engine port work is needed for this APK.
 `MockPlatform` got `handlesReturnToLauncher`. Not compiled here (no Swift toolchain): CI is the first check.
 
 **Not ported on purpose**: `com.ftorig.*`, `com.ftunified.*` (Android launcher), `RemasterActivity` (Android key map is already mirrored by `GamepadInput`).
+
+## Rebase to Unified APK v1.0.3
+Only `GameVfs` changed on top of the v1.0.75 / latest-unified state (details and method in NEXT_5a.md, last section):
+junk archive entries ignored, shortest wrapper prefix, `hasCoreGameAssets` gate in `probeSource`.
+Real FT1 / FT2 zips pass the gate (checked against their entry lists). `ANDROID-RECONSTRUCTION.txt` of that decompile reports one failed method
+and 79 methods without bytecode; none of them is in the classes compared.

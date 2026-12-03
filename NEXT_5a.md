@@ -79,3 +79,14 @@
 # 앱 아이콘 (step7b 위에)
 - App/Assets.xcassets/AppIcon.appiconset: 1024x1024 단일 아이콘(Xcode 14+ 방식, 알파 없음). 안드로이드 런처 아이콘의 픽셀 캐릭터(ic_launcher_fg)를 정수 3배 확대 + 같은 남색(#020935) 배경 + 금색 테두리
 - project.yml: ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+# Rebase to Unified APK v1.0.3 (step7c_icon 위에, 앱 버전은 그대로)
+- 비교 방법: v1.0.75 와 v1.0.3 의 smali 를 레지스터/라벨/줄번호를 지우고 명령 단위로 비교 → 달라진 core 클래스는 SoftwareRenderer / GameVfs / GameEngine(8줄) / PlatformBridge(7줄) 뿐
+- SoftwareRenderer, PlatformBridge.onReturnToLauncher, GameEngine.returnToLauncher: 이미 "latest unified" 리베이스에 들어 있음 (v1.0.3 의 -360..720 컬링, isRaisedOverRear 삭제 확인). 나머지 GameEngine 줄은 `$SwitchMap`/람다 번호/import 노이즈
+- 새로 이식: VFS/GameVfs.swift
+  - ZIP 목록에서 macOS 쓰레기 항목(`__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`)을 색인에서 제외 (isIgnoredArchiveEntry)
+  - 감싸는 폴더 제거: race.dat(없으면 item.dat)가 여러 개면 가장 짧은 접두사(= 가장 바깥 폴더)를 선택 (이전: 정렬 순서 첫 번째). 쓰레기 항목은 후보에서 제외
+  - hasCoreGameAssets(): race/item/magic.dat + (FT1: event01.dat, stage001/stage01.dat, map/stage01.map | FT2: event00/01.dat, map/stage02/01.map). probeSource 가 이것을 통과해야 버전을 돌려줌 → 일부만 복사한 폴더/관계없는 ZIP 은 "유효하지 않음"으로 거절
+  - 실제 FT1/FT2 zip 을 파이썬으로 확인: 둘 다 통과 (FT1: event01 + stage001 + map/stage01, FT2: event00/01 + map/stage02)
+- Tests/VFSTests.swift: 기존 probe 테스트 픽스처에 필수 파일 추가, 새 테스트 4개 (쓰레기 항목, 가장 짧은 접두사, item.dat 대체, 필수 파일 판정)
+- 안 옮긴 것: Java 의 ZipFile 인코딩 재시도(단일 패스 open+index) — Swift ZipArchive 는 이미 파일 전체를 CP949 로 한 번에 폴백하는 구조라 같은 결과

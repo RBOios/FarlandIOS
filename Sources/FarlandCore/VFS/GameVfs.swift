@@ -61,7 +61,8 @@ public final class GameVfs {
             archive = a
             for e in a.entries where !e.isDirectory {
                 let key = GameVfs.normalize(e.name)
-                if !key.isEmpty { idx[key] = .zip(e) }
+                if GameVfs.isIgnoredArchiveEntry(key) { continue }       // v1.0.3: macOS zip junk is never indexed
+                idx[key] = .zip(e)
             }
         }
         GameVfs.stripWrapperPrefixIfNeeded(&idx)
@@ -90,12 +91,36 @@ public final class GameVfs {
         zip = nil
     }
 
-    /// Java: GameVfs.probeSource(File)
+    /// Java: GameVfs.probeSource(File). Since v1.0.3 a source only counts when the core game files are there
+    /// (`hasCoreGameAssets`), so a half-copied folder or an unrelated zip is rejected instead of opening a broken game.
     public static func probeSource(_ url: URL) -> GameVersion {
         guard let vfs = try? GameVfs(source: url, cacheDir: nil) else { return .unknown }
-        let v = vfs.version
+        let v = vfs.hasCoreGameAssets() ? vfs.version : .unknown
         vfs.close()
         return v
+    }
+
+    /// Java `isIgnoredArchiveEntry` (v1.0.3). `s` is an already normalized (lower-case, '/') path.
+    static func isIgnoredArchiveEntry(_ s: String?) -> Bool {
+        guard let s = s, !s.isEmpty else { return true }
+        if s.hasPrefix("__macosx/") || s.contains("/__macosx/") { return true }
+        var name = Substring(s)
+        if let slash = s.lastIndex(of: "/") { name = s[s.index(after: slash)...] }
+        return name.isEmpty || name.hasPrefix("._") || name == ".ds_store" || name == "thumbs.db"
+    }
+
+    /// Java `hasCoreGameAssets` (v1.0.3): the minimum set of files a playable FT1 / FT2 copy has.
+    public func hasCoreGameAssets() -> Bool {
+        if version == .unknown { return false }
+        guard exists("data/race.dat"), exists("data/item.dat"), exists("data/magic.dat") else { return false }
+        if version == .ft1 {
+            guard exists("data/event01.dat") else { return false }
+            return (exists("data/stage001.dat") || exists("data/stage01.dat")) && exists("map/stage01.map")
+        }
+        if exists("data/event00.dat") || exists("data/event01.dat") {
+            return exists("map/stage02.map") || exists("map/stage01.map")
+        }
+        return false
     }
 
     // MARK: - Path handling
@@ -126,16 +151,22 @@ public final class GameVfs {
         }
     }
 
-    /// Users often zip/copy the game inside an extra top-level folder. If `data/race.dat` is not at the
-    /// root, find `<prefix>/data/race.dat` and drop `<prefix>/` from every key.
+    /// Users often zip/copy the game inside an extra top-level folder. If `data/race.dat` is not at the root, find
+    /// `<prefix>/data/race.dat` (else `<prefix>/data/item.dat`) and drop `<prefix>/` from every key.
+    /// v1.0.3: among several candidates the SHORTEST prefix wins (the outermost wrapper) and junk entries never count.
+    /// Java iterates a HashMap (arbitrary order for equal lengths); sorted order makes ties deterministic.
     private static func stripWrapperPrefixIfNeeded(_ index: inout [String: Source]) {
         if index["data/race.dat"] != nil || index["data/item.dat"] != nil { return }
 
-        let suffix = "data/race.dat"
-        // Java iterates a HashMap (arbitrary order); sorted order makes the choice deterministic.
-        guard let hit = index.keys.sorted().first(where: { $0.hasSuffix("/" + suffix) }) else { return }
-        let prefix = String(hit.dropLast(suffix.count))
-        if prefix.isEmpty { return }
+        func shortestPrefix(for file: String) -> String? {
+            var best: String? = nil
+            for key in index.keys.sorted() where !isIgnoredArchiveEntry(key) && key.hasSuffix("/" + file) {
+                let prefix = String(key.dropLast(file.count))
+                if best == nil || prefix.utf16.count < best!.utf16.count { best = prefix }
+            }
+            return best
+        }
+        guard let prefix = shortestPrefix(for: "data/race.dat") ?? shortestPrefix(for: "data/item.dat"), !prefix.isEmpty else { return }
 
         var remapped: [String: Source] = [:]
         remapped.reserveCapacity(index.count)
