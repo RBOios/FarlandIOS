@@ -109,3 +109,16 @@
 - 한계: MIDI(.mid, AVMIDIPlayer)는 볼륨 조절 API 가 없어 BGM 볼륨이 적용되지 않음
 - 테스트: Tests/VolumeLevelTests.swift (컴파일·실행 안 해봄)
 - 원본 바이너리 실행기를 iOS 에 붙일 때(별도 작업): 같은 세 값을 ftorig 의 on_play_pcm(vol) / on_bgm_volume 에 곱해 주면 됨
+
+# 앱 0.8.1: 이동 후 자동 공격 지정 / 공격 후 확인 버튼 상태창
+- 이동 후 자동 공격 지정 (Android 리마스터 사용자 요청: "원본처럼 이동 후 범위 안에 공격 가능한 대상이 있으면 바로 공격 지정")
+  - GameEngine+PlayerTurn: 이동을 확정한 뒤(걸어간 직후, 또는 걷기 전 이동 예약 상태) 도착 칸에서 때릴 수 있는 적이 있으면 행동 메뉴 대신
+    곧바로 공격 대상 선택(`beginAttackSelect`)으로 들어감. 커서는 범위 안의 첫 적. 취소하면 행동 메뉴로 돌아감(기존 cancelBattleSub 동작 그대로)
+  - 제자리 선택(걸음 수 0)이나 공격할 수 없는 상태(행동 소진, 행동불능)는 예전처럼 행동 메뉴
+  - 환경 설정 맨 아래에 "이동 후 자동 공격 지정" 켜짐/꺼짐 (기본 켜짐, 설정 29줄). `GameConfig.autoAttackAfterMove`, 저장 키 autoAttackAfterMove
+- 공격 후 확인 버튼으로 맞은 적 상태창이 뜨는 문제
+  - 원인: 공격 대상 선택 때 커서가 적 칸에 있고, 행동이 끝나면(FT1) 커서가 그대로 적 위에 남음 → 대기 상태에서 확인 = 그 칸 유닛의 상태창
+    (FT2는 방향 정하기 단계로 커서가 아군에게 가지만, 방향 확정 뒤 확인을 한 번 더 누르면 같은 일이 생김)
+  - 수정: 아군 유닛의 턴이 끝나는 순간(`finishUnitTurn`, `finishUnitTurnKeepState`)부터 0.7초 동안 지도 위 확인 입력을 무시 (`mapConfirmBlockedUntilMs`).
+    그 뒤에는 예전처럼 유닛을 눌러 상태창을 열 수 있음
+- 테스트: BattleFlowTweaksTests (설정 저장/토글, 확인 입력 보호 시간, 아군/적군 턴 종료, 자동 공격 꺼짐일 때 행동 메뉴), VolumeLevelTests 설정 줄 수 28 -> 29

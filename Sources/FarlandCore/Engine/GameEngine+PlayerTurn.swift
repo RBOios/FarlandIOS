@@ -136,6 +136,7 @@ extension GameEngine {
         guard state == .battlePlayer, currentMap != nil else { return }
         switch battleSub {
         case .idle:
+            if isMapConfirmBlocked(currentNowMs()) { return }
             playHaptic(.confirm)
             let u = findUnitAt(cursorX, cursorY)
             if let u = u, u.isPlayerControlled(), u.canMove || u.canAct, !u.isImmobileStatus() {
@@ -168,7 +169,7 @@ extension GameEngine {
             clearHighlights()
             let afterWalk: () -> Void = { [weak self] in
                 self?.keepCursorInView()
-                self?.openSelectedActionMenu()
+                self?.openActionMenuAfterMove()
             }
             if path.count > 1 && unit.canAct && hasEnemyInAttackRange(cursorX, cursorY) {
                 plannedPlayerMove = PlayerMovePreview(path)
@@ -176,7 +177,7 @@ extension GameEngine {
                     walkPlannedMove(afterWalk)
                 } else {
                     keepCursorInView()
-                    openSelectedActionMenu()
+                    openActionMenuAfterMove()
                 }
             } else if path.count > 1 && unit.canAct {
                 plannedPlayerMove = PlayerMovePreview(path)
@@ -240,6 +241,32 @@ extension GameEngine {
             }
         }
         return false
+    }
+
+    /// True while a map confirm should be ignored (see `mapConfirmBlockedUntilMs`).
+    func isMapConfirmBlocked(_ nowMs: Int64) -> Bool { nowMs < mapConfirmBlockedUntilMs }
+
+    func blockMapConfirmBriefly() {
+        mapConfirmBlockedUntilMs = currentNowMs() + GameEngine.MAP_CONFIRM_GUARD_MS
+    }
+
+    /// After a move: when someone can be hit from the destination, go straight to choosing the attack target (the original
+    /// game does this). Cancel returns to the action menu (`cancelBattleSub`: attackSelect -> actionMenu).
+    func openActionMenuAfterMove() {
+        guard config.autoAttackAfterMove, let unit = selectedUnit, unit.canAct, !unit.isImmobileStatus() else {
+            openSelectedActionMenu()
+            return
+        }
+        let x = plannedPlayerMove?.x ?? unit.mapX
+        let y = plannedPlayerMove?.y ?? unit.mapY
+        if hasEnemyInAttackRange(x, y) {
+            beginAttackSelect()
+            // only stay in target selection when the cursor really landed on a hittable enemy
+            if battleSub == .attackSelect, let t = findUnitAt(cursorX, cursorY), t.isEnemy(),
+               isTileInList(actionHighlightTiles, cursorX, cursorY) { return }
+            clearHighlights()
+        }
+        openSelectedActionMenu()
     }
 
     func openSelectedActionMenu() {

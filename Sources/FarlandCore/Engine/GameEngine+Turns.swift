@@ -216,6 +216,7 @@ extension GameEngine {
         clearHighlights()
         battleSub = .idle
         guard state == .battlePlayer, let u = unit, u.isPlayerControlled() else { return }
+        blockMapConfirmBriefly()
         offerCompletedPlayerTurn()
     }
 
@@ -234,6 +235,7 @@ extension GameEngine {
         state = .battlePlayer
         battleSub = .idle
         guard let u = unit, u.isPlayerControlled() else { return }
+        blockMapConfirmBriefly()
         offerCompletedPlayerTurn()
     }
 

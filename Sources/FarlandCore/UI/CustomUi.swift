@@ -709,7 +709,7 @@ public final class CustomUi: GameUi {
         case .bgmPlayer: return bgmTrackCount()
         case .systemMenu: return 12
         case .saveLoad: return 32
-        case .settings: return 28
+        case .settings: return 29
         case .cheatMenu: return 10
         case .townMenu: return townMenuSpots.count
         default: return 0

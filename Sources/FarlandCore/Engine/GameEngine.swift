@@ -176,6 +176,10 @@ public final class GameEngine {
     public var currentStage = 1
     public var currentTurn = 1
     public var cursorX = 5
+    /// Port addition (0.8.1): a confirm press on the map is ignored for a moment after a unit's turn ends, so the habitual
+    /// "confirm" after an attack does not open the status window of the unit under the cursor.
+    var mapConfirmBlockedUntilMs: Int64 = 0
+    static let MAP_CONFIRM_GUARD_MS: Int64 = 700
     public var cursorY = 5
     var dashPresentation: DashPresentation? = nil
     /// v1.0.75: bow shot in flight (drawn by the renderer from the "arrow" sprite).

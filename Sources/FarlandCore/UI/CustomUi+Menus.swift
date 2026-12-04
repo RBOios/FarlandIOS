@@ -398,6 +398,7 @@ extension CustomUi {
             "상단 버튼 · 치트: " + shown(cfg.hudCheatButton),
             "상단 버튼 · 메뉴: " + (cfg.hudMenuButton ? "표시 (빈 칸 터치로도 열림)" : "숨김 (빈 칸 터치로 열림)"),
             "전멸 후: " + (cfg.restartStageOnWipe ? "스테이지 재시작 (편의)" : "타이틀로 (원작)"),
+            "이동 후 자동 공격 지정: " + (cfg.autoAttackAfterMove ? "켜짐 (원작처럼 바로 대상 선택)" : "꺼짐 (행동 메뉴부터)"),
         ]
 
         let rowH = dp(58)
@@ -528,6 +529,7 @@ extension CustomUi {
         case 20: cfg.hudCheatButton.toggle()
         case 21: cfg.hudMenuButton.toggle()
         case 22: cfg.restartStageOnWipe.toggle()
+        case 23: cfg.autoAttackAfterMove.toggle()
         default: break
         }
         cfg.save(eng.platform)
