@@ -203,7 +203,7 @@ public final class EventVm {
         guard let sink = EventVm.traceSink else { return }
         for (i, u) in engine.units.enumerated() {
             guard let u = u, u.isActive() else { continue }
-            let d = "\(u.activeAnimName ?? "-")|st=\(u.animStartMs)|sc=\(u.scriptedAnimName ?? "-")/\(u.scriptedAnimStartMs)|loop=\(u.animLoop)|pos=\(u.mapX),\(u.mapY)dir=\(u.dir)"
+            let d = "\(u.activeAnimName)|st=\(u.animStartMs)|scripted=\(u.hasScriptedAnimation())|loop=\(u.animLoop)|pos=\(u.mapX),\(u.mapY)dir=\(u.dir)"
             if traceLast[i] != d {
                 traceLast[i] = d
                 sink("t=\(now) unit\(u.unitId) \(d)")
