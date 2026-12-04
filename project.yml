@@ -23,12 +23,17 @@ targets:
       - path: App
         excludes:
           - Info.plist
-  dependencies:
-  - package: FarlandiOS
+dependencies:
+  FarlandCore:
+    package: FarlandiOS
     product: FarlandCore
-  - package: FarlandiOS
+
+  FarlandOrig:
+    package: FarlandiOS
     product: FarlandOrig
-  - package: SFBAudioEngine
+
+  SFBAudioEngine:
+    package: SFBAudioEngine
     product: SFBAudioEngine
     info:
       path: App/Info.plist
