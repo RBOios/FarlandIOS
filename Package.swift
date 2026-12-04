@@ -5,10 +5,22 @@ let package = Package(
     name: "FarlandiOS",
     platforms: [.iOS(.v15), .macOS(.v12)],
     products: [
-        .library(name: "FarlandCore", targets: ["FarlandCore"])
+        .library(name: "FarlandCore", targets: ["FarlandCore"]),
+        .library(name: "FarlandOrig", targets: ["FarlandOrig"])
     ],
     targets: [
         .target(name: "FarlandCore"),
-        .testTarget(name: "FarlandCoreTests", dependencies: ["FarlandCore"])
+        .target(
+            name: "FarlandOrig",
+            path: "Sources/FarlandOrig",
+            publicHeadersPath: "include",
+            linkerSettings: [
+                .linkedLibrary("z")
+            ]
+        ),
+        .testTarget(
+            name: "FarlandCoreTests",
+            dependencies: ["FarlandCore"]
+        )
     ]
 )
