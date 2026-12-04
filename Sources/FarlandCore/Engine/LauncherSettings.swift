@@ -27,6 +27,10 @@ public struct LauncherSettings: Equatable {
     public var bgmEnabled = true
     public var bgmVolumePct = 80               // original binary only
     public var sfxEnabled = true
+    /// Mix levels in percent, shared with the remaster (`GameConfig.bgmLevel` / `sfxLevel` / `voiceLevel`). iOS-only addition.
+    public var bgmLevel = 100
+    public var sfxLevel = 100
+    public var voiceLevel = 100
     public var voiceMode = true
     public var hardModeFt1 = false
     public var newDataFt2 = false
@@ -144,6 +148,9 @@ public struct LauncherSettings: Equatable {
         s.newDataFt2 = bool(p, "newDataFt2", false)
         s.bgmEnabled = bool(p, "bgmEnabled", true)
         s.sfxEnabled = bool(p, "sfxEnabled", true)
+        s.bgmLevel = max(0, min(100, int(p, "bgmLevel") ?? 100))
+        s.sfxLevel = max(0, min(100, int(p, "sfxLevel") ?? 100))
+        s.voiceLevel = max(0, min(100, int(p, "voiceLevel") ?? 100))
         s.crispPixels = bool(p, "crispPixels", true)
         s.r2HoldMode = bool(p, "r2HoldMode", true)
         s.zoomMode = max(0, min(2, int(p, "zoomMode") ?? 0))
@@ -183,6 +190,9 @@ public struct LauncherSettings: Equatable {
         p.setPreference("newDataFt2", String(newDataFt2))
         p.setPreference("bgmEnabled", String(bgmEnabled))
         p.setPreference("sfxEnabled", String(sfxEnabled))
+        p.setPreference("bgmLevel", String(max(0, min(100, bgmLevel))))
+        p.setPreference("sfxLevel", String(max(0, min(100, sfxLevel))))
+        p.setPreference("voiceLevel", String(max(0, min(100, voiceLevel))))
         p.setPreference("crispPixels", String(crispPixels))
         p.setPreference("zoomMode", String(zoomMode))
         p.setPreference("hapticStrength", String(hapticStrength))

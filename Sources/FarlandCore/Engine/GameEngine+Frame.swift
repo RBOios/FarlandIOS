@@ -157,7 +157,19 @@ extension GameEngine {
 
     // MARK: - frame update
 
+    /// Settings can change from the launcher, the in-game menu or a preference import; checking once per frame keeps the audio in sync
+    /// wherever the change came from (three Int compares).
+    func pushMixLevelsIfChanged() {
+        if config.bgmLevel == appliedBgmLevel && config.sfxLevel == appliedSfxLevel && config.voiceLevel == appliedVoiceLevel { return }
+        appliedBgmLevel = config.bgmLevel
+        appliedSfxLevel = config.sfxLevel
+        appliedVoiceLevel = config.voiceLevel
+        platform.audio.setMixLevels(bgm: Float(appliedBgmLevel) / 100, sfx: Float(appliedSfxLevel) / 100,
+                                    voice: Float(appliedVoiceLevel) / 100)
+    }
+
     public func update(_ now: Int64) {
+        pushMixLevelsIfChanged()
         if lastTickMs == 0 { lastTickMs = now }
         let dt = min(0.1 as Float, max(0.001 as Float, Float(now - lastTickMs) / 1000.0))
         lastTickMs = now

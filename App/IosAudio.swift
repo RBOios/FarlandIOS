@@ -26,6 +26,10 @@ final class IosAudio: AudioBridge {
     private var bgmGeneration = 0
     private var activeBgmId = -1
     private var bgmVolume: Float = 0.85
+    /// Settings mix levels 0...1 (BGM / sound effects / dialogue voices), see `setMixLevels`.
+    private var bgmGain: Float = 1
+    private var sfxGain: Float = 1
+    private var voiceGain: Float = 1
 
     // SFX
     private let engine = AVAudioEngine()
@@ -38,6 +42,8 @@ final class IosAudio: AudioBridge {
     /// Java `voicePlayer`: ONE MediaPlayer for dialogue voices and big one-shots. A new clip cuts the previous one off
     /// (otherwise tapping through a conversation layers the characters' voices on top of each other).
     private var voicePlayer: AVAudioPlayer?
+    /// The shared one-shot player carries dialogue voices AND big sound effects; which gain applies depends on the clip.
+    private var voicePlayerIsVoice = true
     private var sessionReady = false
 
     init() {
@@ -148,7 +154,7 @@ final class IosAudio: AudioBridge {
     private func startAudioPlayer(_ url: URL, _ generation: Int) -> Bool {
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
         player.numberOfLoops = -1
-        player.volume = bgmVolume
+        player.volume = bgmVolume * bgmGain
         player.prepareToPlay()
         if generation != bgmGeneration { return true }
         player.play()
@@ -159,7 +165,7 @@ final class IosAudio: AudioBridge {
     private func startOgg(_ url: URL, _ generation: Int) -> Bool {
         if generation != bgmGeneration { return true }   // superseded while we were decoding: stop trying other candidates
         if oggPlayer == nil { oggPlayer = OggBgmPlayer(queue: queue) }
-        oggPlayer!.setVolume(bgmVolume)
+        oggPlayer!.setVolume(bgmVolume * bgmGain)
         return oggPlayer!.start(url)
     }
 
@@ -201,10 +207,27 @@ final class IosAudio: AudioBridge {
     /// Engine BGM fades call this: mp3 (AVAudioPlayer) and ogg (SFBAudioEngine mixer) follow; MIDI has no volume control.
     func setBgmVolume(_ volume: Float) {
         bgmVolume = max(0, min(1, volume))
+        queue.async { [weak self] in self?.applyBgmVolume() }
+    }
+
+    private func applyBgmVolume() {
+        let v = bgmVolume * bgmGain
+        bgmPlayer?.volume = v
+        oggPlayer?.setVolume(v)
+    }
+
+    /// Settings: BGM / SFX / voice mix levels (0...1). Applies to what is playing right now and to everything started later.
+    /// MIDI (AVMIDIPlayer) has no volume control, so the BGM level does not reach .mid tracks.
+    func setMixLevels(bgm: Float, sfx: Float, voice: Float) {
         queue.async { [weak self] in
             guard let self = self else { return }
-            self.bgmPlayer?.volume = self.bgmVolume
-            self.oggPlayer?.setVolume(self.bgmVolume)
+            self.bgmGain = max(0, min(1, bgm))
+            self.sfxGain = max(0, min(1, sfx))
+            self.voiceGain = max(0, min(1, voice))
+            self.applyBgmVolume()
+            self.loopNode.volume = 0.9 * self.sfxGain
+            for n in self.nodes { n.volume = self.sfxGain }
+            self.voicePlayer?.volume = self.voicePlayerIsVoice ? self.voiceGain : self.sfxGain
         }
     }
 
@@ -232,20 +255,20 @@ final class IosAudio: AudioBridge {
 
     private func playSfxInternal(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
         if !loop && isVoiceName(name) {
-            playOneShot(vfs, name)
+            playOneShot(vfs, name, isVoice: true)
             return
         }
         if let url = vfs.fileForStreaming(name),
            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue,
            size > 360_000, !loop {
-            playOneShot(vfs, name)
+            playOneShot(vfs, name, isVoice: false)
             return
         }
         guard let buf = buffer(vfs, name) else { return }
         startEngineIfNeeded()
         if loop {
             loopNode.stop()
-            loopNode.volume = 0.9
+            loopNode.volume = 0.9 * sfxGain
             loopNode.scheduleBuffer(buf, at: nil, options: .loops, completionHandler: nil)
             loopNode.play()
             return
@@ -253,20 +276,22 @@ final class IosAudio: AudioBridge {
         let node = nodes[nextNode]
         nextNode = (nextNode + 1) % nodes.count
         node.stop()
-        node.volume = 1.0
+        node.volume = sfxGain
         node.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
         node.play()
     }
 
-    private func playOneShot(_ vfs: GameVfs, _ name: String) {
+    private func playOneShot(_ vfs: GameVfs, _ name: String, isVoice: Bool) {
         guard let url = vfs.fileForStreaming(name) else { return }
         prepareSession()
         // Java playVoiceMediaPlayer: the previous voice is stopped BEFORE the new one is created, so a clip that fails to open
         // still silences the old line.
         stopVoicePlayer()
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
+        player.volume = isVoice ? voiceGain : sfxGain
         player.prepareToPlay()
         player.play()
+        voicePlayerIsVoice = isVoice
         voicePlayer = player
     }
 

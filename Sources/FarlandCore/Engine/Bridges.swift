@@ -12,11 +12,14 @@ public protocol AudioBridge: AnyObject {
     /// Cuts the dialogue voice that is playing right now (the loop SFX and the BGM keep playing). Called the moment the player
     /// advances a dialogue line, so the next character never talks over the previous one.
     func stopVoice()
+    /// Mix levels 0...1 for BGM music, sound effects and dialogue voices (settings). Applied on top of `setBgmVolume` fades.
+    func setMixLevels(bgm: Float, sfx: Float, voice: Float)
 }
 
 public extension AudioBridge {
     func preloadSfx(_ vfs: GameVfs, _ name: String) {}
     func stopVoice() {}
+    func setMixLevels(bgm: Float, sfx: Float, voice: Float) {}
 }
 
 /// Java `PlatformBridge`. `File` -> `URL`, `int[]` icon -> `[UInt32]` ARGB.

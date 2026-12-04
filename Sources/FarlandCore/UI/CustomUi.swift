@@ -661,6 +661,12 @@ public final class CustomUi: GameUi {
                     openSystemMenu()
                     return true
                 }
+            case .settings:
+                // left / right on a volume row changes it by 10 % (keyboard, controller, virtual pad)
+                if a == .left || a == .right, let which = Self.volumeRow(focusIdx) {
+                    setVolumeLevel(which, GameConfig.stepLevel(volumeLevel(which), a == .right ? 10 : -10))
+                    return true
+                }
             default: break
             }
             let count = overlayItemCount()
@@ -703,7 +709,7 @@ public final class CustomUi: GameUi {
         case .bgmPlayer: return bgmTrackCount()
         case .systemMenu: return 12
         case .saveLoad: return 32
-        case .settings: return 25
+        case .settings: return 28
         case .cheatMenu: return 10
         case .townMenu: return townMenuSpots.count
         default: return 0

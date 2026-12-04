@@ -151,6 +151,8 @@ public final class GameEngine {
     var bgmFadeStartMs: Int64 = 0
     var bgmFadeTarget: Float = 0
     var bgmVolume: Float = GameEngine.DEFAULT_BGM_VOLUME
+    /// Last mix levels handed to the platform audio (-1 = never), see `pushMixLevelsIfChanged`.
+    var appliedBgmLevel = -1, appliedSfxLevel = -1, appliedVoiceLevel = -1
     var camPanDurMs: Int64 = 0
     var camPanFromX: Float = 0
     var camPanFromY: Float = 0

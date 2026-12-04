@@ -5,7 +5,7 @@
 //
 // Dimensions and ARGB values are the ones in the Java (dp -> pt, sp -> pt). Colours are written as the Java ints on purpose
 // so they can be checked against the decompile one by one.
-// iOS differences: "◆ 원본 시작" runs the native player (FarlandOrig, App/Orig); ZIPs are read in place (nothing is
+// iOS differences: no original-binary player exists here, so "◆ 원본 시작" shows a notice; ZIPs are read in place (nothing is
 // extracted), so there is no "busy" state.
 
 import SwiftUI
@@ -278,6 +278,38 @@ struct SettingsSheet: View {
 
     private func percent(_ v: Float) -> String { String(Int((v * 100).rounded())) + "%" }
 
+    // MARK: 볼륨 (iOS 추가): BGM / 효과음 / 음성 을 따로 조절
+
+    private var volumeSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(LC.rowBorder.opacity(0.35)).frame(height: 1)
+            Text("소리 크기").font(.system(size: 13, weight: .bold)).foregroundColor(LC.gold)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 2)
+            levelRow("BGM 볼륨", \.bgmLevel)
+            levelRow("효과음 볼륨", \.sfxLevel)
+            levelRow("음성 볼륨", \.voiceLevel)
+            Text("ON/OFF 와 별개로 크기만 조절해요. MIDI 음원은 크기 조절이 되지 않아요.")
+                .font(.system(size: 11)).foregroundColor(LC.muted.opacity(0.8))
+                .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
+        }
+    }
+
+    private func levelRow(_ title: String, _ key: WritableKeyPath<LauncherSettings, Int>) -> some View {
+        let value = Binding<Double>(
+            get: { Double(host.settings[keyPath: key]) },
+            set: { v in host.mutate { $0[keyPath: key] = Int((v / 5).rounded()) * 5 } })
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(.system(size: 15)).foregroundColor(LC.ivory)
+                Spacer()
+                Text(GameConfig.levelName(host.settings[keyPath: key]))
+                    .font(.system(size: 14, weight: .bold)).foregroundColor(LC.gold)
+            }
+            Slider(value: value, in: 0...100, step: 5).accentColor(Color(argb: -533628))
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
     var body: some View {
         let list = rows
         ZStack {
@@ -297,6 +329,7 @@ struct SettingsSheet: View {
                             .buttonStyle(RpgPress())
                             if i < list.count - 1 { Rectangle().fill(LC.rowBorder.opacity(0.35)).frame(height: 1) }
                         }
+                        volumeSection
                     }
                 }
                 HStack {

@@ -6,6 +6,9 @@ import Foundation
 extension CustomUi {
     static let hapticSetting = 4
     static let windowStyleSetting = 5
+    /// BGM / SFX / voice volume rows sit right after "효과음 (SFX)" (row 15): rows 16, 17, 18.
+    static let volumeSettingFirst = 16
+    static let volumeSettingCount = 3
 
     // MARK: - shop
 
@@ -383,6 +386,9 @@ extension CustomUi {
             "BGM 음악: " + onOff(cfg.bgmEnabled),
             "BGM 음원: " + (cfg.preferMidi ? "MIDI" : "MP3 / OGG 고음질"),
             "효과음 (SFX): " + onOff(cfg.sfxEnabled),
+            "BGM 볼륨: " + GameConfig.levelName(cfg.bgmLevel),
+            "효과음 볼륨: " + GameConfig.levelName(cfg.sfxLevel),
+            "음성 볼륨: " + GameConfig.levelName(cfg.voiceLevel),
             "아군 전투 연출 생략: " + onOff(cfg.skipAllyBattleAnim),
             "적군 전투 연출 생략: " + onOff(cfg.skipEnemyBattleAnim),
             "장애물 뒤 유닛 투시: " + onOff(cfg.showHiddenBehindObstacles),
@@ -404,14 +410,68 @@ extension CustomUi {
                 self.focusIdx = idx
                 self.toggleSetting(idx)
             })
+            if let volumeIndex = Self.volumeRow(idx) {
+                drawLevelControl(c, mx + dp(18), my + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(8), volumeIndex)
+            }
             i += 1
         }
         drawScrollFooter(c, mx, my + mh - dp(50), mw, rows.count, vis)
     }
 
+    /// 0 = BGM, 1 = SFX, 2 = voice for the three volume rows, nil for every other row.
+    static func volumeRow(_ idx: Int) -> Int? {
+        idx >= volumeSettingFirst && idx < volumeSettingFirst + volumeSettingCount ? idx - volumeSettingFirst : nil
+    }
+
+    func volumeLevel(_ which: Int) -> Int {
+        which == 0 ? eng.config.bgmLevel : (which == 1 ? eng.config.sfxLevel : eng.config.voiceLevel)
+    }
+
+    /// Sets one of the three levels, saves, and (for BGM) lets the engine push the new level on the next frame.
+    func setVolumeLevel(_ which: Int, _ pct: Int, click: Bool = true) {
+        let v = max(0, min(100, pct))
+        if which == 0 { eng.config.bgmLevel = v } else if which == 1 { eng.config.sfxLevel = v } else { eng.config.voiceLevel = v }
+        eng.config.save(eng.platform)
+        if click { eng.pushMixLevelsIfChanged(); eng.playWav("click", false) }   // audible feedback at the new SFX level
+    }
+
+    /// "− [bar] +" on the right side of a volume row; tapping the bar sets the level by position.
+    func drawLevelControl(_ c: UiCanvas, _ x: Float, _ y: Float, _ w: Float, _ h: Float, _ which: Int) {
+        let level = volumeLevel(which)
+        let btnW = dp(52)
+        let btnH = h - dp(14)
+        let by = y + dp(7)
+        var right = x + w - dp(8)
+        drawPillButton(c, right - btnW, by, btnW, btnH, "+", false, { [unowned self] in
+            self.setVolumeLevel(which, GameConfig.stepLevel(self.volumeLevel(which), 10))
+        })
+        right -= btnW + dp(6)
+        drawPillButton(c, right - btnW, by, btnW, btnH, "−", false, { [unowned self] in
+            self.setVolumeLevel(which, GameConfig.stepLevel(self.volumeLevel(which), -10))
+        })
+        right -= btnW + dp(10)
+        let barW = min(dp(170), right - (x + w * 0.45))
+        if barW < dp(60) { return }                       // narrow (phone portrait): buttons only
+        let bx = right - barW
+        let barH = dp(12)
+        let barY = y + (h - barH) / 2
+        c.fillRoundRect(bx, barY, barW, barH, barH / 2, argb(-15458728))
+        let fillW = max(0, barW * Float(level) / 100)
+        if fillW > 0 { c.fillRoundRect(bx, barY, fillW, barH, barH / 2, argb(level == 0 ? UiPal.muted : UiPal.goldBright)) }
+        c.strokeRoundRect(bx, barY, barW, barH, barH / 2, 1.2, argb(UiPal.goldMid))
+        hitBoxes.append(HitBox(bx - dp(6), y, barW + dp(12), h, "vol_bar_\(which)", { [unowned self] in
+            let rel = (self.lastPtrX - bx) / barW
+            self.setVolumeLevel(which, GameConfig.stepLevel(Int((max(0, min(1, rel)) * 100).rounded()), 0))
+        }))
+    }
+
     func toggleSetting(_ idx: Int) {
         eng.playWav("click", false)
         let cfg = eng.config
+        if let which = Self.volumeRow(idx) {
+            setVolumeLevel(which, GameConfig.cycleLevel(volumeLevel(which)), click: false)
+            return
+        }
         if idx == Self.hapticSetting {
             cfg.hapticStrength = (cfg.hapticStrength + 1) % 4
             cfg.save(eng.platform)
@@ -431,7 +491,8 @@ extension CustomUi {
             cfg.save(eng.platform)
             return
         }
-        switch idx > Self.windowStyleSetting ? idx - 2 : idx {
+        let base = idx >= Self.volumeSettingFirst + Self.volumeSettingCount ? idx - Self.volumeSettingCount : idx
+        switch base > Self.windowStyleSetting ? base - 2 : base {
         case 0: cfg.crispPixels.toggle()
         case 1: cfg.gameSpeed = (cfg.gameSpeed % 3) + 1
         case 2: cfg.r2Speed = cfg.r2Speed == 2 ? 3 : 2

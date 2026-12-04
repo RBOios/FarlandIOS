@@ -9,6 +9,11 @@ public final class GameConfig {
     public var preferMidi = false
     public var bgmEnabled = true
     public var sfxEnabled = true
+    /// Mix levels in percent (0...100), applied by the platform audio on top of the engine's own BGM fades.
+    /// iOS-only addition: BGM music, sound effects and dialogue voices can be turned up / down separately.
+    public var bgmLevel = 100
+    public var sfxLevel = 100
+    public var voiceLevel = 100
     public var skipAllyBattleAnim = false
     public var skipEnemyBattleAnim = false
     public var showHiddenBehindObstacles = true
@@ -54,6 +59,9 @@ public final class GameConfig {
         preferMidi = GameConfig.parseBool(p.getPreference("preferMidi", "false"))
         bgmEnabled = GameConfig.parseBool(p.getPreference("bgmEnabled", "true"))
         sfxEnabled = GameConfig.parseBool(p.getPreference("sfxEnabled", "true"))
+        bgmLevel = GameConfig.clampInt(p.getPreference("bgmLevel", "100"), 0, 100, 100)
+        sfxLevel = GameConfig.clampInt(p.getPreference("sfxLevel", "100"), 0, 100, 100)
+        voiceLevel = GameConfig.clampInt(p.getPreference("voiceLevel", "100"), 0, 100, 100)
         skipAllyBattleAnim = GameConfig.parseBool(p.getPreference("skipAllyBattleAnim", "false"))
         skipEnemyBattleAnim = GameConfig.parseBool(p.getPreference("skipEnemyBattleAnim", "false"))
         showHiddenBehindObstacles = GameConfig.parseBool(p.getPreference("showHiddenBehindObstacles", "true"))
@@ -86,6 +94,9 @@ public final class GameConfig {
         p.setPreference("preferMidi", String(preferMidi))
         p.setPreference("bgmEnabled", String(bgmEnabled))
         p.setPreference("sfxEnabled", String(sfxEnabled))
+        p.setPreference("bgmLevel", String(bgmLevel))
+        p.setPreference("sfxLevel", String(sfxLevel))
+        p.setPreference("voiceLevel", String(voiceLevel))
         p.setPreference("skipAllyBattleAnim", String(skipAllyBattleAnim))
         p.setPreference("skipEnemyBattleAnim", String(skipEnemyBattleAnim))
         p.setPreference("showHiddenBehindObstacles", String(showHiddenBehindObstacles))
@@ -109,6 +120,15 @@ public final class GameConfig {
         p.setPreference("padScale", "\(padScale)")
         p.setPreference("virtualPadOpacity", "\(virtualPadOpacity)")
     }
+
+    /// "80%" style label shared by the launcher and the in-game settings.
+    public static func levelName(_ pct: Int) -> String { pct <= 0 ? "꺼짐 (0%)" : "\(pct)%" }
+
+    /// Volume step used by the +/- buttons and the left/right keys.
+    public static func stepLevel(_ pct: Int, _ delta: Int) -> Int { max(0, min(100, ((pct + delta) / 5) * 5)) }
+
+    /// Tapping the row itself: 100 -> 80 -> 60 -> 40 -> 20 -> 0 -> 100.
+    public static func cycleLevel(_ pct: Int) -> Int { pct <= 0 ? 100 : max(0, ((pct - 1) / 20) * 20) }
 
     public func getHapticStrengthName() -> String {
         switch hapticStrength {

@@ -26,8 +26,6 @@ targets:
     dependencies:
       - package: FarlandiOS
         product: FarlandCore
-      - package: FarlandiOS
-        product: FarlandOrig
       - package: SFBAudioEngine
         product: SFBAudioEngine
     info:

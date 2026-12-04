@@ -99,3 +99,13 @@
 - 수정(App/IosAudio.swift): 플레이어 하나(`voicePlayer`). 새 음성이 시작되기 직전 이전 것을 멈춤(새 파일이 열리지 않아도 이전 음성은 멈춘 상태 = Java 순서),
   `stopLoopSfx`/`stopAll` 도 음성을 멈춤
 - 안 바꾼 것: 터치로 넘길 때 음성을 즉시 끊지는 않음 (Java 도 안 끊음 — 다음 음성이 있을 때만 끊김, 대사에 음성이 없으면 앞 음성은 끝까지 재생)
+
+# 0.8.0: BGM / 효과음 / 음성 볼륨 조절 (iOS 추가 기능 — 원본 APK 에는 없음)
+- GameConfig.bgmLevel / sfxLevel / voiceLevel (0...100, 기본 100, 키 "bgmLevel"/"sfxLevel"/"voiceLevel"). ON/OFF(bgmEnabled, sfxEnabled, voiceMode)와 별개. levelName / stepLevel(±10, 5% 단위) / cycleLevel(100→80→60→40→20→0→100)
+- LauncherSettings 도 같은 키를 읽고 씀 → 런처 "공통 설정" 시트 맨 아래 "소리 크기" 슬라이더 3개(0~100, 5% 단위). 기존 "원본 BGM 볼륨"(orig.bgmVolumePct)은 원본 실행기용이라 그대로 둠
+- 인게임 환경 설정: "효과음 (SFX)" 바로 아래 행 16~18 = BGM / 효과음 / 음성 볼륨. 행을 누르면 100→80→…→0 순환, 오른쪽 끝 − / + 버튼은 ±10%, 막대를 누르면 그 위치로 설정(넓은 화면), 방향키/패드 좌우는 ±10%. 행 수 25 → 28, 뒤쪽 행 번호는 3씩 밀렸고 toggleSetting 이 보정함(테스트 있음)
+- 엔진: update() 첫머리에서 레벨이 바뀌었을 때만 AudioBridge.setMixLevels(bgm:sfx:voice:) 호출 (런처·인게임·prefs 어디서 바뀌어도 동기화). 기본 구현은 빈 함수라 다른 AudioBridge 구현체는 그대로 컴파일됨
+- IosAudio: BGM = 엔진 페이드 × bgmLevel (mp3 AVAudioPlayer, ogg SFB 믹서), 효과음 = 12채널 노드 + 루프 노드(0.9×) × sfxLevel, 대사 음성 = 공용 원샷 플레이어 × voiceLevel (같은 플레이어를 쓰는 큰 효과음 파일은 sfxLevel 적용). 재생 중인 소리에도 즉시 적용
+- 한계: MIDI(.mid, AVMIDIPlayer)는 볼륨 조절 API 가 없어 BGM 볼륨이 적용되지 않음
+- 테스트: Tests/VolumeLevelTests.swift (컴파일·실행 안 해봄)
+- 원본 바이너리 실행기를 iOS 에 붙일 때(별도 작업): 같은 세 값을 ftorig 의 on_play_pcm(vol) / on_bgm_volume 에 곱해 주면 됨
