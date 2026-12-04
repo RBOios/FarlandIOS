@@ -1,0 +1,223 @@
+#include "vfs.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fstream>
+#include <sys/stat.h>
+#ifdef __ANDROID__
+#include <android/log.h>
+#define VFS_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "FTOrig", __VA_ARGS__)
+#else
+#define VFS_LOGI(...) ((void)0)
+#endif
+
+namespace ftorig {
+
+static std::string to_lower_ascii(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    }
+    return s;
+}
+
+static void mkdirs(const std::string& path) {
+    if (path.empty()) return;
+    std::string cur;
+    for (size_t i = 0; i < path.size(); ++i) {
+        cur.push_back(path[i]);
+        if (path[i] == '/' && cur.size() > 1) {
+            mkdir(cur.c_str(), 0755);
+        }
+    }
+    mkdir(cur.c_str(), 0755);
+}
+
+static void scan_dir(const std::string& base, const std::string& rel_prefix,
+                     std::unordered_map<std::string, std::string>& out) {
+    std::string full = rel_prefix.empty() ? base : (base + "/" + rel_prefix);
+    DIR* d = opendir(full.c_str());
+    if (!d) return;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != nullptr) {
+        std::string name = ent->d_name;
+        if (name == "." || name == "..") continue;
+        std::string child_rel = rel_prefix.empty() ? name : (rel_prefix + "/" + name);
+        std::string child_full = base + "/" + child_rel;
+        struct stat st;
+        if (stat(child_full.c_str(), &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            scan_dir(base, child_rel, out);
+        } else {
+            out[to_lower_ascii(child_rel)] = child_full;
+        }
+    }
+    closedir(d);
+}
+
+void GameVfs::set_roots(const std::string& game_root, const std::string& save_root) {
+    game_root_ = game_root;
+    save_root_ = save_root;
+    while (!game_root_.empty() && game_root_.back() == '/') game_root_.pop_back();
+    while (!save_root_.empty() && save_root_.back() == '/') save_root_.pop_back();
+    if (!save_root_.empty()) mkdirs(save_root_);
+    rebuild_index();
+}
+
+void GameVfs::rebuild_index() {
+    index_.clear();
+    if (!game_root_.empty()) {
+        scan_dir(game_root_, "", index_);
+    }
+    size_t wavs = 0, voices = 0;
+    for (const auto& kv : index_) {
+        if (kv.first.rfind("wave/", 0) == 0) ++wavs;
+        if (kv.first.rfind("data/voice", 0) == 0) ++voices;
+    }
+    VFS_LOGI("VFS indexed %zu files (wave/=%zu, data/voice*=%zu) root=%s",
+             index_.size(), wavs, voices, game_root_.c_str());
+}
+
+std::string GameVfs::normalize_rel(const std::string& win_path) const {
+    std::string p = win_path;
+    for (char& c : p) {
+        if (c == '\\') c = '/';
+    }
+    // Strip drive letters or synthetic C:/FT/ prefix
+    if (p.size() >= 2 && p[1] == ':') p = p.substr(2);
+    while (!p.empty() && p[0] == '/') p.erase(p.begin());
+    std::string low = to_lower_ascii(p);
+    if (low.rfind("ft/", 0) == 0) p = p.substr(3);
+    while (p.rfind("./", 0) == 0) p = p.substr(2);
+    while (!p.empty() && p[0] == '/') p.erase(p.begin());
+
+    // Collapse double slashes and ".."
+    std::vector<std::string> parts;
+    size_t i = 0;
+    while (i < p.size()) {
+        size_t j = p.find('/', i);
+        if (j == std::string::npos) j = p.size();
+        std::string part = p.substr(i, j - i);
+        if (part == "..") {
+            if (!parts.empty()) parts.pop_back();
+        } else if (!part.empty() && part != ".") {
+            // Windows Win32 filesystem strips trailing dots and spaces from path components!
+            while (!part.empty() && (part.back() == '.' || part.back() == ' ')) {
+                part.pop_back();
+            }
+            if (!part.empty()) parts.push_back(part);
+        }
+        i = j + 1;
+    }
+    std::string res;
+    for (size_t k = 0; k < parts.size(); ++k) {
+        if (k) res.push_back('/');
+        res += parts[k];
+    }
+    return res;
+}
+
+std::string GameVfs::resolve_read_path(const std::string& win_path) const {
+    std::string rel = normalize_rel(win_path);
+    std::string low = to_lower_ascii(rel);
+    if (low.empty()) return "";
+
+    // Check writable save_root first (for user saves & modified files)
+    if (!save_root_.empty()) {
+        std::unordered_map<std::string, std::string> save_idx;
+        scan_dir(save_root_, "", save_idx);
+        auto sit = save_idx.find(low);
+        if (sit != save_idx.end()) return sit->second;
+    }
+
+    auto it = index_.find(low);
+    if (it != index_.end()) return it->second;
+
+    // LZ32 fallback: if requesting foo.ext and foo.ex_ exists
+    if (low.size() >= 2) {
+        std::string alt = low;
+        alt.back() = '_';
+        auto it2 = index_.find(alt);
+        if (it2 != index_.end()) return it2->second;
+    }
+    return "";
+}
+
+std::string GameVfs::resolve_write_path(const std::string& win_path) const {
+    std::string rel = normalize_rel(win_path);
+    if (rel.empty() || save_root_.empty()) return "";
+    // Normalize filename uppercase/lowercase cleanly inside save_root
+    std::string full = save_root_ + "/" + rel;
+    size_t slash = full.rfind('/');
+    if (slash != std::string::npos) mkdirs(full.substr(0, slash));
+    return full;
+}
+
+std::vector<uint8_t> GameVfs::decompress_szdd(const std::vector<uint8_t>& src) {
+    if (src.size() < 14 || src[0] != 'S' || src[1] != 'Z' || src[2] != 'D' || src[3] != 'D') {
+        return src;
+    }
+    uint32_t exp_size = uint32_t(src[10]) | (uint32_t(src[11]) << 8) |
+                        (uint32_t(src[12]) << 16) | (uint32_t(src[13]) << 24);
+    std::vector<uint8_t> out;
+    if (exp_size > 0 && exp_size < 32u * 1024u * 1024u) out.reserve(exp_size);
+
+    uint8_t win[4096];
+    std::memset(win, ' ', sizeof(win));
+    int pos = 4096 - 16;
+    size_t i = 14;
+    size_t n = src.size();
+
+    while (i < n) {
+        uint8_t ctl = src[i++];
+        for (int bit = 0; bit < 8 && i < n; ++bit) {
+            if (ctl & (1 << bit)) {
+                uint8_t c = src[i++];
+                out.push_back(c);
+                win[pos] = c;
+                pos = (pos + 1) & 4095;
+            } else {
+                if (i + 1 >= n) { i = n; break; }
+                uint8_t lo = src[i++];
+                uint8_t hi = src[i++];
+                int off = lo | ((hi & 0xF0) << 4);
+                int len = (hi & 0x0F) + 3;
+                for (int k = 0; k < len; ++k) {
+                    uint8_t c = win[(off + k) & 4095];
+                    out.push_back(c);
+                    win[pos] = c;
+                    pos = (pos + 1) & 4095;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+bool GameVfs::read_file(const std::string& win_path, std::vector<uint8_t>& out, bool auto_szdd) const {
+    std::string p = resolve_read_path(win_path);
+    if (p.empty()) return false;
+    std::ifstream f(p, std::ios::binary | std::ios::ate);
+    if (!f) return false;
+    std::streamsize sz = f.tellg();
+    if (sz < 0) return false;
+    out.resize(size_t(sz));
+    f.seekg(0);
+    if (sz > 0 && !f.read(reinterpret_cast<char*>(out.data()), sz)) return false;
+    if (auto_szdd) {
+        out = decompress_szdd(out);
+    }
+    return true;
+}
+
+bool GameVfs::write_file(const std::string& win_path, const uint8_t* data, size_t size) const {
+    std::string p = resolve_write_path(win_path);
+    if (p.empty()) return false;
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    if (size > 0) f.write(reinterpret_cast<const char*>(data), std::streamsize(size));
+    return bool(f);
+}
+
+} // namespace ftorig

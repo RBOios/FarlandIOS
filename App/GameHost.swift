@@ -22,6 +22,8 @@ final class GameHost: ObservableObject {
     @Published var settings = LauncherSettings()
     /// Message for the launcher's alert (e.g. "original binary not available on iOS").
     @Published var notice: String? = nil
+    /// Running original-binary session (◆ 원본 시작), nil while the launcher / remaster is shown.
+    @Published var orig: OrigRunner? = nil
 
     init() {
         engine = GameEngine(platform: platform, restoreSources: true)
@@ -82,9 +84,21 @@ final class GameHost: ObservableObject {
         syncState()
     }
 
-    /// "◆ 원본 시작": the original-binary player (native PE loader) exists only in the Android app.
+    /// "◆ 원본 시작": original binary through the native x86/Win32 player (FarlandOrig).
     func startOriginal(_ version: GameVfs.GameVersion) {
-        notice = "iOS 버전에서는 아직 원본 바이너리 실행을 지원하지 않아요.\n★ 리마스터 시작을 이용해 주세요."
+        let path = platform.getPreference(version == .ft1 ? "ft1_path" : "ft2_path", "")
+        guard !path.isEmpty, hasSource(version) else {
+            notice = "게임 데이터 폴더 또는 ZIP을 먼저 선택해 주세요."
+            return
+        }
+        settings.save(platform)
+        engine.config.load(platform)
+        let runner = OrigRunner(version: version, sourcePath: path, settings: settings)
+        runner.onFinished = { [weak self] in
+            self?.orig = nil
+            self?.syncState()
+        }
+        orig = runner
     }
 
     func pickFolder(_ version: GameVfs.GameVersion) { platform.requestPickGameData(version, false) }
@@ -248,7 +262,9 @@ struct GameScreen: View {
     var body: some View {
         ZStack {
             GameCanvas(host: host).ignoresSafeArea()
-            if host.isLauncher {
+            if let orig = host.orig {
+                OrigGameScreen(runner: orig).ignoresSafeArea()
+            } else if host.isLauncher {
                 LauncherView(host: host, appVersion: appVersion) { version in
                     diagVfs = host.openVfsForDiagnostics(version)
                     showDiag = true

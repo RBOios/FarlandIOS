@@ -26,6 +26,8 @@ targets:
     dependencies:
       - package: FarlandiOS
         product: FarlandCore
+      - package: FarlandiOS
+        product: FarlandOrig
       - package: SFBAudioEngine
         product: SFBAudioEngine
     info:
@@ -53,8 +55,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.farlandport.ios
-        MARKETING_VERSION: "0.7.1"
-        CURRENT_PROJECT_VERSION: "10"
+        MARKETING_VERSION: "0.8.0"
+        CURRENT_PROJECT_VERSION: "11"
         SWIFT_VERSION: "5.9"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"

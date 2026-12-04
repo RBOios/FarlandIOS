@@ -5,7 +5,7 @@
 //
 // Dimensions and ARGB values are the ones in the Java (dp -> pt, sp -> pt). Colours are written as the Java ints on purpose
 // so they can be checked against the decompile one by one.
-// iOS differences: no original-binary player exists here, so "◆ 원본 시작" shows a notice; ZIPs are read in place (nothing is
+// iOS differences: "◆ 원본 시작" runs the native player (FarlandOrig, App/Orig); ZIPs are read in place (nothing is
 // extracted), so there is no "busy" state.
 
 import SwiftUI
