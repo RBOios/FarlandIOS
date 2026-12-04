@@ -8,7 +8,8 @@
 //        engine and resume the BGM (recoverPlayback).
 // SFX  : short clips are decoded once to a common 44.1 kHz stereo PCM buffer and played on a pool of 12 AVAudioPlayerNodes
 //        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Voice clips (name contains "stage"/"voice") and big files
-//        (> 360000 bytes) use one-shot AVAudioPlayers like Java's MediaPlayer path.
+//        (> 360000 bytes) use ONE shared AVAudioPlayer like Java's single voice MediaPlayer: a new clip cuts the previous one,
+//        and stopLoopSfx / stopAll stop it.
 // All work happens on one serial queue, like AndroidAudio's single-thread executor.
 
 import AVFoundation
@@ -34,7 +35,9 @@ final class IosAudio: AudioBridge {
     private var nextNode = 0
     private var buffers: [String: AVAudioPCMBuffer] = [:]
     private var missing = Set<String>()
-    private var voicePlayers: [AVAudioPlayer] = []
+    /// Java `voicePlayer`: ONE MediaPlayer for dialogue voices and big one-shots. A new clip cuts the previous one off
+    /// (otherwise tapping through a conversation layers the characters' voices on top of each other).
+    private var voicePlayer: AVAudioPlayer?
     private var sessionReady = false
 
     init() {
@@ -254,11 +257,18 @@ final class IosAudio: AudioBridge {
     private func playOneShot(_ vfs: GameVfs, _ name: String) {
         guard let url = vfs.fileForStreaming(name) else { return }
         prepareSession()
+        // Java playVoiceMediaPlayer: the previous voice is stopped BEFORE the new one is created, so a clip that fails to open
+        // still silences the old line.
+        stopVoice()
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
-        voicePlayers.removeAll { !$0.isPlaying }
         player.prepareToPlay()
         player.play()
-        voicePlayers.append(player)
+        voicePlayer = player
+    }
+
+    private func stopVoice() {
+        voicePlayer?.stop()
+        voicePlayer = nil
     }
 
     private func cacheKey(_ vfs: GameVfs, _ name: String) -> String {
@@ -304,8 +314,13 @@ final class IosAudio: AudioBridge {
         return error == nil && output.frameLength > 0 ? output : nil
     }
 
+    /// Java `stopLoopSfx`: stops the looping SFX AND the current voice line (EventVm opcode 0x10 with an empty name).
     func stopLoopSfx() {
-        queue.async { [weak self] in self?.loopNode.stop() }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.loopNode.stop()
+            self.stopVoice()
+        }
     }
 
     func stopAll() {
@@ -314,8 +329,7 @@ final class IosAudio: AudioBridge {
             guard let self = self else { return }
             self.loopNode.stop()
             for n in self.nodes { n.stop() }
-            for p in self.voicePlayers { p.stop() }
-            self.voicePlayers.removeAll()
+            self.stopVoice()
         }
     }
 }

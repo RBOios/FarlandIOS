@@ -90,3 +90,12 @@
   - 실제 FT1/FT2 zip 을 파이썬으로 확인: 둘 다 통과 (FT1: event01 + stage001 + map/stage01, FT2: event00/01 + map/stage02)
 - Tests/VFSTests.swift: 기존 probe 테스트 픽스처에 필수 파일 추가, 새 테스트 4개 (쓰레기 항목, 가장 짧은 접두사, item.dat 대체, 필수 파일 판정)
 - 안 옮긴 것: Java 의 ZipFile 인코딩 재시도(단일 패스 open+index) — Swift ZipArchive 는 이미 파일 전체를 CP949 로 한 번에 폴백하는 구조라 같은 결과
+
+# 앱 0.7.1: 대사 음성이 겹치는 문제
+- 증상: 대사창을 터치로 넘기면 앞 캐릭터의 목소리가 끝나지 않은 채 다음 캐릭터 목소리와 섞여서 나옴
+- 원인: 안드로이드(AndroidAudio)는 음성/큰 효과음용 MediaPlayer 를 하나(`voicePlayer`)만 두고, 새 음성이 시작되면 이전 것을 stop+release 한다.
+  iOS 이식은 AVAudioPlayer 를 배열(`voicePlayers`)에 쌓아서 이전 음성이 끝까지 계속 재생됨. 또 `stopLoopSfx`(스크립트 sfx 연산에서 이름이 빈 경우)가
+  음성을 멈추지 않았음 (Java 는 멈춤)
+- 수정(App/IosAudio.swift): 플레이어 하나(`voicePlayer`). 새 음성이 시작되기 직전 이전 것을 멈춤(새 파일이 열리지 않아도 이전 음성은 멈춘 상태 = Java 순서),
+  `stopLoopSfx`/`stopAll` 도 음성을 멈춤
+- 안 바꾼 것: 터치로 넘길 때 음성을 즉시 끊지는 않음 (Java 도 안 끊음 — 다음 음성이 있을 때만 끊김, 대사에 음성이 없으면 앞 음성은 끝까지 재생)
