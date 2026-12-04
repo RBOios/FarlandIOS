@@ -14,6 +14,7 @@ let package = Package(
             name: "FarlandOrig",
             path: "Sources/FarlandOrig",
             publicHeadersPath: "include",
+            cxxSettings: [.headerSearchPath(".")],
             linkerSettings: [
                 .linkedLibrary("z")
             ]
@@ -22,5 +23,6 @@ let package = Package(
             name: "FarlandCoreTests",
             dependencies: ["FarlandCore"]
         )
-    ]
+    ],
+    cxxLanguageStandard: .cxx17
 )
