@@ -285,8 +285,12 @@ public final class ApdSprite {
         let ns = script as NSString
         let spaced = scriptSplitRegex.stringByReplacingMatches(
             in: script, range: NSRange(location: 0, length: ns.length), withTemplate: " ")
+        // Java `split("\\s+")`. NOTE: do not split by Character here: Swift treats "\r\n" as ONE Character, so the old
+        // `split(whereSeparator:)` never separated "\r\n" and glued e.g. "P9,10,11\r\nM6,-6" into a single token
+        // (frame "116" -> clamped to the last frame, B.KICK played ~2.5 s of wrong frames). Split on UTF-16 units instead.
         let tokens = TextCodec.javaTrim(spaced)
-            .split(whereSeparator: { " \t\n\u{0B}\u{0C}\r".contains($0) }).map(String.init)
+            .components(separatedBy: CharacterSet(charactersIn: " \t\n\u{0B}\u{0C}\r"))
+            .filter { !$0.isEmpty }
 
         var extendTo = 0     // Java iMin  (set by 'N')
         var groupStart = 0   // Java size

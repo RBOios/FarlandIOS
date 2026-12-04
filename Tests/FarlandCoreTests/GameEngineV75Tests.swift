@@ -57,4 +57,17 @@ final class GameEngineV75Tests: XCTestCase {
         XCTAssertTrue(c.hudUnitButton && c.hudMapButton && c.hudSaveButton && c.hudCheatButton && c.hudMenuButton)
         XCTAssertFalse(c.restartStageOnWipe)
     }
+
+    /// Regression: "\r\n" is a single Character in Swift. Real APD scripts separate tokens with CRLF.
+    func testCrLfSeparatedScriptMatchesJava() {
+        var sfx = -1
+        let kick = "S50 P9,10,11\r\nM6,-6\r\nS50  P12-15\r\nS100 P15\r\nN4\r\nM2,0\r\nS100 P15-17\r\nM-2,4\r\nP9"
+        let steps = ApdSprite.parseAnimScript(kick, 37, &sfx, nil, 0, true)
+        XCTAssertEqual(steps.map { $0.frameIndex }, [9, 10, 11, 12, 13, 14, 15, 15, 15, 16, 17, 9])
+        XCTAssertEqual(ApdSprite.Animation(name: "B.KICK", steps: steps, triggerSfxId: -1).totalDurationMs, 850)
+        let lf = ApdSprite.parseAnimScript(kick.replacingOccurrences(of: "\r\n", with: "\n"), 37, &sfx, nil, 0, true)
+        XCTAssertEqual(lf.map { $0.frameIndex }, steps.map { $0.frameIndex })
+        XCTAssertEqual(lf.map { $0.durationMs }, steps.map { $0.durationMs })
+        XCTAssertEqual(lf.map { $0.moveX }, steps.map { $0.moveX })
+    }
 }
