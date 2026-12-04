@@ -272,6 +272,43 @@ extension SoftwareRenderer {
         return false
     }
 
+    // MARK: - opt-in render trace (diagnostics)
+
+    /// Receives one line when what is drawn for an event unit changes (sheet / clip / frame / scripted flag).
+    public static var traceSink: ((String) -> Void)?
+    private static var traceLastDraw: [Int: String] = [:]
+    private static var traceFrameDraws: [Int: Int] = [:]
+    private static var traceLastRenderNow: Int64 = 0
+
+    private func traceDraw(_ engine: GameEngine, _ unit: Unit, _ sheet: ApdSprite?, _ clip: ApdSprite.Animation?,
+                           _ time: Int64, _ now: Int64, _ scripted: Bool, _ flipped: Bool) {
+        guard let sink = SoftwareRenderer.traceSink, engine.state == .event, unit.unitId <= 2 || unit.unitId >= 100 else { return }
+        if now != SoftwareRenderer.traceLastRenderNow {
+            SoftwareRenderer.traceLastRenderNow = now
+            for (k, n) in SoftwareRenderer.traceFrameDraws where n > 1 { sink("t=\(now) DUP-DRAW unit\(k) x\(n)") }
+            SoftwareRenderer.traceFrameDraws.removeAll()
+        }
+        SoftwareRenderer.traceFrameDraws[unit.unitId, default: 0] += 1
+        var frame = -1
+        if let c = clip, !c.steps.isEmpty {
+            var t = time
+            if unit.animLoop { let m = Int64(c.totalDurationMs); t = ((t % m) + m) % m }
+            var acc: Int64 = 0
+            frame = c.steps[c.steps.count - 1].frameIndex
+            for st in c.steps {
+                let end = acc + Int64(max(16, st.durationMs))
+                if t < end { frame = st.frameIndex; break }
+                acc = end
+            }
+        }
+        let sheetId = sheet.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue) % 100000) } ?? "nil"
+        let d = "\(unit.activeAnimName)|sheet=\(sheetId)|clip=\(clip != nil)|frame=\(frame)|scripted=\(scripted)|flip=\(flipped)|speed=\(engine.getEffectiveSpeed())|loop=\(unit.animLoop)"
+        if SoftwareRenderer.traceLastDraw[unit.unitId] != d {
+            SoftwareRenderer.traceLastDraw[unit.unitId] = d
+            sink("t=\(now) draw unit\(unit.unitId) \(d) elapsed=\(time)")
+        }
+    }
+
     // MARK: - drawUnitSprite
 
     private func drawUnitSprite(_ engine: GameEngine, _ map: Fm2Map, _ unit: Unit, _ camX: Int, _ camY: Int,
@@ -371,6 +408,7 @@ extension SoftwareRenderer {
                 }
                 time = Int64(Float(clip.totalDurationMs) * progress)
             }
+            traceDraw(engine, unit, sheet, clip, time, now, scripted, flipped)
             sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px + flash, y: py, anim: clip, timeMs: time,
                                  loop: unit.animLoop, flip: flipped, applyMove: applyMove, alpha: drawAlpha,
                                  eventStep: ft1PaletteStep)

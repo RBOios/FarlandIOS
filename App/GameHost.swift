@@ -30,7 +30,7 @@ final class GameHost: ObservableObject {
         // Event trace (diagnostic): Documents/event_trace.txt (Files app -> On My iPhone -> FarlandTactics)
         let traceURL = IosPlatform.documentsDir.appendingPathComponent("event_trace.txt")
         try? FileManager.default.removeItem(at: traceURL)
-        EventVm.traceSink = { line in
+        let writeTrace: (String) -> Void = { line in
             let data = Data((line + "\n").utf8)
             if let h = try? FileHandle(forWritingTo: traceURL) {
                 h.seekToEndOfFile(); h.write(data); try? h.close()
@@ -38,6 +38,8 @@ final class GameHost: ObservableObject {
                 try? data.write(to: traceURL)
             }
         }
+        EventVm.traceSink = writeTrace
+        SoftwareRenderer.traceSink = writeTrace
         platform.onToast = { [weak self] message in self?.engine.showBanner(message, 2400) }
         platform.onExit = { [weak self] in self?.engine.returnToLauncher() }
         platform.onSourcePicked = { [weak self] url, version in
