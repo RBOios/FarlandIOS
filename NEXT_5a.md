@@ -122,3 +122,7 @@
   - 수정: 아군 유닛의 턴이 끝나는 순간(`finishUnitTurn`, `finishUnitTurnKeepState`)부터 0.7초 동안 지도 위 확인 입력을 무시 (`mapConfirmBlockedUntilMs`).
     그 뒤에는 예전처럼 유닛을 눌러 상태창을 열 수 있음
 - 테스트: BattleFlowTweaksTests (설정 저장/토글, 확인 입력 보호 시간, 아군/적군 턴 종료, 자동 공격 꺼짐일 때 행동 메뉴), VolumeLevelTests 설정 줄 수 28 -> 29
+
+# 앱 0.8.3: 원본(◆ 원본 시작) 연결 + 증상 수정
+- 원본 치트 "레벨 +1": 게임 자체의 레벨업 함수(FT2 0x41DA90 / FT1 0x42B853)를 호출 → 스킬 습득 포함.
+- 리마스터 FT2 이프리타(마법 9): F.COMEHERE(이프리타 등장) 후 범위 안 모든 적 위치에 F.EFFECT 불기둥.

@@ -354,16 +354,32 @@ void Win32Env::cheat_heal_all() {
     }
 }
 
+// The game's own level-up routine (cdecl): (unit*, randomize_growth, announce). It adds the race growth to the stats, refills HP/MP and
+// teaches every skill whose learn level has been reached. Found by following the "...(으)로 올랐다!" message in FT.EXE / FT2.EXE:
+//   FT2: 0x41DA90   (caller: inc word [unit+4]; push 0 ; push 1 ; push unit ; call)
+//   FT1: 0x42B853
+// Writing the stats by hand (the old cheat) skipped the skill learning, so a cheat level-up never gave new skills.
+static constexpr uint32_t FT1_LEVELUP_FN = 0x0042B853u;
+static constexpr uint32_t FT2_LEVELUP_FN = 0x0041DA90u;
+
 void Win32Env::cheat_level_up_all() {
     uint32_t base = get_addrs(is_ft2).units_va;
     if (!cpu.valid_addr(base, UNIT_STRIDE * UNIT_SLOTS)) return;
+    const uint32_t fn = is_ft2 ? FT2_LEVELUP_FN : FT1_LEVELUP_FN;
+    const bool can_call = cpu.valid_addr(fn, 16) && !cpu.faulted && !cpu.halted;
     for (int i = 0; i < UNIT_SLOTS; ++i) {
         uint32_t u = base + uint32_t(i) * UNIT_STRIDE;
         int16_t uid = int16_t(cpu.read16(u + 0x00));
         int16_t team = int16_t(cpu.read16(u + 0x12));
         int16_t lv = int16_t(cpu.read16(u + 0x04));
-        if (uid > 0 && team == 0 && lv > 0 && lv < 99) {
-            cpu.write16(u + 0x04, uint16_t(lv + 1));
+        if (!(uid > 0 && team == 0 && lv > 0 && lv < 99)) continue;
+        cpu.write16(u + 0x04, uint16_t(lv + 1));
+        if (can_call) {
+            // cdecl: the callee leaves its arguments on the guest stack, so restore ESP ourselves.
+            uint32_t saved_esp = cpu.regs[REG_ESP];
+            cpu.call_stdcall(fn, {u, 1u, 0u}, 2000000ULL);
+            cpu.regs[REG_ESP] = saved_esp;
+        } else {
             cpu.write16(u + 0x24, uint16_t(std::min<int>(999, int(cpu.read16(u + 0x24)) + 8)));
             cpu.write16(u + 0x26, cpu.read16(u + 0x24));
             cpu.write16(u + 0x28, uint16_t(std::min<int>(999, int(cpu.read16(u + 0x28)) + 4)));

@@ -99,6 +99,16 @@ public final class SpellEffectSequence {
         } else if !ft2 && id == 38 {
             let p = tilePixel(map, tx, ty)
             s.add("EFFECTA", p.0, p.1, baseDelay, 0, false, .staticPos, 0)
+        } else if ft2 && id == 9 && sprite.anims["F.COMEHERE"] != nil {
+            // 이프리타: Ifrit appears first (F.COMEHERE, screen centred like the dragons), then a fire pillar (F.EFFECT) rises on EVERY
+            // enemy inside the area. Before this the primary clip was drawn once at the target tile only.
+            s.replacesPrimary = true
+            s.add("F.COMEHERE", 320, 240, 0, 0, true, .staticPos, 0)
+            let delay = s.durationMs
+            for t in ce.collectMagicTargets(map, unit, magic, tx, ty, units) where t.isAlive() && unit.isHostileTo(t) {
+                let p = tilePixel(map, t.mapX, t.mapY)
+                s.add("F.EFFECT", p.0, p.1, delay, 0, false, .staticPos, 0)
+            }
         } else if ft2 && id == 53 {
             for t in ce.collectMagicTargets(map, unit, magic, tx, ty, units) where t.isAlive() && unit.isHostileTo(t) {
                 let p = tilePixel(map, t.mapX, t.mapY)
