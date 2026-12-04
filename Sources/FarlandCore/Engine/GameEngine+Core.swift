@@ -850,6 +850,7 @@ extension GameEngine {
     }
 
     public func stopLoopSfx() { platform.audio.stopLoopSfx() }
+    public func stopVoice() { platform.audio.stopVoice() }
 
     // MARK: - small helpers (banner, highlights, gold, messages, story)
 

@@ -58,6 +58,8 @@ public protocol EventVmHost: AnyObject {
     // MARK: audio
     func playWav(_ name: String, _ loop: Bool)
     func stopLoopSfx()
+    /// Cut the dialogue voice that is playing (see `AudioBridge.stopVoice`).
+    func stopVoice()
     func playBgm(_ track: Int)
     func stopBgm()
     func fadeBgm(_ nowMs: Int64, _ a: Int, _ b: Int)
@@ -90,4 +92,8 @@ public protocol EventVmHost: AnyObject {
     func onEventStartBattle()
     func onEventFinished()
     func onStageCompleted()
+}
+
+public extension EventVmHost {
+    func stopVoice() {}
 }

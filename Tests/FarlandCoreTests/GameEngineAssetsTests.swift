@@ -13,6 +13,8 @@ final class GameEngineAssetsTests: XCTestCase {
         func stopAll() {}
         func stopBgm() {}
         func stopLoopSfx() {}
+        var stoppedVoice = 0
+        func stopVoice() { stoppedVoice += 1 }
     }
     final class Platform: PlatformBridge {
         let rec = RecAudio()
@@ -149,5 +151,12 @@ final class GameEngineAssetsTests: XCTestCase {
         u.activeAnimName = "STAND"
         e.playUnitAnimationSfx(500)
         XCTAssertNil(u.sfxClockClip)
+    }
+
+    func testStopVoiceReachesTheAudioBridge() throws {
+        let (e, p) = try makeEngine(ft2: false, files: [])
+        XCTAssertEqual(p.rec.stoppedVoice, 0)
+        e.stopVoice()
+        XCTAssertEqual(p.rec.stoppedVoice, 1)
     }
 }

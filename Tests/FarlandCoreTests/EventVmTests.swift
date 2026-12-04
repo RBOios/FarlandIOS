@@ -19,6 +19,8 @@ final class MockHost: EventVmHost {
     let ft2: Bool
     var speed = 1
     var log: [String] = []
+    var voiceStops = 0
+    func stopVoice() { voiceStops += 1 }
 
     init(vfs: GameVfs, ft2: Bool) {
         self.vfs = vfs
@@ -267,6 +269,22 @@ final class EventVmTests: XCTestCase {
         vm.update(20)
         XCTAssertEqual(vm.vars[0], 1)
         XCTAssertFalse(vm.topBox.active)                          // cleared by finishEvent
+    }
+
+    func testAdvancingADialogueLineCutsTheVoiceAtOnce() throws {
+        let host = try makeHost(events: [1: buildEvent([("begin", cat(
+            ins(4, vi(3), [0, 0]), ins(6, cs("[ab]Hello")), ins(24, vi(0)), ins(41, cs("a"), vi(1)), ins(36)))])])
+        let vm = run(host); vm.update(0)
+        XCTAssertTrue(vm.isWaitingForClick())
+        XCTAssertEqual(host.voiceStops, 0)
+        vm.update(10)                                            // waiting is not advancing
+        XCTAssertEqual(host.voiceStops, 0)
+        vm.onUserConfirm()
+        XCTAssertEqual(host.voiceStops, 1)                       // cut on the tap itself, before the VM runs on
+        vm.update(20)
+        XCTAssertEqual(host.voiceStops, 1)
+        vm.onUserConfirm()                                       // nothing to advance any more
+        XCTAssertEqual(host.voiceStops, 1)
     }
 
     func testFt2YesNoSubOp() throws {

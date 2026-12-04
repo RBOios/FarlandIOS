@@ -221,9 +221,13 @@ final class IosAudio: AudioBridge {
         queue.async { [weak self] in self?.playSfxInternal(vfs, name, loop) }
     }
 
+    /// Dialogue voices: anything in a sub-folder of WAVE (stageNN/..., open/..., ending/..., final/...) or named "stage"/"voice".
+    /// Sound effects sit directly in WAVE. All voices share the one voice player, so the next line (or a tap) always cuts the last.
     private func isVoiceName(_ name: String) -> Bool {
-        let l = name.lowercased()
-        return l.contains("stage") || l.contains("voice")
+        let l = name.lowercased().replacingOccurrences(of: "\\", with: "/")
+        if l.contains("stage") || l.contains("voice") { return true }
+        let parts = l.split(separator: "/")
+        return parts.count >= 3 && parts[0] == "wave"
     }
 
     private func playSfxInternal(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
@@ -259,16 +263,21 @@ final class IosAudio: AudioBridge {
         prepareSession()
         // Java playVoiceMediaPlayer: the previous voice is stopped BEFORE the new one is created, so a clip that fails to open
         // still silences the old line.
-        stopVoice()
+        stopVoicePlayer()
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
         player.prepareToPlay()
         player.play()
         voicePlayer = player
     }
 
-    private func stopVoice() {
+    private func stopVoicePlayer() {
         voicePlayer?.stop()
         voicePlayer = nil
+    }
+
+    /// AudioBridge.stopVoice: the player advanced the dialogue — cut the voice immediately (BGM and loop SFX untouched).
+    func stopVoice() {
+        queue.async { [weak self] in self?.stopVoicePlayer() }
     }
 
     private func cacheKey(_ vfs: GameVfs, _ name: String) -> String {
@@ -319,7 +328,7 @@ final class IosAudio: AudioBridge {
         queue.async { [weak self] in
             guard let self = self else { return }
             self.loopNode.stop()
-            self.stopVoice()
+            self.stopVoicePlayer()
         }
     }
 
@@ -329,7 +338,7 @@ final class IosAudio: AudioBridge {
             guard let self = self else { return }
             self.loopNode.stop()
             for n in self.nodes { n.stop() }
-            self.stopVoice()
+            self.stopVoicePlayer()
         }
     }
 }

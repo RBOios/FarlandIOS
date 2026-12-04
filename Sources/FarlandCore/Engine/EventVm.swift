@@ -214,8 +214,11 @@ public final class EventVm {
     public func onUserConfirm() {
         if let sink = EventVm.traceSink { sink("confirm waitingForClick=\(waitingForClick)") }
         if ft2OpeningActive || activeVisualFrames != nil {
+            engine.stopVoice()
             finishActiveVisualScene()
         } else if waitingForClick {
+            // Advancing a line (touch, key or pad) cuts the current voice at once; the next line's voice starts after this.
+            engine.stopVoice()
             waitingForClick = false
             waitUntilMs = 0
         }
