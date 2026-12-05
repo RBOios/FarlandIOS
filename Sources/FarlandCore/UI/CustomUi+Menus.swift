@@ -358,7 +358,11 @@ extension CustomUi {
 
     func renderSettings(_ c: UiCanvas) {
         let mw = modalWidth(700, 28)
-        let mh = min(Float(screenH) - dp(48), dp(540))
+        // The window is only as tall as its rows (no empty strip at the bottom); it stops growing at `maxH` and then scrolls.
+        let rows = settingVisibleRows()
+        let rowH = dp(52)
+        let maxH = min(Float(screenH) - dp(48), dp(540))
+        let mh = min(maxH, dp(76) + Float(rows.count) * rowH + dp(10))
         let mx = (Float(screenW) - mw) / 2
         let my = (Float(screenH) - mh) / 2
         drawModalFrame(c, mx, my, mw, mh, "환경 설정")
@@ -401,13 +405,10 @@ extension CustomUi {
             "전멸 후: " + (cfg.restartStageOnWipe ? "스테이지 재시작 (편의)" : "타이틀로 (원작)"),
             "이동 후 자동 공격 지정: " + (cfg.autoAttackAfterMove ? "켜짐 (원작처럼 바로 대상 선택)" : "꺼짐 (행동 메뉴부터)"),
         ]
-        let rows = settingVisibleRows()
-
-        let rowH = dp(52)
-        let vis = max(1, Int((mh - dp(136)) / rowH))
+        let vis = max(1, Int((mh - dp(76) - dp(10)) / rowH + 0.0001))
         clampScroll(rows.count, vis)
         let needsBar = rows.count > vis
-        let rw = mw - dp(36) - (needsBar ? dp(24) : 0)      // rows leave room for the scrollbar on the right
+        let rw = mw - dp(36) - (needsBar ? dp(40) : 0)      // rows leave room for the scrollbar on the right
         var i = 0
         while i < vis && scrollOffset + i < rows.count {
             let idx = scrollOffset + i
@@ -419,7 +420,7 @@ extension CustomUi {
                     self.focusIdx = idx
                     self.activateSettingRow(idx)
                 })
-                c.drawText(open ? "▲" : "▼", mx + mw - dp(52), ry + (rowH - dp(8)) * 0.67, sp(22), argb(UiPal.goldBright), true, 1)
+                c.drawText(open ? "▲" : "▼", mx + dp(18) + rw - dp(36), ry + (rowH - dp(8)) * 0.67, sp(22), argb(UiPal.goldBright), true, 1)
             case .setting(let flat):
                 let inGroup = Self.settingGroups.contains { $0.members.contains(flat) }
                 let ind = inGroup ? dp(22) : 0
