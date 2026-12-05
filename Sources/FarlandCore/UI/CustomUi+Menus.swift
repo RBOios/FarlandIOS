@@ -473,12 +473,12 @@ extension CustomUi {
         ("음성 및 BGM, 효과음", [12, 13, 14, 15, 16, 17, 18]),
         ("아군 및 적군 연출 생략, 장애물 유닛 투시", [19, 20, 21]),
         ("상단 버튼", [22, 23, 24, 25, 26]),
-        ("컨트롤러 및 가상패드", [6, 7, 8]),
+        ("컨트롤러 및 가상패드", [6, 7, 8, 4]),
         ("배속 및 R2 가속 버튼 동작", [1, 2, 3]),
     ]
 
     /// Top-level order of the settings screen: a flat index is a plain row, `-n-1` stands for group n.
-    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 4, 5, 27, 28]
+    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 5, 27, 28]
 
     /// Rows currently on screen (a group's members only while it is unfolded).
     func settingVisibleRows() -> [SettingRow] {

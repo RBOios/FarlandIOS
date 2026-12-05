@@ -126,7 +126,7 @@ final class VolumeLevelTests: XCTestCase {
         ui.toggleSetting(27)
         XCTAssertEqual(e.config.restartStageOnWipe, !wipe)
         ui.overlay = .settings
-        XCTAssertEqual(ui.overlayItemCount(), 10)             // groups collapsed
+        XCTAssertEqual(ui.overlayItemCount(), 9)             // groups collapsed
     }
 
     func testTappingAVolumeRowCyclesAndSaves() {
