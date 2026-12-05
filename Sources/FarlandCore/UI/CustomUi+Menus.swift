@@ -407,7 +407,7 @@ extension CustomUi {
         let vis = max(1, Int((mh - dp(136)) / rowH))
         clampScroll(rows.count, vis)
         let needsBar = rows.count > vis
-        let rw = rw - (needsBar ? dp(24) : 0)      // rows leave room for the scrollbar on the right
+        let rw = mw - dp(36) - (needsBar ? dp(24) : 0)      // rows leave room for the scrollbar on the right
         var i = 0
         while i < vis && scrollOffset + i < rows.count {
             let idx = scrollOffset + i
