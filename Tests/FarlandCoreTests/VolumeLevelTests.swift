@@ -126,25 +126,27 @@ final class VolumeLevelTests: XCTestCase {
         ui.toggleSetting(27)
         XCTAssertEqual(e.config.restartStageOnWipe, !wipe)
         ui.overlay = .settings
-        XCTAssertEqual(ui.overlayItemCount(), 29)
+        XCTAssertEqual(ui.overlayItemCount(), 10)             // groups collapsed
     }
 
     func testTappingAVolumeRowCyclesAndSaves() {
         let (e, p, ui) = make()
+        // rows are 16 = 음성, 17 = BGM, 18 = 효과음
         ui.toggleSetting(16)
-        XCTAssertEqual(e.config.bgmLevel, 80)
-        XCTAssertEqual(p.store["bgmLevel"], "80")
-        ui.toggleSetting(17); ui.toggleSetting(17)
-        XCTAssertEqual(e.config.sfxLevel, 60)
-        ui.toggleSetting(18)
         XCTAssertEqual(e.config.voiceLevel, 80)
-        XCTAssertEqual(e.config.bgmLevel, 80)                      // other levels untouched
+        XCTAssertEqual(p.store["voiceLevel"], "80")
+        ui.toggleSetting(17)
+        XCTAssertEqual(e.config.bgmLevel, 80)
+        ui.toggleSetting(18); ui.toggleSetting(18)
+        XCTAssertEqual(e.config.sfxLevel, 60)
+        XCTAssertEqual(e.config.voiceLevel, 80)                    // other levels untouched
+        XCTAssertEqual(e.config.bgmLevel, 80)
     }
 
     func testLeftRightAdjustsTheFocusedVolumeRow() {
         let (e, _, ui) = make()
         ui.overlay = .settings
-        ui.focusIdx = 18
+        ui.focusIdx = 16                                             // 음성 볼륨
         XCTAssertTrue(ui.onActionDown(.left))
         XCTAssertEqual(e.config.voiceLevel, 90)
         XCTAssertTrue(ui.onActionDown(.left))
@@ -156,11 +158,27 @@ final class VolumeLevelTests: XCTestCase {
         XCTAssertEqual(e.config.voiceLevel, 90)
     }
 
-    func testSettingsScreenDrawsLevelControls() {
+    func testVolumeRowsAreVoiceThenBgmThenSfx() {
+        XCTAssertEqual(CustomUi.volumeRow(15), nil)                  // 효과음 (SFX) on/off
+        XCTAssertEqual(CustomUi.volumeRow(16), 2)                    // 음성
+        XCTAssertEqual(CustomUi.volumeRow(17), 0)                    // BGM
+        XCTAssertEqual(CustomUi.volumeRow(18), 1)                    // 효과음
+        XCTAssertEqual(CustomUi.volumeRow(19), nil)
         let (e, _, ui) = make()
         e.state = .title
         ui.overlay = .settings
         ui.focusIdx = 17
+        let canvas = CustomUiTests.RecordingCanvas()
+        ui.render(canvas, 0)
+        let order = canvas.texts.filter { $0.hasSuffix("볼륨: 100%") }
+        XCTAssertEqual(order, ["음성 볼륨: 100%", "BGM 볼륨: 100%", "효과음 볼륨: 100%"])
+    }
+
+    func testSettingsScreenDrawsLevelControls() {
+        let (e, _, ui) = make()
+        e.state = .title
+        ui.overlay = .settings
+        ui.focusIdx = 18
         let canvas = CustomUiTests.RecordingCanvas()
         ui.render(canvas, 0)
         XCTAssertTrue(canvas.texts.contains("효과음 볼륨: 100%"))
