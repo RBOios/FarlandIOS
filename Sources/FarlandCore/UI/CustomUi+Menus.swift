@@ -360,7 +360,7 @@ extension CustomUi {
         let mw = modalWidth(700, 28)
         // The window is only as tall as its rows (no empty strip at the bottom); it stops growing at `maxH` and then scrolls.
         let rows = settingVisibleRows()
-        let rowH = dp(52)
+        let rowH = dp(48)   // 9 collapsed rows (9 * 48 + 86 = 518) fit under maxH, so the folded screen needs no scrolling
         let maxH = min(Float(screenH) - dp(48), dp(540))
         let mh = min(maxH, dp(76) + Float(rows.count) * rowH + dp(10))
         let mx = (Float(screenW) - mw) / 2
