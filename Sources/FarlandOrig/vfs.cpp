@@ -131,6 +131,10 @@ std::string GameVfs::resolve_read_path(const std::string& win_path) const {
         if (sit != save_idx.end()) return sit->second;
     }
 
+    // Saves are only read from save_root. The game folder (or the unpacked ZIP) may carry PC saves in its own SAVE/ folder;
+    // showing them in the load dialog mixes them with the saves made on this device.
+    if (ignore_game_saves_ && is_save_path(low)) return "";
+
     auto it = index_.find(low);
     if (it != index_.end()) return it->second;
 
