@@ -475,9 +475,11 @@ extension GameEngine {
     }
 
     func applyFt1RoundRecovery() {
-        if isFt2() { return }
+        // FT2.EXE 0x41E500 (called once all teams have acted, from 0x422500) does the same as FT1: every live unit recovers
+        // ceil(maxMp / 10) MP and its five buffs decay by one. FT1 skips unitId 0; FT2 has no such filter.
+        let ft2 = isFt2()
         for u in units {
-            if let u = u, u.isActive(), u.unitId != 0 {
+            if let u = u, u.isActive(), ft2 || u.unitId != 0 {
                 u.curMp = min(u.maxMp, u.curMp + ((u.maxMp + 9) / 10))
                 u.buffAtk = Self.decayBuff(u.buffAtk)
                 u.buffDef = Self.decayBuff(u.buffDef)

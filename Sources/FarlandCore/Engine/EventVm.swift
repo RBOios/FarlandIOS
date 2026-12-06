@@ -45,6 +45,8 @@ public final class EventVm {
     private var pc = 0
     private var returnPc = -1
     private var running = false
+    /// FT2 units hidden by sub-op 15 (`hide`); a later script walk/run shows them again.
+    private var hiddenBySubOp15 = Set<ObjectIdentifier>()
     private var waitUntilMs: Int64 = 0
     private var waitingForClick = false
     private var waitingForYesNo = false
@@ -703,7 +705,13 @@ public final class EventVm {
             let anim = script.readAsciiString(&pc)                    // Java asciiString3: animation name (may be empty)
             let path = script.readAsciiString(&pc).lowercased()       // Java lowerCase: s/n/e/w step string
             if let u = resolveUnit(id), !path.isEmpty {
-                if !ft2 { u.visible = true }
+                if !ft2 {
+                    u.visible = true
+                } else if !u.visible, hiddenBySubOp15.remove(ObjectIdentifier(u)) != nil {
+                    // FT2 EVENT02 depot scene: Al is hidden (sub-op 15) while Karin talks, then `walk`/`run` brings him back in.
+                    // Without this he walks invisibly and "never appears".
+                    u.visible = true
+                }
                 engine.startScriptWalk(u, anim, path, now)
             }
             return false
@@ -724,6 +732,7 @@ public final class EventVm {
                 u.isWalking = false
                 u.walkQueue.removeAll()
                 if !u.awaitingPropAnimation { u.visible = true }
+                hiddenBySubOp15.remove(ObjectIdentifier(u))
             }
             return false
         case 29:
@@ -1334,6 +1343,7 @@ public final class EventVm {
             let v = script.readVarInt(&pc)
             if let u = resolveUnit(id) {
                 u.visible = v != 0
+                if v == 0 { hiddenBySubOp15.insert(ObjectIdentifier(u)) } else { hiddenBySubOp15.remove(ObjectIdentifier(u)) }
                 if v != 0 && u.status == 9 && u.team != 1 { u.status = 0 }
             }
             return false
@@ -1547,6 +1557,9 @@ public final class EventVm {
             stageCompletePending = false
             engine.onStageCompleted()
         } else {
+            // A scripted white-out that the script never cleared (FT2 stage 1: screen stayed white after a magic scene)
+            // must not leak into the battle that resumes; fade it back out.
+            engine.setWhiteOut(0.0, 3.0)
             engine.onEventFinished()
         }
     }
