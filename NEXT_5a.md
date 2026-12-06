@@ -122,3 +122,12 @@
   - 수정: 아군 유닛의 턴이 끝나는 순간(`finishUnitTurn`, `finishUnitTurnKeepState`)부터 0.7초 동안 지도 위 확인 입력을 무시 (`mapConfirmBlockedUntilMs`).
     그 뒤에는 예전처럼 유닛을 눌러 상태창을 열 수 있음
 - 테스트: BattleFlowTweaksTests (설정 저장/토글, 확인 입력 보호 시간, 아군/적군 턴 종료, 자동 공격 꺼짐일 때 행동 메뉴), VolumeLevelTests 설정 줄 수 28 -> 29
+
+# 앱 0.8.6: 원본 게임의 SAVE 폴더를 세이브 목록에서 제외
+- 증상: 게임 데이터(폴더/ZIP) 안에 원본 게임의 `SAVE/SAVE00.DAT` 같은 파일이 있으면 불러오기 목록에 그 세이브가 나타남 (예: "1: Stage 1 - Turn 1 ... 8/4 0:9")
+- 원인: Java(Android) SaveData.readSlotBytes 의 호환 기능. 앱 전용 저장 폴더(getSaveDir)에 슬롯 파일이 없으면 `save/saveNN.dat`(게임 데이터 안)를 읽음.
+  iOS 이식도 그대로 옮겨져 있었음
+- 수정: `SaveData.readsOriginalGameSaves = false` (SaveData.readSlotBytes 의 폴백을 끔). 앱의 자체 저장 폴더(Documents/saves/FT1·FT2)만 읽음.
+  저장/불러오기/삭제는 원래부터 앱 폴더만 사용. 원본 실행(OrigRunner)의 saves_orig / savestates_orig 는 이 코드를 쓰지 않아 영향 없음.
+  되돌리려면 이 상수를 true 로
+- 테스트: SaveIsolationTests — 원본 SAVE 폴더(7000바이트 SAVE00/05.DAT)가 있는 데이터를 열어도 목록·불러오기에 안 보이고, 앱 저장은 정상

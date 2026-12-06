@@ -77,11 +77,17 @@ public final class SaveData {
                 return [UInt8](data)
             }
         }
-        if let vfs = vfs, let d = vfs.readDecompressed(String(format: "save/save%02ld.dat", slot)), d.count >= 404 {
+        // Android (Java) also falls back to the game's own SAVE folder (`save/saveNN.dat` inside the data folder / ZIP), so
+        // saves made by the ORIGINAL game show up in the load list. The iOS port deliberately does not: only the app's own
+        // save directory (`getSaveDir`) is read. Flip `readsOriginalGameSaves` to bring the Java behaviour back.
+        if readsOriginalGameSaves, let vfs = vfs, let d = vfs.readDecompressed(String(format: "save/save%02ld.dat", slot)), d.count >= 404 {
             return d
         }
         return nil
     }
+
+    /// Whether `save/saveNN.dat` inside the game data (the original game's SAVE folder) counts as a save slot. Off on iOS.
+    static let readsOriginalGameSaves = false
 
     private static func legacyPortLayout(_ b: [UInt8], _ version: GameVfs.GameVersion) -> Bool {
         var hdr = Bytes.s32(b, 0)
