@@ -6,7 +6,7 @@ import Foundation
 extension CustomUi {
     static let hapticSetting = 4
     static let windowStyleSetting = 5
-    /// Voice / BGM / SFX volume rows sit right after "효과음 (SFX)" (row 15): rows 16, 17, 18.
+    /// BGM / SFX / voice volume rows sit right after "효과음 (SFX)" (row 15): rows 16, 17, 18.
     static let volumeSettingFirst = 16
     static let volumeSettingCount = 3
 
@@ -357,12 +357,8 @@ extension CustomUi {
     // MARK: - settings
 
     func renderSettings(_ c: UiCanvas) {
-        let mw = modalWidth(700, 28)
-        // The window is only as tall as its rows (no empty strip at the bottom); it stops growing at `maxH` and then scrolls.
-        let rows = settingVisibleRows()
-        let rowH = dp(48)   // 9 collapsed rows (9 * 48 + 86 = 518) fit under maxH, so the folded screen needs no scrolling
-        let maxH = min(Float(screenH) - dp(48), dp(540))
-        let mh = min(maxH, dp(76) + Float(rows.count) * rowH + dp(10))
+        let mw = modalWidth(860, 28)
+        let mh = min(Float(screenH) - dp(24), dp(670))
         let mx = (Float(screenW) - mw) / 2
         let my = (Float(screenH) - mh) / 2
         drawModalFrame(c, mx, my, mw, mh, "환경 설정")
@@ -371,8 +367,7 @@ extension CustomUi {
         let zoomLabels = ["4:3 맞춤", "전체 채우기", "1.25x 확대"]
         func onOff(_ b: Bool) -> String { b ? "ON" : "OFF" }
         func shown(_ b: Bool) -> String { b ? "표시" : "숨김" }
-        // Text of every setting, indexed by the flat setting index (the same index `toggleSetting` takes).
-        let texts: [String] = [
+        let rows: [String] = [
             "화면 선명도 (필터): " + cfg.getPixelFilterName(),
             "배속 고정 (상시 배속): " + cfg.getFixedSpeedName(),
             "R2 가속 속도: \(cfg.r2Speed)x (대사는 직접 넘김)",
@@ -391,9 +386,9 @@ extension CustomUi {
             "BGM 음악: " + onOff(cfg.bgmEnabled),
             "BGM 음원: " + (cfg.preferMidi ? "MIDI" : "MP3 / OGG 고음질"),
             "효과음 (SFX): " + onOff(cfg.sfxEnabled),
-            "음성 볼륨: " + GameConfig.levelName(cfg.voiceLevel),
             "BGM 볼륨: " + GameConfig.levelName(cfg.bgmLevel),
             "효과음 볼륨: " + GameConfig.levelName(cfg.sfxLevel),
+            "음성 볼륨: " + GameConfig.levelName(cfg.voiceLevel),
             "아군 전투 연출 생략: " + onOff(cfg.skipAllyBattleAnim),
             "적군 전투 연출 생략: " + onOff(cfg.skipEnemyBattleAnim),
             "장애물 뒤 유닛 투시: " + onOff(cfg.showHiddenBehindObstacles),
@@ -405,120 +400,28 @@ extension CustomUi {
             "전멸 후: " + (cfg.restartStageOnWipe ? "스테이지 재시작 (편의)" : "타이틀로 (원작)"),
             "이동 후 자동 공격 지정: " + (cfg.autoAttackAfterMove ? "켜짐 (원작처럼 바로 대상 선택)" : "꺼짐 (행동 메뉴부터)"),
         ]
-        let vis = max(1, Int((mh - dp(76) - dp(10)) / rowH + 0.0001))
+
+        let rowH = dp(58)
+        let vis = max(1, Int((mh - dp(136)) / rowH))
         clampScroll(rows.count, vis)
-        let needsBar = rows.count > vis
-        let rw = mw - dp(36) - (needsBar ? dp(40) : 0)      // rows leave room for the scrollbar on the right
         var i = 0
         while i < vis && scrollOffset + i < rows.count {
             let idx = scrollOffset + i
-            let ry = my + dp(76) + Float(i) * rowH
-            switch rows[idx] {
-            case .group(let g):
-                let open = settingsOpenGroups.contains(g)
-                drawMenuRow(c, mx + dp(18), ry, rw, rowH - dp(8), Self.settingGroups[g].title, focusIdx == idx, { [unowned self] in
-                    self.focusIdx = idx
-                    self.activateSettingRow(idx)
-                })
-                c.drawText(open ? "▲" : "▼", mx + dp(18) + rw - dp(36), ry + (rowH - dp(8)) * 0.67, sp(22), argb(UiPal.goldBright), true, 1)
-            case .setting(let flat):
-                let inGroup = Self.settingGroups.contains { $0.members.contains(flat) }
-                let ind = inGroup ? dp(22) : 0
-                drawMenuRow(c, mx + dp(18) + ind, ry, rw - ind, rowH - dp(8), texts[flat], focusIdx == idx, { [unowned self] in
-                    self.focusIdx = idx
-                    self.toggleSetting(flat)
-                })
-                if let volumeIndex = Self.volumeRow(flat) {
-                    drawLevelControl(c, mx + dp(18) + ind, ry, rw - ind, rowH - dp(8), volumeIndex)
-                }
+            drawMenuRow(c, mx + dp(18), my + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(8), rows[idx], focusIdx == idx, { [unowned self] in
+                self.focusIdx = idx
+                self.toggleSetting(idx)
+            })
+            if let volumeIndex = Self.volumeRow(idx) {
+                drawLevelControl(c, mx + dp(18), my + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(8), volumeIndex)
             }
             i += 1
         }
-        // Scrollbar on the right edge of the window (drag or tap the track).
-        if needsBar {
-            let trackX = mx + mw - dp(30), trackW = dp(12)
-            let trackY = my + dp(76), trackH = Float(vis) * rowH - dp(8)
-            let thumbH = max(dp(34), trackH * Float(vis) / Float(rows.count))
-            let maxOff = max(1, rows.count - vis)
-            let thumbY = trackY + (trackH - thumbH) * Float(scrollOffset) / Float(maxOff)
-            c.fillRoundRect(trackX, trackY, trackW, trackH, trackW / 2, argb(-15458728))
-            c.fillRoundRect(trackX, thumbY, trackW, thumbH, trackW / 2, argb(draggingSettingsBar ? UiPal.goldBright : UiPal.goldMid))
-            settingsBar = (trackX, trackY, trackW, trackH, thumbH, rows.count, vis)
-        } else {
-            settingsBar = nil
-        }
+        drawScrollFooter(c, mx, my + mh - dp(50), mw, rows.count, vis)
     }
 
-    /// Scrollbar drag / tap on the settings window: puts the thumb centre at `y`.
-    func scrollSettings(toY y: Float) {
-        guard let bar = settingsBar else { return }
-        let travel = max(1, bar.h - bar.thumbH)
-        let frac = max(0, min(1, (y - bar.y - bar.thumbH / 2) / travel))
-        let maxOff = max(0, bar.total - bar.perPage)
-        scrollOffset = Int((frac * Float(maxOff)).rounded())
-        // keep the focused row on the visible page, otherwise the next frame would scroll back to it
-        focusIdx = max(scrollOffset, min(scrollOffset + bar.perPage - 1, focusIdx))
-    }
-
-    // MARK: settings groups (fold-out sections)
-
-    enum SettingRow: Equatable {
-        case setting(Int)   // flat setting index, the one `toggleSetting` takes
-        case group(Int)     // index into `settingGroups`
-    }
-
-    /// Fold-out sections of the settings screen. `members` are flat setting indexes, in display order.
-    static let settingGroups: [(title: String, members: [Int])] = [
-        ("조작 및 UI, 화면", [9, 10, 11, 0]),
-        ("음성 및 BGM, 효과음", [12, 13, 14, 15, 16, 17, 18]),
-        ("아군 및 적군 연출 생략, 장애물 유닛 투시", [19, 20, 21]),
-        ("상단 버튼", [22, 23, 24, 25, 26]),
-        ("컨트롤러 및 가상패드", [6, 7, 8, 4]),
-        ("배속 및 R2 가속 버튼 동작", [1, 2, 3]),
-    ]
-
-    /// Top-level order of the settings screen: a flat index is a plain row, `-n-1` stands for group n.
-    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 5, 27, 28]
-
-    /// Rows currently on screen (a group's members only while it is unfolded).
-    func settingVisibleRows() -> [SettingRow] {
-        var out: [SettingRow] = []
-        for t in Self.settingTopLevel {
-            if t >= 0 { out.append(.setting(t)); continue }
-            let g = -t - 1
-            out.append(.group(g))
-            if settingsOpenGroups.contains(g) { for m in Self.settingGroups[g].members { out.append(.setting(m)) } }
-        }
-        return out
-    }
-
-    /// Flat setting index of a visible row, nil for a group header.
-    func settingFlatIndex(_ visibleIdx: Int) -> Int? {
-        let rows = settingVisibleRows()
-        guard visibleIdx >= 0, visibleIdx < rows.count, case .setting(let f) = rows[visibleIdx] else { return nil }
-        return f
-    }
-
-    /// Confirm / tap on a visible row: fold or unfold a group, or change a setting.
-    func activateSettingRow(_ visibleIdx: Int) {
-        let rows = settingVisibleRows()
-        guard visibleIdx >= 0, visibleIdx < rows.count else { return }
-        switch rows[visibleIdx] {
-        case .group(let g):
-            eng.playWav("click", false)
-            if settingsOpenGroups.contains(g) { settingsOpenGroups.remove(g) } else { settingsOpenGroups.insert(g) }
-        case .setting(let f):
-            toggleSetting(f)
-        }
-    }
-
-    /// Display order of the three volume rows: 음성 (voice) -> BGM -> 효과음 (SFX). Values are the `which` codes used by
-    /// `volumeLevel` / `setVolumeLevel` (0 = BGM, 1 = SFX, 2 = voice), so only this table and the row texts decide the order.
-    static let volumeRowOrder = [2, 0, 1]
-
-    /// `which` code (0 = BGM, 1 = SFX, 2 = voice) for the three volume rows, nil for every other row.
+    /// 0 = BGM, 1 = SFX, 2 = voice for the three volume rows, nil for every other row.
     static func volumeRow(_ idx: Int) -> Int? {
-        idx >= volumeSettingFirst && idx < volumeSettingFirst + volumeSettingCount ? volumeRowOrder[idx - volumeSettingFirst] : nil
+        idx >= volumeSettingFirst && idx < volumeSettingFirst + volumeSettingCount ? idx - volumeSettingFirst : nil
     }
 
     func volumeLevel(_ which: Int) -> Int {

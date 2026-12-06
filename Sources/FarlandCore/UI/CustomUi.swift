@@ -55,11 +55,6 @@ public final class CustomUi: GameUi {
     var hitBoxes: [HitBox] = []
     var overlay: Overlay = .none
     var focusIdx = 0
-    /// Settings screen: indexes (into `CustomUi.settingGroups`) of the groups that are currently unfolded.
-    var settingsOpenGroups = Set<Int>()
-    /// Settings scrollbar geometry of the last frame (nil when everything fits) and whether it is being dragged.
-    var settingsBar: (x: Float, y: Float, w: Float, h: Float, thumbH: Float, total: Int, perPage: Int)? = nil
-    var draggingSettingsBar = false
     var scrollOffset = 0
     var screenW = 1280
     var screenH = 720
@@ -464,13 +459,6 @@ public final class CustomUi: GameUi {
         lastPtrY = y; dragStartY = y
         pressedId = nil
         pressedHitBox = nil
-        if overlay == .settings, let bar = settingsBar,
-           x >= bar.x - dp(14), x <= bar.x + bar.w + dp(14), y >= bar.y, y <= bar.y + bar.h {
-            draggingSettingsBar = true
-            pointerDragged = true                     // so the release does not click the row underneath
-            scrollSettings(toY: y)
-            return
-        }
         for box in hitBoxes.reversed() where box.contains(x, y) {
             pressedId = box.id
             if box.onPress != nil || box.onRelease != nil {
@@ -485,11 +473,6 @@ public final class CustomUi: GameUi {
     }
 
     public func onPointerMove(_ x: Float, _ y: Float, _ dragging: Bool) {
-        if draggingSettingsBar && pointerDown && dragging {
-            scrollSettings(toY: y)
-            lastPtrX = x; lastPtrY = y
-            return
-        }
         if dragging && pointerDown {
             let dx = x - lastPtrX
             let dy = y - lastPtrY
@@ -551,7 +534,6 @@ public final class CustomUi: GameUi {
     }
 
     public func cancelPointer() {
-        draggingSettingsBar = false
         let held = pressedHitBox
         pointerDown = false
         pointerDragged = false
@@ -681,7 +663,7 @@ public final class CustomUi: GameUi {
                 }
             case .settings:
                 // left / right on a volume row changes it by 10 % (keyboard, controller, virtual pad)
-                if a == .left || a == .right, let flat = settingFlatIndex(focusIdx), let which = Self.volumeRow(flat) {
+                if a == .left || a == .right, let which = Self.volumeRow(focusIdx) {
                     setVolumeLevel(which, GameConfig.stepLevel(volumeLevel(which), a == .right ? 10 : -10))
                     return true
                 }
@@ -727,7 +709,7 @@ public final class CustomUi: GameUi {
         case .bgmPlayer: return bgmTrackCount()
         case .systemMenu: return 12
         case .saveLoad: return 32
-        case .settings: return settingVisibleRows().count
+        case .settings: return 29
         case .cheatMenu: return 10
         case .townMenu: return townMenuSpots.count
         default: return 0
@@ -746,7 +728,7 @@ public final class CustomUi: GameUi {
         case .systemMenu:
             executeSystemMenu(focusIdx)
         case .settings:
-            activateSettingRow(focusIdx)
+            toggleSetting(focusIdx)
         case .cheatMenu:
             executeCheat(focusIdx)
         case .saveLoad:
