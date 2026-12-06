@@ -242,6 +242,18 @@ extension GameEngine {
         ft1EventPaletteDimmed = true
     }
 
+    /// FT.EXE 0x4244D1 / 0x4245B2 water animation mode (1 = flowing water, 2 = waterfall, 0 = none); FT1 only.
+    public func getMapWaterAnimMode() -> Int {
+        guard let m = currentMap, !isFt2() else { return 0 }
+        switch m.mapId {
+        case 1, 6, 9, 81, 89, 95: return 1
+        case 19: return 2
+        default: return 0
+        }
+    }
+
+    public func getMapWaterAnimMs(_ nowMs: Int64) -> Int { Int(max(Int64(0), nowMs) % 64000) }
+
     public func getFt1EventPaletteStep(_ nowMs: Int64) -> Int {
         if ft1EventPaletteDimmed {
             return Int(min(Int64(128), (max(Int64(0), nowMs - ft1EventPaletteStartMs) * Int64(ft1EventPaletteSpeed)) / 16))

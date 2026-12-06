@@ -15,6 +15,21 @@ public final class BmpImage {
     private var ft1EventColors: [UInt32]? = nil
     private var ft1EventPaletteStep: Int = 0
 
+    // FT1 water palette animation (Android 1.0.4): FT.EXE 0x4244D1 (flowing water) / 0x4245B2 (waterfall, map 19).
+    private var waterAnimColors: [UInt32]? = nil
+    private var lastWaterMode = -1
+    private var lastWaterTick = -1
+    private var lastWaterEventStep = -1
+
+    /// FT.EXE 0x453020 5-step table: BMP indices 108..113 <- 116..119.
+    private static let ft1WaterTable: [[Int]] = [
+        [116, 117, 117, 118, 118, 119],
+        [117, 116, 117, 118, 118, 119],
+        [117, 116, 118, 117, 118, 119],
+        [116, 117, 118, 117, 119, 118],
+        [116, 117, 117, 118, 119, 118],
+    ]
+
     private init(width: Int, height: Int, bpp: Int, indices: [UInt8]?, palette: [UInt32], argb: [UInt32], topLeftIndex: Int) {
         self.width = width
         self.height = height
@@ -46,6 +61,46 @@ public final class BmpImage {
     /// Java int division truncates toward zero, same as Swift `/`.
     private static func dimEventChannel(_ v: Int, _ step: Int) -> Int {
         v + ((((v * 60) / 100) - v) * step) / 128
+    }
+
+    /// Event dimming composed with the water palette animation (mode 1 = water flow, 2 = waterfall, 0 = none).
+    private func resolveAnimColors(_ eventStep: Int, _ waterMode: Int, _ waterMs: Int) -> [UInt32]? {
+        guard indices != nil else { return nil }
+        if waterMode <= 0 { return eventColors(eventStep) }
+        let tick = max(0, waterMs / 16)
+        if let w = waterAnimColors, lastWaterMode == waterMode, lastWaterTick == tick, lastWaterEventStep == eventStep { return w }
+        var cols = palette
+        if eventStep > 0 {
+            for i in 32..<min(144, cols.count) {
+                let c = palette[i]
+                let r = BmpImage.dimEventChannel(Int((c >> 16) & 255), eventStep)
+                let g = BmpImage.dimEventChannel(Int((c >> 8) & 255), eventStep)
+                let b = BmpImage.dimEventChannel(Int(c & 255), eventStep)
+                cols[i] = (c & 0xFF00_0000) | UInt32(r << 16) | UInt32(g << 8) | UInt32(b)
+            }
+        }
+        if waterMode == 1 && cols.count >= 120 {
+            let cycle = ((waterMs % 640) + 640) % 640
+            let step = cycle / 128
+            let next = (step + 1) % 5
+            let frac = cycle - step * 128
+            let cur = BmpImage.ft1WaterTable[step], nxt = BmpImage.ft1WaterTable[next]
+            for i in 0..<6 {
+                let c0 = cols[cur[i]], c1 = cols[nxt[i]]
+                let r0 = Int((c0 >> 16) & 255), g0 = Int((c0 >> 8) & 255), b0 = Int(c0 & 255)
+                let r = r0 + ((Int((c1 >> 16) & 255) - r0) * frac) / 128
+                let g = g0 + ((Int((c1 >> 8) & 255) - g0) * frac) / 128
+                let b = b0 + ((Int(c1 & 255) - b0) * frac) / 128
+                cols[108 + i] = 0xFF00_0000 | UInt32(r << 16) | UInt32(g << 8) | UInt32(b)
+            }
+        } else if waterMode == 2 && cols.count >= 122 {
+            let rot = ((waterMs / 50) % 8 + 8) % 8
+            let base = Array(cols[114..<122])
+            for i in 0..<8 { cols[114 + i] = base[(i + rot) & 7] }
+        }
+        waterAnimColors = cols
+        lastWaterMode = waterMode; lastWaterTick = tick; lastWaterEventStep = eventStep
+        return cols
     }
 
     public func getPixel(_ i: Int, _ eventStep: Int) -> UInt32 {
@@ -227,7 +282,8 @@ public final class BmpImage {
     /// alpha 1...255. eventStep: FT1 event palette dimming step (0 = off).
     public func blit(_ dst: inout [UInt32], dstW: Int, dstH: Int,
                      dx: Int, dy: Int, sx: Int, sy: Int, w: Int, h: Int,
-                     keyIndex: Int, flipH: Bool, useTopLeft: Bool, alpha: Int, eventStep: Int = 0) {
+                     keyIndex: Int, flipH: Bool, useTopLeft: Bool, alpha: Int, eventStep: Int = 0,
+                     waterMode: Int = 0, waterMs: Int = 0) {
         if w <= 0 || h <= 0 || alpha <= 0 { return }
         let key = useTopLeft ? topLeftIndex : keyIndex
         let keyColor: UInt32 = (key < 0 || key >= 256) ? 0xFFFF_FFFF : palette[key]  // -1 sentinel, as in Java
@@ -236,7 +292,7 @@ public final class BmpImage {
         let x1 = min(dstW, dx + w)
         let y1 = min(dstH, dy + h)
         if x0 >= x1 || y0 >= y1 { return }
-        let ev = eventColors(eventStep)
+        let ev = resolveAnimColors(eventStep, waterMode, waterMs)
 
         if ev == nil && key < 0 && !flipH && alpha >= 255 {
             let cx0 = max(x0, dx - sx)

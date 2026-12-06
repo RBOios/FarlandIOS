@@ -191,6 +191,13 @@ extension GameEngine {
             playWav("click", false)
 
         case .attackSelect:
+            // Android 1.0.4: tapping the unit's own tile while in direct post-move attack mode opens the action menu.
+            if let me = selectedUnit, cursorX == (plannedPlayerMove?.x ?? me.mapX), cursorY == (plannedPlayerMove?.y ?? me.mapY) {
+                clearHighlights()
+                openSelectedActionMenu()
+                playWav("click", false)
+                return
+            }
             guard let unit = selectedUnit, let target = findUnitAt(cursorX, cursorY), target.isEnemy(),
                   isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
             playHaptic(.confirm)

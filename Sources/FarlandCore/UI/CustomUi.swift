@@ -122,6 +122,7 @@ public final class CustomUi: GameUi {
     // MARK: - GameUi: lifecycle
 
     public var isShopOverlayOpen: Bool { overlay == .shop }
+    public var isNoOverlay: Bool { overlay == .none }
 
     public func hasOverlay() -> Bool {
         overlay != .none || eng.state == .launcher || eng.state == .title || eng.eventVm.isWaitingForYesNo()

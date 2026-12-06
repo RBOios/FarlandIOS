@@ -71,6 +71,14 @@ extension GameEngine {
                 return
             }
         }
+        // Android 1.0.4: confirm/cancel while the EXP bar window is visible only dismisses it and consumes the input
+        // (otherwise the tap would open the status sheet of the enemy that was just hit).
+        if (ui?.isNoOverlay ?? false) && isInBattleState() && isExpWindowVisible(currentNowMs())
+            && (action == .confirm || action == .cancel) {
+            expWindowUntilMs = 0
+            playHaptic(.confirm)
+            return
+        }
         if ui?.onActionDown(action) ?? false { return }
 
         if state == .event {
@@ -238,6 +246,11 @@ extension GameEngine {
             return
         }
         guard state == .battlePlayer, let map = currentMap else { return }
+        if isExpWindowVisible(currentNowMs()) {   // a tap only closes the EXP bar (Android 1.0.4)
+            expWindowUntilMs = 0
+            playHaptic(.confirm)
+            return
+        }
         if battleSub == .waitDir, let u = selectedUnit {
             let p = map.tileToMapPixel(u.mapX, u.mapY)
             let dx = x - (p.x - Int(camX))

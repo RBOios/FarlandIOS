@@ -64,6 +64,9 @@ struct LauncherView: View {
     let onDiagnose: (GameVfs.GameVersion) -> Void
     @State private var showSettings = false
     @State private var showLogs = false
+    @State private var importChoice = false
+    @State private var importVersion: GameVfs.GameVersion = .ft1
+    @State private var showImporter = false
 
     var body: some View {
         GeometryReader { geo in
@@ -85,6 +88,21 @@ struct LauncherView: View {
         .background(LC.rootBg.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { SettingsSheet(host: host, isPresented: $showSettings) }
         .sheet(isPresented: $showLogs) { LogsSheet(isPresented: $showLogs) }
+        .confirmationDialog("이전 세이브 가져오기", isPresented: $importChoice, titleVisibility: .visible) {
+            Button("파랜드 택틱스 1") { importVersion = .ft1; showImporter = true }
+            Button("파랜드 택틱스 2") { importVersion = .ft2; showImporter = true }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("SAVE00.DAT~SAVE29.DAT / .ftstate 파일 또는 SAVE 폴더를 선택하세요. 리마스터와 원본 양쪽에 반영돼요.")
+        }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .folder], allowsMultipleSelection: true) { res in
+            guard case .success(let urls) = res, !urls.isEmpty else { return }
+            let v = importVersion
+            DispatchQueue.global(qos: .userInitiated).async {
+                let r = SaveImporter.importSaves(v, from: urls)
+                DispatchQueue.main.async { host.notice = r.summary }
+            }
+        }
         .alert(item: Binding(get: { host.notice.map(LauncherNotice.init) }, set: { _ in host.notice = nil })) { n in
             Alert(title: Text(n.text), dismissButton: .default(Text("확인")))
         }
@@ -164,6 +182,7 @@ struct LauncherView: View {
                 Button("FT1 데이터 점검") { onDiagnose(.ft1) }.disabled(!host.hasSource(.ft1))
                 Button("FT2 데이터 점검") { onDiagnose(.ft2) }.disabled(!host.hasSource(.ft2))
                 Button("실행 로그 보기") { showLogs = true }
+                Button("이전 세이브 가져오기") { importChoice = true }
             }
             .font(.system(size: 11.5)).foregroundColor(LC.muted)
             Text("Files 앱의 \u{201C}파랜드 택틱스\u{201D} 폴더에 게임 ZIP을 넣어 두면 자동으로 찾아요.")

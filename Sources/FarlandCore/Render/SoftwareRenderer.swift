@@ -16,6 +16,8 @@ public final class SoftwareRenderer {
 
     public var fb = [UInt32](repeating: 0, count: 640 * 480)
     public internal(set) var ft1PaletteStep = 0
+    var mapWaterMode = 0
+    var mapWaterMs = 0
     /// Dash presentation of the current frame (Java field `dash`, set at the top of renderBattlefield).
     var dash: GameEngine.DashPresentation? = nil
     /// Per-tile highlight bits for the current frame: 1 move, 2 action, 4 AoE preview, 8 cursor (Java `highlightMask`).
@@ -233,7 +235,8 @@ public final class SoftwareRenderer {
             if p.bmpIndex >= 0, p.bmpIndex < map.layerBmps.count, let img = map.layerBmps[p.bmpIndex] {
                 img.blit(&fb, dstW: 640, dstH: 480, dx: x + p.offX, dy: y + p.offY, sx: p.srcLeft, sy: p.srcTop,
                          w: p.srcRight - p.srcLeft, h: p.srcBottom - p.srcTop, keyIndex: -1, flipH: false,
-                         useTopLeft: true, alpha: alpha, eventStep: ft1PaletteStep)
+                         useTopLeft: true, alpha: alpha, eventStep: ft1PaletteStep,
+                         waterMode: mapWaterMode, waterMs: mapWaterMs)
             }
         }
     }

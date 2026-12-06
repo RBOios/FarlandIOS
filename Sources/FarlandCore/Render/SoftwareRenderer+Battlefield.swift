@@ -31,6 +31,8 @@ extension SoftwareRenderer {
 
     public func renderBattlefield(_ engine: GameEngine, _ nowMs: Int64) {
         let step = engine.getFt1EventPaletteStep(nowMs)
+        mapWaterMode = engine.getMapWaterAnimMode()
+        mapWaterMs = mapWaterMode > 0 ? engine.getMapWaterAnimMs(nowMs) : 0
         dash = engine.getDashPresentation(nowMs)
         guard let map = engine.currentMap else {
             ft1PaletteStep = step
