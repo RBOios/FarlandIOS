@@ -34,7 +34,7 @@ final class BattleFlowTweaksTests: XCTestCase {
     func testSettingsRowTogglesAutoAttack() {
         let (e, ui, _) = make()
         ui.openSettings()
-        XCTAssertEqual(ui.overlayItemCount(), 29)
+        XCTAssertEqual(ui.overlayItemCount(), 9)             // groups collapsed
         let before = e.config.autoAttackAfterMove
         ui.toggleSetting(28)                       // the new last row
         XCTAssertEqual(e.config.autoAttackAfterMove, !before)
