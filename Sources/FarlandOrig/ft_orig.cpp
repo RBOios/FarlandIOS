@@ -1,6 +1,7 @@
 // C API over Win32Env (replaces Android's jni_bridge.cpp). See include/ft_orig.h for the threading model.
 #include "include/ft_orig.h"
 #include "win32_env.h"
+#include "ft_log.h"
 
 #include <algorithm>
 #include <atomic>
@@ -119,6 +120,7 @@ std::string serialize_dialog_controls(const std::vector<UiDialogControl>& ctrls)
             << ",\"en\":" << (c.enabled ? "true" : "false")
             << ",\"ck\":" << (c.checked ? "true" : "false")
             << ",\"sel\":" << c.selected_index;
+        if (c.has_range) oss << ",\"rmin\":" << c.range_min << ",\"rmax\":" << c.range_max;
         if (is_cp949) oss << ",\"hex\":\"" << hex_encode(c.text_utf8.substr(1)) << "\"";
         else oss << ",\"txt\":\"" << json_esc(c.text_utf8) << "\"";
         if (!c.list_items_utf8.empty()) {
@@ -243,10 +245,12 @@ void setup_callbacks(Win32Env& emu) {
         sync_present_fb(emu);
         FtOrigCallbacks cb = current_callbacks();
         if (!cb.message_box) return 1;
+        log_line(LOG_INFO, "modal", "메시지 박스 열림 flags=0x%X 제목='%.80s' 내용='%.200s'", flags, title.c_str(), text.c_str());
         g_in_modal.store(true);
         int res = cb.message_box(cb.user, reinterpret_cast<const uint8_t*>(title.data()), int(title.size()),
                                  reinterpret_cast<const uint8_t*>(text.data()), int(text.size()), int(flags));
         g_in_modal.store(false);
+        log_line(LOG_INFO, "modal", "메시지 박스 결과=%d", res);
         return res;
     };
 
@@ -254,12 +258,14 @@ void setup_callbacks(Win32Env& emu) {
         sync_present_fb(emu);
         FtOrigCallbacks cb = current_callbacks();
         if (!cb.popup_menu) return 0;
+        log_line(LOG_INFO, "modal", "팝업 메뉴 열림 항목=%zu 위치=(%d,%d)", items.size(), x, y);
         g_in_modal.store(true);
         std::ostringstream oss;
         serialize_menu_items(oss, items);
         std::string json = oss.str();
         int res = cb.popup_menu(cb.user, json.c_str(), x, y);
         g_in_modal.store(false);
+        log_line(LOG_INFO, "modal", "팝업 메뉴 선택=%d", res);
         return uint32_t(res);
     };
 
@@ -278,6 +284,8 @@ void setup_callbacks(Win32Env& emu) {
         std::vector<char> text(4096, 0);
         cb.dialog_step(cb.user, int(hwnd), int(dlg_id), reinterpret_cast<const uint8_t*>(title.data()), int(title.size()),
                        cjson.c_str(), out, text.data(), int(text.size()));
+        if (out[0] != 0) log_line(LOG_INFO, "modal", "대화상자 dlg=%u hwnd=0x%X 제목='%.60s' 동작 type=%d ctrl=%d index=%d",
+                                  unsigned(dlg_id), unsigned(hwnd), title.c_str(), out[0], out[1], out[2]);
         act.type = out[0];
         act.ctrl_id = uint16_t(out[1]);
         act.index = out[2];
@@ -323,9 +331,13 @@ void ft_orig_set_callbacks(const FtOrigCallbacks* cb) {
     }
 }
 
+void ft_orig_log_set_path(const char* path) { log_set_path(path); }
+
 int ft_orig_load_game(const char* game_root, const char* save_root, int ft2, int voice, int hard_or_newdata, int debug_mode,
                       char* err, int err_cap) {
     g_closing.store(false, std::memory_order_relaxed);
+    log_line(LOG_INFO, "load", "원본 게임 로드 시작: game_root=%s save_root=%s game=%s voice=%d hard_or_newdata=%d debug=%d",
+             game_root ? game_root : "(null)", save_root ? save_root : "(null)", ft2 ? "FT2" : "FT1", voice, hard_or_newdata, debug_mode);
     std::lock_guard<std::mutex> lk(g_emu_mutex);
     {
         std::lock_guard<std::mutex> ilk(g_input_mutex);
@@ -337,9 +349,11 @@ int ft_orig_load_game(const char* game_root, const char* save_root, int ft2, int
     if (!g_emu->load_game(game_root ? game_root : "", save_root ? save_root : "", ft2 != 0, voice != 0, hard_or_newdata != 0,
                           debug_mode != 0, msg)) {
         g_emu.reset();
+        log_line(LOG_ERROR, "load", "원본 게임 로드 실패: %s", msg.empty() ? "load_game failed" : msg.c_str());
         copy_cstr(err, err_cap, msg.empty() ? "load_game failed" : msg);
         return 0;
     }
+    log_line(LOG_INFO, "load", "원본 게임 로드 성공 (이미지 베이스=0x%08X)", g_emu->pe.image_base);
     sync_present_fb(*g_emu);
     copy_cstr(err, err_cap, "");
     return 1;
@@ -348,6 +362,15 @@ int ft_orig_load_game(const char* game_root, const char* save_root, int ft2, int
 void ft_orig_close_game(void) {
     g_closing.store(true, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(g_emu_mutex);
+    if (g_emu) {
+        log_line(LOG_INFO, "load", "원본 게임 종료: frames=%llu api_calls=%llu faulted=%d halted=%d",
+                 (unsigned long long)g_emu->frame_no, (unsigned long long)g_emu->api_total, g_emu->cpu.faulted ? 1 : 0, g_emu->cpu.halted ? 1 : 0);
+        if (!g_emu->missing_apis.empty()) {
+            std::string m;
+            for (const auto& a : g_emu->missing_apis) m += " " + a;
+            log_line(LOG_WARN, "load", "이번 실행에서 미구현이라 0을 돌려준 API:%s", m.c_str());
+        }
+    }
     g_emu.reset();
     g_closing.store(false, std::memory_order_relaxed);
     std::lock_guard<std::mutex> flk(g_fb_mutex);
@@ -360,7 +383,10 @@ int ft_orig_step_frame(double dt_ms, float speed_mult) {
     if (!g_emu) return 0;
     drain_pending_inputs(*g_emu);
     g_emu->speed_multiplier = speed_mult;
+    auto t0 = std::chrono::steady_clock::now();
     bool alive = g_emu->step_frame(dt_ms, 3500000ULL);
+    double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (took > 400.0) log_limited("slow", "frame", 20, LOG_WARN, "느린 프레임 " + std::to_string(int(took)) + "ms (EIP=" + std::to_string(g_emu->cpu.eip) + ")");
     sync_present_fb(*g_emu);
     return alive ? 1 : 0;
 }
@@ -403,6 +429,7 @@ void ft_orig_tile_step(int dx, int dy) {
 }
 
 void ft_orig_menu_command(int cmd_id) {
+    log_line(LOG_DEBUG, "input", "메뉴 명령 id=%d", cmd_id);
     std::lock_guard<std::mutex> lk(g_input_mutex);
     g_pending_inputs.push_back(PendingInput{7, cmd_id, 0, 0, 0});
 }
@@ -437,7 +464,9 @@ int ft_orig_save_state(const char* path) {
     if (g_in_modal.load() || !path) return 0;
     std::lock_guard<std::mutex> lk(g_emu_mutex);
     if (!g_emu) return 0;
-    return g_emu->save_state(path) ? 1 : 0;
+    bool sok = g_emu->save_state(path);
+    log_line(sok ? LOG_INFO : LOG_ERROR, "state", "세이브스테이트 저장 %s -> %s", path ? path : "(null)", sok ? "성공" : "실패");
+    return sok ? 1 : 0;
 }
 
 int ft_orig_load_state(const char* path) {
@@ -445,6 +474,7 @@ int ft_orig_load_state(const char* path) {
     std::lock_guard<std::mutex> lk(g_emu_mutex);
     if (!g_emu) return 0;
     bool ok = g_emu->load_state(path);
+    log_line(ok ? LOG_INFO : LOG_ERROR, "state", "세이브스테이트 불러오기 %s -> %s", path, ok ? "성공" : "실패");
     if (ok) {
         g_emu->pending_jump_unacted_frames = 0;
         g_emu->pending_menu_cmd = 0;
@@ -461,6 +491,7 @@ void ft_orig_set_cheats(int god, int one_hit_kill, int infinite_actions, int exp
 }
 
 void ft_orig_cheat_action(int action) {
+    log_line(LOG_INFO, "cheat", "치트 동작 요청 action=%d", action);
     std::lock_guard<std::mutex> lk(g_input_mutex);
     g_pending_inputs.push_back(PendingInput{6, action, 0, 0, 0});
 }

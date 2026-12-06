@@ -170,24 +170,62 @@ static bool is_hover_tile_cursor_blit(const DDrawSurface& src, const DDrawSurfac
            sx0 == 64 && sy0 == 32 && sw == 64 && sh == 32;
 }
 
-static uint32_t create_surface_com(Win32Env& env, int w, int h, uint32_t caps, bool is_primary, bool is_back) {
-    int pitch = (w + 3) & ~3;
-    uint32_t pix_va = env.guest_alloc(uint32_t(pitch * h), true);
+static uint32_t create_surface_com(Win32Env& env, int w, int h, uint32_t caps, bool is_primary, bool is_back);
+
+static uint32_t ensure_ddsurface_vtbl(Win32Env& env) {
+    if (env.ddsurface_vtbl_va) return env.ddsurface_vtbl_va;
 
     std::vector<std::function<void(X86Cpu&)>> vt(36);
     for (int i = 0; i < 36; ++i) {
-        vt[i] = [](X86Cpu& c) { c.ret_stdcall(DD_OK, 1); };
+        // Methods without a real implementation: logged once so a missing feature is visible in the log.
+        vt[i] = [i](X86Cpu& c) {
+            log_limited("com", "DDSurface.vt" + std::to_string(i), 2, LOG_WARN,
+                        "미구현 DirectDrawSurface 메서드 vtable[" + std::to_string(i) + "] 호출 this=" + std::to_string(c.arg(0)) + " (DD_OK 반환)");
+            c.ret_stdcall(DD_OK, 1);
+        };
     }
     // 0: QueryInterface(this, riid, ppv)
-    vt[0] = [](X86Cpu& c) {
+    vt[0] = [&env](X86Cpu& c) {
         uint32_t self = c.arg(0), ppv = c.arg(2);
+        auto it = env.dd_surfaces.find(self);
+        if (it != env.dd_surfaces.end()) it->second.ref_count++;
         if (ppv) c.write32(ppv, self);
         c.ret_stdcall(DD_OK, 3);
     };
     // 1: AddRef(this)
-    vt[1] = [](X86Cpu& c) { c.ret_stdcall(2, 1); };
-    // 2: Release(this)
-    vt[2] = [](X86Cpu& c) { c.ret_stdcall(0, 1); };
+    vt[1] = [&env](X86Cpu& c) {
+        uint32_t self = c.arg(0);
+        uint32_t rc = 2;
+        auto it = env.dd_surfaces.find(self);
+        if (it != env.dd_surfaces.end()) rc = uint32_t(++it->second.ref_count);
+        c.ret_stdcall(rc, 1);
+    };
+    // 2: Release(this) — frees pixel RAM & recycles COM pointer so long sessions never exhaust stubs/COM/heap!
+    vt[2] = [&env](X86Cpu& c) {
+        uint32_t self = c.arg(0);
+        auto it = env.dd_surfaces.find(self);
+        if (it != env.dd_surfaces.end()) {
+            int32_t rc = --it->second.ref_count;
+            if (rc > 0) {
+                c.ret_stdcall(uint32_t(rc), 1);
+                return;
+            }
+            if (!it->second.is_primary && !it->second.is_backbuffer) {
+                if (it->second.active_dc) {
+                    env.gdi_dcs.erase(it->second.active_dc);
+                }
+                if (it->second.pixels_va) {
+                    env.guest_free(it->second.pixels_va);
+                }
+                env.dd_surfaces.erase(it);
+                env.free_dds_ptrs.push_back(self);
+            } else {
+                // Keep primary/backbuffer alive if guest releases a duplicate handle
+                it->second.ref_count = 1;
+            }
+        }
+        c.ret_stdcall(0, 1);
+    };
     // 3: AddAttachedSurface(this, surf)
     vt[3] = [&env](X86Cpu& c) {
         auto it = env.dd_surfaces.find(c.arg(0));
@@ -273,7 +311,11 @@ static uint32_t create_surface_com(Win32Env& env, int w, int h, uint32_t caps, b
             if (x1 + ox > src.width) x1 = src.width - ox;
             if (y1 + oy > src.height) y1 = src.height - oy;
             if (x1 > x0 && y1 > y0) {
-                for (int y = y0; y < y1; ++y) {
+                bool rev_y = (src_ptr == dst_ptr && oy < 0);
+                int y_start = rev_y ? (y1 - 1) : y0;
+                int y_end   = rev_y ? (y0 - 1) : y1;
+                int y_step  = rev_y ? -1 : 1;
+                for (int y = y_start; y != y_end; y += y_step) {
                     uint8_t* drow = dbase + y * dst.pitch + x0;
                     const uint8_t* srow = sbase + (y + oy) * src.pitch + (x0 + ox);
                     int len = x1 - x0;
@@ -530,9 +572,29 @@ static uint32_t create_surface_com(Win32Env& env, int w, int h, uint32_t caps, b
         c.ret_stdcall(DD_OK, 2);
     };
 
-    uint32_t ptr = env.alloc_com_object(vt);
+    // Allocate shared IDirectDrawSurface vtable & 36 stubs ONCE!
+    uint32_t proto = env.alloc_com_object(vt);
+    env.ddsurface_vtbl_va = env.cpu.read32(proto);
+    return env.ddsurface_vtbl_va;
+}
+
+static uint32_t create_surface_com(Win32Env& env, int w, int h, uint32_t caps, bool is_primary, bool is_back) {
+    int pitch = (w + 3) & ~3;
+    uint32_t pix_va = env.guest_alloc(uint32_t(pitch * h), true);
+    uint32_t vtbl_va = ensure_ddsurface_vtbl(env);
+    uint32_t ptr = 0;
+    if (!env.free_dds_ptrs.empty()) {
+        ptr = env.free_dds_ptrs.back();
+        env.free_dds_ptrs.pop_back();
+    } else {
+        ptr = env.next_com_addr;
+        env.next_com_addr += 16u;
+    }
+    env.cpu.write32(ptr, vtbl_va);
+
     DDrawSurface s;
     s.com_ptr = ptr;
+    s.ref_count = 1;
     s.width = w;
     s.height = h;
     s.pitch = pitch;
@@ -546,11 +608,39 @@ static uint32_t create_surface_com(Win32Env& env, int w, int h, uint32_t caps, b
     return ptr;
 }
 
-static uint32_t create_palette_com(Win32Env& env, uint32_t init_entries_va) {
+static uint32_t ensure_ddpalette_vtbl(Win32Env& env) {
+    if (env.ddpalette_vtbl_va) return env.ddpalette_vtbl_va;
+
     std::vector<std::function<void(X86Cpu&)>> vt(7);
-    vt[0] = [](X86Cpu& c) { if (c.arg(2)) c.write32(c.arg(2), c.arg(0)); c.ret_stdcall(DD_OK, 3); };
-    vt[1] = [](X86Cpu& c) { c.ret_stdcall(2, 1); };
-    vt[2] = [](X86Cpu& c) { c.ret_stdcall(0, 1); };
+    vt[0] = [&env](X86Cpu& c) {
+        auto it = env.dd_palettes.find(c.arg(0));
+        if (it != env.dd_palettes.end()) it->second.ref_count++;
+        if (c.arg(2)) c.write32(c.arg(2), c.arg(0));
+        c.ret_stdcall(DD_OK, 3);
+    };
+    vt[1] = [&env](X86Cpu& c) {
+        uint32_t rc = 2;
+        auto it = env.dd_palettes.find(c.arg(0));
+        if (it != env.dd_palettes.end()) rc = uint32_t(++it->second.ref_count);
+        c.ret_stdcall(rc, 1);
+    };
+    vt[2] = [&env](X86Cpu& c) {
+        uint32_t self = c.arg(0);
+        auto it = env.dd_palettes.find(self);
+        if (it != env.dd_palettes.end()) {
+            int32_t rc = --it->second.ref_count;
+            if (rc > 0) { c.ret_stdcall(uint32_t(rc), 1); return; }
+            bool attached_primary = (env.primary_surface_ptr && env.dd_surfaces.count(env.primary_surface_ptr) &&
+                                     env.dd_surfaces[env.primary_surface_ptr].palette_ptr == self);
+            if (!attached_primary) {
+                env.dd_palettes.erase(it);
+                env.free_ddp_ptrs.push_back(self);
+            } else {
+                it->second.ref_count = 1;
+            }
+        }
+        c.ret_stdcall(0, 1);
+    };
     vt[3] = [](X86Cpu& c) { if (c.arg(1)) c.write32(c.arg(1), 0x04u); c.ret_stdcall(DD_OK, 2); }; // DDPCAPS_8BIT
     // 4: GetEntries(this, dwFlags, dwBase, dwNumEntries, lpEntries)
     vt[4] = [&env](X86Cpu& c) {
@@ -589,9 +679,26 @@ static uint32_t create_palette_com(Win32Env& env, uint32_t init_entries_va) {
         c.ret_stdcall(DD_OK, 5);
     };
 
-    uint32_t ptr = env.alloc_com_object(vt);
+    uint32_t proto = env.alloc_com_object(vt);
+    env.ddpalette_vtbl_va = env.cpu.read32(proto);
+    return env.ddpalette_vtbl_va;
+}
+
+static uint32_t create_palette_com(Win32Env& env, uint32_t init_entries_va) {
+    uint32_t vtbl_va = ensure_ddpalette_vtbl(env);
+    uint32_t ptr = 0;
+    if (!env.free_ddp_ptrs.empty()) {
+        ptr = env.free_ddp_ptrs.back();
+        env.free_ddp_ptrs.pop_back();
+    } else {
+        ptr = env.next_com_addr;
+        env.next_com_addr += 16u;
+    }
+    env.cpu.write32(ptr, vtbl_va);
+
     DDrawPalette pal;
     pal.com_ptr = ptr;
+    pal.ref_count = 1;
     env.init_default_palette(pal);
     if (init_entries_va) {
         for (int i = 0; i < 256; ++i) {
@@ -610,12 +717,34 @@ static uint32_t create_palette_com(Win32Env& env, uint32_t init_entries_va) {
     return ptr;
 }
 
-static uint32_t create_clipper_com(Win32Env& env) {
+static uint32_t ensure_ddclipper_vtbl(Win32Env& env) {
+    if (env.ddclipper_vtbl_va) return env.ddclipper_vtbl_va;
+
     std::vector<std::function<void(X86Cpu&)>> vt(9);
     for (int i = 0; i < 9; ++i) vt[i] = [](X86Cpu& c) { c.ret_stdcall(DD_OK, 1); };
-    vt[0] = [](X86Cpu& c) { if (c.arg(2)) c.write32(c.arg(2), c.arg(0)); c.ret_stdcall(DD_OK, 3); };
-    vt[1] = [](X86Cpu& c) { c.ret_stdcall(2, 1); };
-    vt[2] = [](X86Cpu& c) { c.ret_stdcall(0, 1); };
+    vt[0] = [&env](X86Cpu& c) {
+        auto it = env.dd_clippers.find(c.arg(0));
+        if (it != env.dd_clippers.end()) it->second.ref_count++;
+        if (c.arg(2)) c.write32(c.arg(2), c.arg(0));
+        c.ret_stdcall(DD_OK, 3);
+    };
+    vt[1] = [&env](X86Cpu& c) {
+        uint32_t rc = 2;
+        auto it = env.dd_clippers.find(c.arg(0));
+        if (it != env.dd_clippers.end()) rc = uint32_t(++it->second.ref_count);
+        c.ret_stdcall(rc, 1);
+    };
+    vt[2] = [&env](X86Cpu& c) {
+        uint32_t self = c.arg(0);
+        auto it = env.dd_clippers.find(self);
+        if (it != env.dd_clippers.end()) {
+            int32_t rc = --it->second.ref_count;
+            if (rc > 0) { c.ret_stdcall(uint32_t(rc), 1); return; }
+            env.dd_clippers.erase(it);
+            env.free_ddc_ptrs.push_back(self);
+        }
+        c.ret_stdcall(0, 1);
+    };
     vt[4] = [&env](X86Cpu& c) {
         auto it = env.dd_clippers.find(c.arg(0));
         if (it != env.dd_clippers.end() && c.arg(1)) c.write32(c.arg(1), it->second.hwnd);
@@ -626,16 +755,37 @@ static uint32_t create_clipper_com(Win32Env& env) {
         if (it != env.dd_clippers.end()) it->second.hwnd = c.arg(2);
         c.ret_stdcall(DD_OK, 3);
     };
-    uint32_t ptr = env.alloc_com_object(vt);
+
+    uint32_t proto = env.alloc_com_object(vt);
+    env.ddclipper_vtbl_va = env.cpu.read32(proto);
+    return env.ddclipper_vtbl_va;
+}
+
+static uint32_t create_clipper_com(Win32Env& env) {
+    uint32_t vtbl_va = ensure_ddclipper_vtbl(env);
+    uint32_t ptr = 0;
+    if (!env.free_ddc_ptrs.empty()) {
+        ptr = env.free_ddc_ptrs.back();
+        env.free_ddc_ptrs.pop_back();
+    } else {
+        ptr = env.next_com_addr;
+        env.next_com_addr += 16u;
+    }
+    env.cpu.write32(ptr, vtbl_va);
+
     DDrawClipper cl;
     cl.com_ptr = ptr;
+    cl.ref_count = 1;
     env.dd_clippers[ptr] = cl;
     return ptr;
 }
 
 void Win32Env::create_ddraw_object(uint32_t out_pp_va) {
     std::vector<std::function<void(X86Cpu&)>> vt(23);
-    for (int i = 0; i < 23; ++i) vt[i] = [](X86Cpu& c) { c.ret_stdcall(DD_OK, 1); };
+    for (int i = 0; i < 23; ++i) vt[i] = [i](X86Cpu& c) {
+        log_limited("com", "DirectDraw.vt" + std::to_string(i), 2, LOG_WARN, "미구현 DirectDraw 메서드 vtable[" + std::to_string(i) + "] 호출 (DD_OK 반환)");
+        c.ret_stdcall(DD_OK, 1);
+    };
     vt[0] = [](X86Cpu& c) { if (c.arg(2)) c.write32(c.arg(2), c.arg(0)); c.ret_stdcall(DD_OK, 3); };
     vt[1] = [](X86Cpu& c) { c.ret_stdcall(2, 1); };
     vt[2] = [](X86Cpu& c) { c.ret_stdcall(0, 1); };
@@ -649,6 +799,7 @@ void Win32Env::create_ddraw_object(uint32_t out_pp_va) {
     // 5: CreatePalette(this, dwFlags, lpColorTable, lplpDDPalette, pUnkOuter)
     vt[5] = [this](X86Cpu& c) {
         uint32_t pal = create_palette_com(*this, c.arg(2));
+        log_line(LOG_DEBUG, "ddraw", "CreatePalette -> 0x%08X (palettes=%zu)", pal, dd_palettes.size());
         if (c.arg(3)) c.write32(c.arg(3), pal);
         c.ret_stdcall(DD_OK, 5);
     };
@@ -669,6 +820,7 @@ void Win32Env::create_ddraw_object(uint32_t out_pp_va) {
             dd_surfaces[surf].attached_back = back;
         }
         if (out_pp) c.write32(out_pp, surf);
+        log_line(LOG_DEBUG, "ddraw", "CreateSurface %dx%d caps=0x%X primary=%d -> 0x%08X (surfaces=%zu)", w, h, caps, is_prim ? 1 : 0, surf, dd_surfaces.size());
         c.ret_stdcall(DD_OK, 4);
     };
     // 10: FlipToGDISurface(this)
@@ -700,16 +852,24 @@ void Win32Env::create_ddraw_object(uint32_t out_pp_va) {
     // 20: SetCooperativeLevel(this, hWnd, dwFlags)
     vt[20] = [](X86Cpu& c) { c.ret_stdcall(DD_OK, 3); };
     // 21: SetDisplayMode(this, w, h, bpp)
-    vt[21] = [](X86Cpu& c) { c.ret_stdcall(DD_OK, 4); };
+    vt[21] = [](X86Cpu& c) {
+        log_line(LOG_INFO, "ddraw", "SetDisplayMode %ux%u bpp=%u", c.arg(1), c.arg(2), c.arg(3));
+        c.ret_stdcall(DD_OK, 4);
+    };
     // 22: WaitForVerticalBlank(this, dwFlags, hEvent)
     vt[22] = [](X86Cpu& c) { c.ret_stdcall(DD_OK, 3); };
 
     ddraw_obj_ptr = alloc_com_object(vt);
+    // Pre-allocate all shared DirectDraw COM vtables at deterministic addresses right at startup!
+    ensure_ddsurface_vtbl(*this);
+    ensure_ddpalette_vtbl(*this);
+    ensure_ddclipper_vtbl(*this);
     if (out_pp_va) cpu.write32(out_pp_va, ddraw_obj_ptr);
 }
 
 bool Win32Env::dispatch_ddraw_api(const ImportEntry& ie) {
     if (ie.name == "DirectDrawCreate") {
+        log_line(LOG_INFO, "ddraw", "DirectDrawCreate");
         uint32_t out_pp = cpu.arg(1);
         create_ddraw_object(out_pp);
         cpu.ret_stdcall(DD_OK, 3);

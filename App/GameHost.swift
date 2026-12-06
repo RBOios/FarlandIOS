@@ -25,7 +25,16 @@ final class GameHost: ObservableObject {
     /// Running original-binary session (◆ 원본 시작), nil while the launcher / remaster is shown.
     @Published var orig: OrigRunner? = nil
 
+    static var appVersion: String {
+        let d = Bundle.main.infoDictionary
+        return "\(d?["CFBundleShortVersionString"] as? String ?? "?") (\(d?["CFBundleVersion"] as? String ?? "?"))"
+    }
+
+    /// Documents/logs (Files app -> On My iPhone -> FarlandTactics -> logs). One file per game start.
+    static var logsDirectory: URL { IosPlatform.documentsDir.appendingPathComponent("logs", isDirectory: true) }
+
     init() {
+        FtLog.shared.configure(directory: GameHost.logsDirectory)
         engine = GameEngine(platform: platform, restoreSources: true)
         ui = CustomUi(engine)
         engine.ui = ui
@@ -59,7 +68,10 @@ final class GameHost: ObservableObject {
         let launcher = engine.state == .launcher
         if launcher != isLauncher {
             isLauncher = launcher
-            if launcher { settings = LauncherSettings.load(platform) }   // the in-game settings may have changed since
+            if launcher {
+                settings = LauncherSettings.load(platform)   // the in-game settings may have changed since
+                if orig == nil && FtLog.shared.isActive { FtLog.shared.endSession("런처로 돌아감") }
+            }
         }
         if engine.ft1SourceInfo != ft1Info { ft1Info = engine.ft1SourceInfo }
         if engine.ft2SourceInfo != ft2Info { ft2Info = engine.ft2SourceInfo }
@@ -78,7 +90,18 @@ final class GameHost: ObservableObject {
     func start(_ version: GameVfs.GameVersion) {
         settings.save(platform)
         engine.config.load(platform)
+        let tag = version == .ft1 ? "ft1" : "ft2"
+        var header = FtLog.deviceHeader(appVersion: GameHost.appVersion)
+        header.append("모드: 리마스터 (\(tag.uppercased()))")
+        header.append("데이터 정보: \(version == .ft1 ? ft1Info : ft2Info)")
+        header.append("데이터 경로 설정: \(platform.getPreference(version == .ft1 ? "ft1_path" : "ft2_path", ""))")
+        header.append("공통 설정: \(settings)")
+        FtLog.shared.beginSession(name: "remaster-\(tag)", header: header)
+        FtLog.shared.snapshot = { [weak self] in self?.engine.logSnapshot() ?? "(엔진 없음)" }
+        FtLog.shared.startWatching(label: "remaster-\(tag)")
         if !engine.launchGame(version) {
+            FtLog.shared.e("game", "launchGame 실패")
+            FtLog.shared.endSession("시작 실패")
             notice = "게임을 시작하지 못했어요. 데이터 폴더 또는 ZIP을 다시 선택해 주세요."
         }
         syncState()
@@ -93,8 +116,16 @@ final class GameHost: ObservableObject {
         }
         settings.save(platform)
         engine.config.load(platform)
+        let tag = version == .ft1 ? "ft1" : "ft2"
+        var header = FtLog.deviceHeader(appVersion: GameHost.appVersion)
+        header.append("모드: 원본 실행 (\(tag.uppercased()))")
+        header.append("데이터 경로 설정: \(path)")
+        header.append("공통 설정: \(settings)")
+        FtLog.shared.beginSession(name: "orig-\(tag)", header: header)
         let runner = OrigRunner(version: version, sourcePath: path, settings: settings)
+        runner.logPath = FtLog.shared.currentURL?.path
         runner.onFinished = { [weak self] in
+            FtLog.shared.endSession("원본 실행 종료")
             self?.orig = nil
             self?.syncState()
         }

@@ -272,6 +272,8 @@ public final class GameEngine {
     public var stageCardTitle = ""
     public var stageCardUntilMs: Int64 = 0
     public var state: MasterState = .launcher
+    var ftLastLoggedState: MasterState? = nil
+    var ftLastLoggedSub: BattleSub? = nil
     var stateAfterStory: MasterState = .title
     var stickCamDx: Float = 0
     var stickCamDy: Float = 0

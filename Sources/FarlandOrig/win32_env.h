@@ -2,6 +2,7 @@
 #include "pe_loader.h"
 #include "vfs.h"
 #include "x86_cpu.h"
+#include "ft_log.h"
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -34,12 +35,14 @@ struct OpenFile {
 // ---- DirectDraw HLE Structures ----
 struct DDrawPalette {
     uint32_t com_ptr = 0;
+    int32_t ref_count = 1;
     uint32_t entries[256] = {0}; // 0xAARRGGBB (alpha=0xFF)
     uint8_t raw_pe[256 * 4] = {0}; // PALETTEENTRY (r,g,b,flags)
 };
 
 struct DDrawSurface {
     uint32_t com_ptr = 0;
+    int32_t ref_count = 1;
     int width = 0;
     int height = 0;
     int pitch = 0;
@@ -59,6 +62,7 @@ struct DDrawSurface {
 
 struct DDrawClipper {
     uint32_t com_ptr = 0;
+    int32_t ref_count = 1;
     uint32_t hwnd = 0;
 };
 
@@ -77,6 +81,7 @@ struct DSoundBuffer {
     bool looping = false;
     bool is_primary = false;
     bool owns_data = true;
+    bool is_voice = false;
     int host_sound_id = 0;
 };
 
@@ -146,6 +151,12 @@ struct WinWindow {
     std::vector<bool> list_items_utf8;
     std::vector<uint32_t> list_item_data;
     int list_cur_sel = -1;
+    // UpDown / numeric spinner metadata (COMCTL32!ORD:16 CreateUpDownControl)
+    bool has_updown = false;
+    uint32_t ud_buddy = 0;
+    int32_t ud_min = 0;
+    int32_t ud_max = 99;
+    int32_t ud_pos = 1;
 };
 
 struct WinMenu {
@@ -182,6 +193,9 @@ struct UiDialogControl {
     bool enabled = true;
     bool checked = false;
     int selected_index = -1;
+    bool has_range = false;
+    int range_min = 0;
+    int range_max = 0;
     std::vector<std::string> list_items_utf8;
 };
 
@@ -200,7 +214,7 @@ struct HostCallbacks {
     std::function<void(const uint8_t* cp949, size_t len, int font_px, bool bold,
                        int& out_w, int& out_h, std::vector<uint8_t>* out_alpha)> rasterize_text;
 
-    // Audio callbacks
+    // Audio callbacks (vol_pct: 0..100; bit 16 (0x10000) set when clip is dialogue voice!)
     std::function<void(int sound_id, const uint8_t* pcm, size_t len, int rate, int ch, int bits, bool loop, int vol_pct)> on_play_pcm;
     std::function<void(int sound_id)> on_stop_pcm;
     std::function<void(const std::string& rel_path, bool loop)> on_bgm_play;
@@ -313,7 +327,13 @@ public:
     uint32_t primary_surface_ptr = 0;
     uint32_t ddraw_obj_ptr = 0;
     uint32_t dsound_obj_ptr = 0;
+    uint32_t ddsurface_vtbl_va = 0;
+    uint32_t ddpalette_vtbl_va = 0;
+    uint32_t ddclipper_vtbl_va = 0;
     uint32_t dsbuffer_vtbl_va = 0;
+    std::vector<uint32_t> free_dds_ptrs;
+    std::vector<uint32_t> free_ddp_ptrs;
+    std::vector<uint32_t> free_ddc_ptrs;
     std::vector<uint32_t> free_dsb_ptrs;
     uint32_t cmdline_va = 0;
     uint32_t env_va = 0;
@@ -342,6 +362,9 @@ public:
     std::vector<std::string> inmm_tracks;
     int current_bgm_track = -1;
     int bgm_volume_pct = 100;
+    // Last opened MMIO/file path hint for classifying dialogue voice buffers vs SFX
+    std::string last_audio_path_low;
+    int active_voice_sound_id = 0;
     bool bgm_playing = false;
 
     std::deque<WinMsg> msg_queue;
@@ -350,6 +373,20 @@ public:
     // Debug / telemetry
     std::unordered_map<std::string, uint64_t> api_counts;
     std::vector<std::string> missing_apis;
+
+    // Diagnostics (written to the session log file, see ft_log.h)
+    uint64_t frame_no = 0;
+    uint64_t api_total = 0;
+    uint32_t stub_ring[48] = {0};
+    uint32_t stub_ring_pos = 0;
+    int spin_frames = 0;
+    bool fault_reported = false;
+    double hb_wall_last = 0;
+    uint64_t hb_frames0 = 0, hb_insn0 = 0, hb_api0 = 0, hb_present0 = 0;
+    int hb_stale_present = 0;
+    int spin_report_count = 0;
+    std::string describe_stub(uint32_t stub_addr);
+    void log_report(const char* why);
 
     // ---- Core Lifecycle ----
     bool load_game(const std::string& game_root, const std::string& save_root,

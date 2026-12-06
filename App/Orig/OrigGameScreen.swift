@@ -170,6 +170,7 @@ struct OrigGameScreen: View {
     @ObservedObject var runner: OrigRunner
     @State private var page = 0     // 0 main, 1 slots, 2 cheats, 3 settings
     @State private var slotSave = true
+    @State private var shareLog: ShareItems?
 
     var body: some View {
         ZStack {
@@ -185,6 +186,11 @@ struct OrigGameScreen: View {
                 VStack(spacing: 16) {
                     Text("◆ 실행 중단").font(.title3.bold()).foregroundColor(.orange)
                     Text(msg).font(.footnote).foregroundColor(.white).multilineTextAlignment(.center).padding(.horizontal, 30)
+                    if let url = FtLog.shared.currentURL {
+                        Button("로그 공유") { shareLog = ShareItems(items: [url]) }
+                            .padding(.horizontal, 28).padding(.vertical, 10)
+                            .background(Color.gray.opacity(0.55)).foregroundColor(.white).cornerRadius(10)
+                    }
                     Button("런처로") { runner.finishToLauncher() }
                         .padding(.horizontal, 28).padding(.vertical, 10)
                         .background(Color.blue).foregroundColor(.white).cornerRadius(10)
@@ -205,6 +211,7 @@ struct OrigGameScreen: View {
                 if let m = runner.messageBox { OrigMessageBoxView(runner: runner, box: m) }
             }
         }
+        .sheet(item: $shareLog) { ShareSheet(items: $0.items) }
         .onAppear {
             bgmOn = runner.settings.bgmEnabled; sfxOn = runner.settings.sfxEnabled; bgmVol = Double(runner.settings.bgmVolumePct)
             runner.start()
@@ -526,7 +533,18 @@ struct OrigDialogView: View {
             }
             .padding(4).overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.4)))
         case "EDIT":
-            TextField(clean(c.text), text: $editText).textFieldStyle(.roundedBorder)
+            if let lo = c.rangeMin, let hi = c.rangeMax, hi > lo {
+                // Quantity box with an UpDown buddy: +/- steps send the new text to the guest (EN_CHANGE).
+                let cur = Int(clean(c.text).trimmingCharacters(in: .whitespaces)) ?? lo
+                HStack {
+                    Text("수량 \(cur)").font(.subheadline)
+                    Spacer()
+                    Stepper("", value: Binding(get: { cur }, set: { send(type: 5, ctrl: c.ctrlId, text: String(max(lo, min(hi, $0)))) }),
+                            in: lo...hi).labelsHidden()
+                }
+            } else {
+                TextField(clean(c.text), text: $editText).textFieldStyle(.roundedBorder)
+            }
         default:   // STATIC and anything else
             let t = clean(c.text)
             if !t.isEmpty { Text(t).font(.subheadline) }

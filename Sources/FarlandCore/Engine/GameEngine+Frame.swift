@@ -169,6 +169,8 @@ extension GameEngine {
     }
 
     public func update(_ now: Int64) {
+        FtLog.shared.heartbeat()
+        if ftLastLoggedState != state || ftLastLoggedSub != battleSub { logStateChange() }
         pushMixLevelsIfChanged()
         if lastTickMs == 0 { lastTickMs = now }
         let dt = min(0.1 as Float, max(0.001 as Float, Float(now - lastTickMs) / 1000.0))

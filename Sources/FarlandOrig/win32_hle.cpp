@@ -1,5 +1,7 @@
 #include <cmath>
 #include "win32_env.h"
+#include <chrono>
+#include <algorithm>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -126,7 +128,13 @@ bool Win32Env::load_game(const std::string& game_root, const std::string& save_r
     primary_surface_ptr = 0;
     ddraw_obj_ptr = 0;
     dsound_obj_ptr = 0;
+    ddsurface_vtbl_va = 0;
+    ddpalette_vtbl_va = 0;
+    ddclipper_vtbl_va = 0;
     dsbuffer_vtbl_va = 0;
+    free_dds_ptrs.clear();
+    free_ddp_ptrs.clear();
+    free_ddc_ptrs.clear();
     free_dsb_ptrs.clear();
     guest_cursor_seq = 0;
     last_grid_tx = -1;
@@ -256,8 +264,72 @@ void Win32Env::fire_due_timers() {
     }
 }
 
+std::string Win32Env::describe_stub(uint32_t stub_addr) {
+    auto iit = pe.stub_to_import.find(stub_addr);
+    if (iit != pe.stub_to_import.end()) return iit->second.dll + "!" + iit->second.name;
+    char b[32];
+    std::snprintf(b, sizeof(b), "COM@%08X", stub_addr);
+    return b;
+}
+
+// Full diagnostic dump (fault, hang suspicion, close).
+void Win32Env::log_report(const char* why) {
+    if (!log_enabled()) return;
+    log_line(LOG_ERROR, "report", "===== %s =====", why);
+    log_line(LOG_ERROR, "report", "frame=%llu insns=%llu api_calls=%llu presents=%llu virtual_ms=%.0f speed=%.2f",
+             (unsigned long long)frame_no, (unsigned long long)cpu.insn_count, (unsigned long long)api_total,
+             (unsigned long long)present_count, virtual_ms, double(speed_multiplier));
+    log_line(LOG_ERROR, "report", "EIP=%08X insn=%08X ESP=%08X EBP=%08X EAX=%08X EBX=%08X ECX=%08X EDX=%08X ESI=%08X EDI=%08X",
+             cpu.eip, cpu.cur_insn_eip, cpu.regs[REG_ESP], cpu.regs[REG_EBP], cpu.regs[REG_EAX], cpu.regs[REG_EBX],
+             cpu.regs[REG_ECX], cpu.regs[REG_EDX], cpu.regs[REG_ESI], cpu.regs[REG_EDI]);
+    std::string tr;
+    char b[24];
+    for (uint32_t i = 0; i < 24; ++i) {
+        uint32_t v = cpu.trace_eip[(cpu.trace_pos + i) % 24];
+        if (v) { std::snprintf(b, sizeof(b), " %X", v); tr += b; }
+    }
+    log_line(LOG_ERROR, "report", "last instructions:%s", tr.c_str());
+    std::string ring;
+    for (uint32_t i = 0; i < 48; ++i) {
+        uint32_t v = stub_ring[(stub_ring_pos + i) % 48];
+        if (v) { ring += " "; ring += describe_stub(v); }
+    }
+    log_line(LOG_ERROR, "report", "last API calls (old->new):%s", ring.c_str());
+    std::string st;
+    uint32_t esp = cpu.regs[REG_ESP];
+    for (int i = 0; i < 24; ++i) {
+        uint32_t a = esp + uint32_t(i) * 4u;
+        if (!cpu.valid_addr(a, 4)) break;
+        uint32_t v;
+        std::memcpy(&v, cpu.mem + a, 4);
+        std::snprintf(b, sizeof(b), " %08X", v);
+        st += b;
+    }
+    log_line(LOG_ERROR, "report", "stack@ESP:%s", st.c_str());
+    log_line(LOG_ERROR, "report", "state: surfaces=%zu palettes=%zu open_files=%zu windows=%zu timers=%zu msg_queue=%zu ds_buffers=%zu primary=0x%08X",
+             dd_surfaces.size(), dd_palettes.size(), open_files.size(), windows.size(), timers.size(), msg_queue.size(),
+             ds_buffers.size(), primary_surface_ptr);
+    for (const auto& kv : open_files)
+        log_line(LOG_ERROR, "report", "open file h=0x%X '%s' size=%zu pos=%zu writable=%d dirty=%d", kv.first,
+                 kv.second.rel_path.c_str(), kv.second.data.size(), kv.second.pos, kv.second.writable ? 1 : 0, kv.second.dirty ? 1 : 0);
+    std::vector<std::pair<uint64_t, std::string>> top;
+    for (const auto& kv : api_counts) top.push_back({kv.second, kv.first});
+    std::sort(top.rbegin(), top.rend());
+    std::string tops;
+    for (size_t i = 0; i < top.size() && i < 12; ++i) tops += " " + top[i].second + "=" + std::to_string((unsigned long long)top[i].first);
+    log_line(LOG_ERROR, "report", "most called APIs:%s", tops.c_str());
+    for (const auto& m : missing_apis) log_line(LOG_ERROR, "report", "unimplemented API used: %s", m.c_str());
+}
+
 bool Win32Env::step_frame(double real_dt_ms, uint64_t max_insns) {
-    if (paused || cpu.halted || cpu.faulted || quit_posted) return !cpu.halted && !cpu.faulted && !quit_posted;
+    if (paused || cpu.halted || cpu.faulted || quit_posted) {
+        if (cpu.faulted && !fault_reported) {
+            fault_reported = true;
+            log_line(LOG_ERROR, "fault", "%s", cpu.fault_msg.c_str());
+            log_report("guest CPU fault");
+        }
+        return !cpu.halted && !cpu.faulted && !quit_posted;
+    }
     double base_dt = std::max(1.0, std::min(50.0, real_dt_ms));
     double mult = std::max(0.25, std::min(6.0, double(speed_multiplier)));
     speed_accum += mult;
@@ -266,14 +338,51 @@ bool Win32Env::step_frame(double real_dt_ms, uint64_t max_insns) {
     if (substeps > 6) substeps = 6;
     speed_accum = std::max(0.0, speed_accum - double(substeps));
 
+    ++frame_no;
     for (int s = 0; s < substeps; ++s) {
         virtual_ms += base_dt;
         fire_due_timers();
         apply_cheats_tick();
+        uint64_t i0 = cpu.insn_count, a0 = api_total;
         cpu.run(max_insns);
+        // Hang detector: a whole run slice that burned (almost) the full instruction budget without a single API call.
+        if (cpu.insn_count - i0 >= max_insns - max_insns / 50 && api_total == a0) ++spin_frames;
+        else spin_frames = 0;
+        if (spin_frames == 20 || (spin_frames > 20 && spin_frames % 600 == 0)) {
+            if (spin_report_count++ < 6) {
+                log_line(LOG_ERROR, "hang", "게임 코드가 API 호출 없이 %d프레임째 계속 도는 중 (EIP=%08X) — 먹통(무한 루프) 의심", spin_frames, cpu.eip);
+                log_report("HANG SUSPECT (busy loop without API calls)");
+            }
+        }
         if (cpu.halted || cpu.faulted || quit_posted) break;
     }
     tick_deferred_commands();
+
+    // Heartbeat every ~5 s of wall time.
+    double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (hb_wall_last == 0) { hb_wall_last = now; hb_frames0 = frame_no; hb_insn0 = cpu.insn_count; hb_api0 = api_total; hb_present0 = present_count; }
+    if (now - hb_wall_last >= 5.0) {
+        double dt = now - hb_wall_last;
+        uint64_t pres = present_count - hb_present0;
+        log_line(LOG_DEBUG, "beat", "fps=%.1f insns/frame=%llu api/s=%.0f presents=%llu EIP=%08X spin=%d msgs=%zu timers=%zu",
+                 double(frame_no - hb_frames0) / dt,
+                 (unsigned long long)((cpu.insn_count - hb_insn0) / std::max<uint64_t>(1, frame_no - hb_frames0)),
+                 double(api_total - hb_api0) / dt, (unsigned long long)pres, cpu.eip, spin_frames, msg_queue.size(), timers.size());
+        if (pres == 0) {
+            if (++hb_stale_present == 3) {
+                log_line(LOG_WARN, "hang", "15초 동안 화면 갱신(Flip/Blt to primary)이 한 번도 없었어요 (EIP=%08X)", cpu.eip);
+                log_report("NO PRESENT for 15s");
+            }
+        } else {
+            hb_stale_present = 0;
+        }
+        hb_wall_last = now; hb_frames0 = frame_no; hb_insn0 = cpu.insn_count; hb_api0 = api_total; hb_present0 = present_count;
+    }
+    if (cpu.faulted && !fault_reported) {
+        fault_reported = true;
+        log_line(LOG_ERROR, "fault", "%s", cpu.fault_msg.c_str());
+        log_report("guest CPU fault");
+    }
     return !cpu.halted && !cpu.faulted && !quit_posted;
 }
 
@@ -399,13 +508,14 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
         }
     }
 
-    auto capture_owner_draw_item = [&](uint32_t owner_dlg, uint32_t owner_proc, uint32_t lb_hwnd, size_t idx) -> std::string {
+    auto capture_owner_draw_item = [&](uint32_t owner_dlg, uint32_t owner_proc, uint32_t lb_hwnd, size_t idx, uint32_t item_action = 1u) -> std::string {
         auto lbit = windows.find(lb_hwnd);
         if (!owner_proc || lbit == windows.end() || idx >= lbit->second.list_items.size()) return "";
         uint16_t lb_ctrl_id = lbit->second.ctrl_id;
         uint32_t item_data = (idx < lbit->second.list_item_data.size()) ? lbit->second.list_item_data[idx] : 0u;
         // CRITICAL: Pass ODS_SELECTED (1) for the selected item!
-        // FT1 & FT2 DLG 107 (0x4208ad) update g_selected_unit and refresh Tab 0/1/2/3 ONLY when (itemState & 1) != 0!
+        // - FT1 & FT2 DLG 107 update g_selected_unit when (itemState & ODS_SELECTED) != 0
+        // - FT1 (0x430589) & FT2 (0x4213AF) DLG 143 Save/Load update g_selected_slot ONLY when itemAction == ODA_SELECT (2)!
         uint32_t item_state = (int(idx) == lbit->second.list_cur_sel) ? 1u : 0u;
 
         uint32_t cap_hdc = alloc_handle();
@@ -419,7 +529,7 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
         cpu.write32(dis_va + 0, 2u);            // CtlType = ODT_LISTBOX
         cpu.write32(dis_va + 4, lb_ctrl_id);    // CtlID
         cpu.write32(dis_va + 8, uint32_t(idx)); // itemID
-        cpu.write32(dis_va + 12, 1u);           // itemAction = ODA_DRAWENTIRE
+        cpu.write32(dis_va + 12, item_action);  // itemAction: ODA_DRAWENTIRE (1) or ODA_SELECT (2)
         cpu.write32(dis_va + 16, item_state);   // itemState = ODS_SELECTED if selected!
         cpu.write32(dis_va + 20, lb_hwnd);      // hwndItem
         cpu.write32(dis_va + 24, cap_hdc);      // hDC
@@ -494,6 +604,9 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
             uc.enabled = cw.enabled;
             uc.checked = (cw.check_state != 0);
             uc.selected_index = cw.list_cur_sel;
+            uc.has_range = cw.has_updown;
+            uc.range_min = cw.ud_min;
+            uc.range_max = cw.ud_max;
 
             bool is_owner_draw_lb = (cw.cls == "LISTBOX" && (cw.style & 0x0030u) != 0);
             for (size_t idx = 0; idx < cw.list_items.size(); ++idx) {
@@ -655,9 +768,13 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
 
         if (act.type == 0) { // cancel / close
             if (dlgproc) {
-                cpu.call_stdcall(dlgproc, {hwnd, 0x0111u, 2u, 0}); // WM_COMMAND IDCANCEL
+                // CRITICAL: In FT1 Shop DLG 150, ctrl_id == 2 is "사다 (Buy)", NOT Cancel!
+                // Sending 2 on DLG 150 accidentally opens a Buy dialog instead of leaving/cancelling!
+                if (dlg_id != 150) {
+                    cpu.call_stdcall(dlgproc, {hwnd, 0x0111u, 2u, 0}); // WM_COMMAND IDCANCEL
+                }
                 if (!windows[hwnd].dlg_ended) {
-                    // Dialogs like DLG 107 (1005 닫기), DLG 144/145 (1064 확인), DLG 150 (1078 취소) use custom close IDs
+                    // Dialogs like DLG 107 (1005 닫기), DLG 144/145 (1064 확인), DLG 150 (1078 나가기) use custom close IDs
                     static const uint16_t close_ids[] = {1005, 1064, 1078, 1};
                     for (uint16_t cid : close_ids) {
                         for (const auto& kv : windows) {
@@ -671,13 +788,27 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 }
             }
             if (!windows[hwnd].dlg_ended) {
-                windows[hwnd].dlg_ended = true;
-                windows[hwnd].dlg_result = 0;
+                // On DLG 150 ("상점을 나갑니까?"), if user answered "아니오", keep the shop open instead of force-closing!
+                if (dlg_id != 150) {
+                    windows[hwnd].dlg_ended = true;
+                    windows[hwnd].dlg_result = 0;
+                }
             }
         } else if (act.type == 1) { // click button
             uint32_t ctrl_hwnd = 0;
+            std::vector<std::pair<uint32_t, int32_t>> od_sync;
             for (const auto& kv : windows) {
-                if (kv.second.parent == target_dlg && kv.second.ctrl_id == act.ctrl_id) { ctrl_hwnd = kv.first; break; }
+                if (kv.second.parent == target_dlg) {
+                    if (kv.second.ctrl_id == act.ctrl_id) ctrl_hwnd = kv.first;
+                    if (act.ctrl_id == 1 && kv.second.cls == "LISTBOX" &&
+                        (kv.second.style & 0x0030u) != 0 && kv.second.list_cur_sel >= 0) {
+                        od_sync.emplace_back(kv.first, kv.second.list_cur_sel);
+                    }
+                }
+            }
+            // Before IDOK, ensure owner-draw listboxes (e.g. DLG 143 Save/Load) have synced g_selected_slot via ODA_SELECT!
+            for (const auto& p : od_sync) {
+                capture_owner_draw_item(target_dlg, target_proc, p.first, size_t(p.second), 2u);
             }
             if (target_proc) cpu.call_stdcall(target_proc, {target_dlg, 0x0111u, uint32_t(act.ctrl_id), ctrl_hwnd});
             if (dlg_id == 107 && act.ctrl_id == 1004) {
@@ -694,9 +825,11 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                     break;
                 }
             }
-            // Immediately dispatch WM_DRAWITEM with ODS_SELECTED=1 so DLG 107 updates g_selected_unit & child tabs!
+            // Immediately dispatch WM_DRAWITEM with ODA_SELECT (2) + ODS_SELECTED (1) so BOTH:
+            // - DLG 143 Save/Load (FT1 0x430589 / FT2 0x4213AF) updates g_selected_slot = itemID!
+            // - DLG 107 Unit List updates g_selected_unit & child tabs!
             if (is_od && ctrl_hwnd && act.index >= 0) {
-                capture_owner_draw_item(target_dlg, target_proc, ctrl_hwnd, size_t(act.index));
+                capture_owner_draw_item(target_dlg, target_proc, ctrl_hwnd, size_t(act.index), 2u);
             }
             uint32_t notify = (act.type == 3) ? 2u : 1u; // LBN_DBLCLK=2, LBN_SELCHANGE=1
             if (target_proc) cpu.call_stdcall(target_proc, {target_dlg, 0x0111u, (notify << 16) | act.ctrl_id, ctrl_hwnd});
@@ -713,12 +846,27 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 }
             }
             if (target_proc) cpu.call_stdcall(target_proc, {target_dlg, 0x0111u, uint32_t(act.ctrl_id), ctrl_hwnd});
-        } else if (act.type == 5) { // set text
+        } else if (act.type == 5) { // set text (e.g. DLG 151/153 quantity EDIT + UpDown buddy)
+            uint32_t ctrl_hwnd = 0;
             for (auto& kv : windows) {
                 if (kv.second.parent == target_dlg && kv.second.ctrl_id == act.ctrl_id) {
                     kv.second.text = utf8_to_cp949(act.text_utf8);
                     kv.second.text_is_utf8 = false;
+                    if (kv.second.has_updown) {
+                        kv.second.ud_pos = std::atoi(act.text_utf8.c_str());
+                    }
+                    ctrl_hwnd = kv.first;
                     break;
+                }
+            }
+            if (ctrl_hwnd) {
+                int32_t nval = std::atoi(act.text_utf8.c_str());
+                for (auto& kv : windows) {
+                    if (kv.second.ud_buddy == ctrl_hwnd) kv.second.ud_pos = nval;
+                }
+                // Notify DlgProc with EN_CHANGE (0x0300) so shop quantity dialogs recalculate total price immediately!
+                if (target_proc) {
+                    cpu.call_stdcall(target_proc, {target_dlg, 0x0111u, (0x0300u << 16) | act.ctrl_id, ctrl_hwnd});
                 }
             }
         } else if (act.type == 6) { // tab select (SysTabControl32 -> WM_NOTIFY TCN_SELCHANGE)
@@ -764,6 +912,8 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
 // ---- Master HLE Dispatcher ----
 void Win32Env::dispatch_stub(X86Cpu& cpu, uint32_t stub_addr, void* user) {
     Win32Env* env = static_cast<Win32Env*>(user);
+    ++env->api_total;
+    env->stub_ring[env->stub_ring_pos++ % 48] = stub_addr;
     auto cit = env->com_handlers.find(stub_addr);
     if (cit != env->com_handlers.end()) {
         cit->second(cpu);
@@ -1022,17 +1172,22 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
             of.dirty = true;
             uint32_t h = alloc_handle();
             open_files[h] = std::move(of);
+            log_limited("file", "create:" + path, 40, LOG_INFO, "파일 새로 만들기(쓰기) '" + path + "' h=" + std::to_string(h));
             cpu.ret_stdcall(h, 7);
         } else if (vfs.read_file(path, of.data, false)) {
             uint32_t h = alloc_handle();
+            size_t sz = of.data.size();
             open_files[h] = std::move(of);
+            if (wants_write) log_limited("file", "openrw:" + path, 40, LOG_INFO, "파일 열기(읽기/쓰기) '" + path + "' " + std::to_string(sz) + "B");
             cpu.ret_stdcall(h, 7);
         } else if (wants_write) {
             of.dirty = true;
             uint32_t h = alloc_handle();
             open_files[h] = std::move(of);
+            log_limited("file", "newrw:" + path, 40, LOG_INFO, "파일 없음 -> 새로 만들기 '" + path + "'");
             cpu.ret_stdcall(h, 7);
         } else {
+            log_limited("file", "miss:" + path, 60, LOG_WARN, "파일 열기 실패(없음) '" + path + "'");
             cpu.ret_stdcall(0xFFFFFFFFu, 7);
         }
         return;
@@ -1136,7 +1291,10 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
         auto it = open_files.find(h);
         if (it != open_files.end()) {
             if (it->second.dirty && !it->second.rel_path.empty()) {
-                vfs.write_file(it->second.rel_path, it->second.data.data(), it->second.data.size());
+                bool wok = vfs.write_file(it->second.rel_path, it->second.data.data(), it->second.data.size());
+                log_limited("file", "write:" + it->second.rel_path, 60, wok ? LOG_INFO : LOG_ERROR,
+                            std::string(wok ? "파일 저장 '" : "파일 저장 실패 '") + it->second.rel_path + "' " +
+                                std::to_string(it->second.data.size()) + "B");
             }
             open_files.erase(it);
         }
@@ -1184,7 +1342,60 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
     if (nm == "RegCloseKey") { cpu.ret_stdcall(0, 1); return; }
 
     // =================== COMCTL32 ===================
-    if (nm == "ORD:16" || nm == "InitCommonControls") { cpu.ret_stdcall(0, 0); return; }
+    if (nm == "InitCommonControls" || nm == "ORD:17") { cpu.ret_stdcall(0, 0); return; }
+    // COMCTL32!ORD:16 is CreateUpDownControl(dwStyle, x, y, cx, cy, hParent, nID, hInst, hBuddy, nUpper, nLower, nPos) — 12 stdcall args (48B)!
+    // Previously mis-stubbed as 0-arg InitCommonControls, which corrupted ESP in FT2 Day 2 General Store AND prevented
+    // FT1 Shop DLG 151 buddy EDIT 1073 from initializing to "1" (causing GetDlgItemInt -> 0 on consumable purchase)!
+    if (nm == "ORD:16" || nm == "CreateUpDownControl") {
+        uint32_t dwStyle = cpu.arg(0);
+        int32_t x = int32_t(cpu.arg(1)), y = int32_t(cpu.arg(2));
+        int32_t cx = int32_t(cpu.arg(3)), cy = int32_t(cpu.arg(4));
+        uint32_t hParent = cpu.arg(5);
+        uint16_t nID = uint16_t(cpu.arg(6) & 0xFFFFu);
+        uint32_t hBuddy = cpu.arg(8);
+        int32_t nUpper = int32_t(cpu.arg(9));
+        int32_t nLower = int32_t(cpu.arg(10));
+        int32_t nPos   = int32_t(cpu.arg(11));
+        int32_t lo = std::min(nLower, nUpper);
+        int32_t hi = std::max(nLower, nUpper);
+        if (nPos < lo) nPos = lo;
+        if (nPos > hi) nPos = hi;
+
+        uint32_t h = alloc_handle();
+        WinWindow w;
+        w.hwnd = h;
+        w.parent = hParent;
+        w.ctrl_id = nID;
+        w.style = dwStyle;
+        w.x = x; w.y = y; w.w = cx; w.h = cy;
+        w.cls = "msctls_updown32";
+        w.visible = false; // Buddy EDIT displays & edits the numeric value
+        w.enabled = true;
+        w.has_updown = true;
+        w.ud_buddy = hBuddy;
+        w.ud_min = lo;
+        w.ud_max = hi;
+        w.ud_pos = nPos;
+        windows[h] = std::move(w);
+
+        if (hBuddy && windows.count(hBuddy)) {
+            WinWindow& bw = windows[hBuddy];
+            bw.has_updown = true;
+            bw.ud_min = lo;
+            bw.ud_max = hi;
+            bw.ud_pos = nPos;
+            bw.text = std::to_string(nPos);
+            bw.text_is_utf8 = false;
+            // Fire EN_CHANGE to parent dialog if it has a DlgProc so initial price/count displays immediately!
+            if (hParent && windows.count(hParent) && windows[hParent].dlgproc) {
+                uint32_t pproc = windows[hParent].dlgproc;
+                uint16_t bid = bw.ctrl_id;
+                cpu.call_stdcall(pproc, {hParent, 0x0111u, (0x0300u << 16) | bid, hBuddy});
+            }
+        }
+        cpu.ret_stdcall(h, 12);
+        return;
+    }
 
     // =================== GDI32 ===================
     if (nm == "CreateFontA") {
@@ -1641,6 +1852,29 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
                 int prev = w.list_cur_sel;
                 w.list_cur_sel = int32_t(wp);
                 ret = uint32_t(prev);
+            } else if (msg == 0x0465u) { // UDM_SETRANGE (lp = MAKELONG(nUpper, nLower))
+                int32_t hi = int16_t(lp & 0xFFFFu);
+                int32_t lo = int16_t((lp >> 16) & 0xFFFFu);
+                w.ud_min = std::min(lo, hi);
+                w.ud_max = std::max(lo, hi);
+                if (w.ud_buddy && windows.count(w.ud_buddy)) {
+                    windows[w.ud_buddy].has_updown = true;
+                    windows[w.ud_buddy].ud_min = w.ud_min;
+                    windows[w.ud_buddy].ud_max = w.ud_max;
+                }
+                ret = 0;
+            } else if (msg == 0x0467u) { // UDM_SETPOS (lp = nPos)
+                int32_t prev = w.ud_pos;
+                int32_t nv = int16_t(lp & 0xFFFFu);
+                w.ud_pos = std::max(w.ud_min, std::min(w.ud_max, nv));
+                if (w.ud_buddy && windows.count(w.ud_buddy)) {
+                    windows[w.ud_buddy].ud_pos = w.ud_pos;
+                    windows[w.ud_buddy].text = std::to_string(w.ud_pos);
+                    windows[w.ud_buddy].text_is_utf8 = false;
+                }
+                ret = uint32_t(prev);
+            } else if (msg == 0x0468u) { // UDM_GETPOS
+                ret = uint32_t(w.ud_pos & 0xFFFF);
             } else if (msg == 0x00F0u) { // BM_GETCHECK
                 ret = uint32_t(w.check_state);
             } else if (msg == 0x00F1u) { // BM_SETCHECK
@@ -2009,7 +2243,16 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
             chosen = host.on_popup_menu(build_ui(hm), x, y);
         }
         if (chosen != 0 && !(flags & 0x0100u)) { // !TPM_RETURNCMD
-            post_msg(hwnd ? hwnd : main_hwnd, 0x0111u, chosen, 0); // WM_COMMAND
+            uint32_t target = hwnd ? hwnd : main_hwnd;
+            auto wit = windows.find(target);
+            if (wit != windows.end() && wit->second.is_dialog && wit->second.dlgproc) {
+                // Modal child dialog popup (e.g. DLG 107 Tab 1 Equipment "장착/해제/버리기"):
+                // dispatch WM_COMMAND immediately to the dialog proc because msg_queue is not pumped during run_modal_dialog!
+                uint32_t dproc = wit->second.dlgproc;
+                cpu.call_stdcall(dproc, {target, 0x0111u, chosen, 0});
+            } else {
+                post_msg(target, 0x0111u, chosen, 0); // WM_COMMAND
+            }
             cpu.ret_stdcall(1, 7);
         } else {
             cpu.ret_stdcall(chosen, 7);
@@ -2154,6 +2397,8 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
     // Fallback for any unexpected API
     if (std::find(missing_apis.begin(), missing_apis.end(), ie.dll + "!" + nm) == missing_apis.end()) {
         missing_apis.push_back(ie.dll + "!" + nm);
+        log_line(LOG_WARN, "api", "미구현 API 호출: %s!%s (호출자 EIP 근처 ret=%08X, args=%08X %08X %08X %08X) -> 0 반환",
+                 ie.dll.c_str(), nm.c_str(), cpu.read32(cpu.regs[REG_ESP]), cpu.arg(0), cpu.arg(1), cpu.arg(2), cpu.arg(3));
     }
     cpu.ret_stdcall(0, 0);
 }

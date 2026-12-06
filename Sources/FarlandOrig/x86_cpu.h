@@ -73,7 +73,6 @@ struct X86Cpu {
     uint32_t trace_pos = 0;
     // Reads from the null page (addr < 0x1000) return 0 instead of aborting the game (original Windows code that
     // only works because of emulation differences); counted for the fault report.
-    uint32_t null_page_reads = 0;
 
     HleDispatcher hle_dispatch = nullptr;
     void* hle_user = nullptr;
@@ -91,15 +90,15 @@ struct X86Cpu {
     }
 
     inline uint8_t read8(uint32_t addr) {
-        if (!valid_addr(addr, 1)) { if (addr < 0x1000u) { ++null_page_reads; return 0; } set_fault("OOB read8", addr); return 0; }
+        if (!valid_addr(addr, 1)) { set_fault("OOB read8", addr); return 0; }
         return mem[addr];
     }
     inline uint16_t read16(uint32_t addr) {
-        if (!valid_addr(addr, 2)) { if (addr < 0x1000u) { ++null_page_reads; return 0; } set_fault("OOB read16", addr); return 0; }
+        if (!valid_addr(addr, 2)) { set_fault("OOB read16", addr); return 0; }
         return uint16_t(mem[addr]) | (uint16_t(mem[addr + 1]) << 8);
     }
     inline uint32_t read32(uint32_t addr) {
-        if (!valid_addr(addr, 4)) { if (addr < 0x1000u) { ++null_page_reads; return 0; } set_fault("OOB read32", addr); return 0; }
+        if (!valid_addr(addr, 4)) { set_fault("OOB read32", addr); return 0; }
         return uint32_t(mem[addr]) | (uint32_t(mem[addr + 1]) << 8) |
                (uint32_t(mem[addr + 2]) << 16) | (uint32_t(mem[addr + 3]) << 24);
     }
@@ -201,6 +200,9 @@ struct X86Cpu {
 
     // Invoke a guest stdcall callback (e.g. WndProc/DlgProc) synchronously
     uint32_t call_stdcall(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps = 50000000ULL);
+
+    // Invoke a guest cdecl helper (e.g. SetCameraCenter) preserving ALL guest registers, ESP, and EFLAGS
+    uint32_t call_cdecl(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps = 500000ULL);
 
 private:
     bool step_one();

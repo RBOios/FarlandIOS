@@ -18,6 +18,7 @@ final class OrigAudio {
     private struct Slot {
         let node: AVAudioPlayerNode
         var soundId = -1
+        var isVoice = false
         var seq = 0
         var active = false
     }
@@ -136,6 +137,15 @@ final class OrigAudio {
             guard self.sfxEnabled, !data.isEmpty else { return }
             self.startEngineIfNeeded()
             guard let buffer = OrigAudio.makeBuffer(self.format, data, rate, channels, bits) else { return }
+            // Bit 16 (0x10000) marks dialogue voice clips (Android 1.0.4): only one voice may play at a time.
+            let isVoice = (volume & 0x10000) != 0
+            let volume = volume & 0xFFFF
+            if isVoice {
+                for i in 0..<self.slots.count where self.slots[i].active && self.slots[i].isVoice && self.slots[i].soundId != id {
+                    self.slots[i].node.stop()
+                    self.slots[i].active = false
+                }
+            }
             var target = -1
             var oldest = 0
             for i in 0..<self.slots.count {
@@ -149,6 +159,7 @@ final class OrigAudio {
             node.stop()
             node.volume = Float(max(0, min(100, volume))) / 100
             self.slots[target].soundId = id
+            self.slots[target].isVoice = isVoice
             self.slots[target].seq = self.nextSeq
             self.slots[target].active = true
             self.nextSeq += 1

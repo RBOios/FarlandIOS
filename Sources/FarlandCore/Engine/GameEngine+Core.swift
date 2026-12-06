@@ -144,11 +144,13 @@ extension GameEngine {
             if let bytes = opened.readDecompressed("bmp/title.bmp") { titleBmp = BmpImage.decode(bytes) } else { titleBmp = nil }
             if isFt2() { loadTownBitmaps() }
             state = .title
+            FtLog.shared.i("game", "게임 데이터 로드 완료: \(version) (hardFt1=\(config.hardModeFt1) newDataFt2=\(config.newDataFt2))")
             ui?.onEnterTitle()
             startFade(false, 12)
             playBgm(0)
             return true
         } catch {
+            FtLog.shared.e("game", "게임 로드 실패: \(error)")
             platform.showToast("게임 로드 실패: \(error.localizedDescription)")
             closeActiveGame()
             return false
@@ -156,6 +158,7 @@ extension GameEngine {
     }
 
     public func returnToLauncher() {
+        FtLog.shared.i("game", "런처로 돌아가기")
         closeActiveGame()
         state = .launcher
         if platform.onReturnToLauncher() { return }      // latest APK: the host handled the return (Android finishes the activity)
@@ -390,6 +393,7 @@ extension GameEngine {
     }
 
     public func startStage(_ stage: Int, _ label: String?) {
+        FtLog.shared.i("stage", "스테이지 시작 stage=\(stage) label=\(label ?? "-")")
         clearPendingCombat()
         checkCompletedTurnAfterEvent = false
         guard let v = vfs, data != nil else { return }
@@ -435,6 +439,7 @@ extension GameEngine {
     }
 
     public func enterTownMode() {
+        FtLog.shared.i("stage", "마을/타이틀 모드 진입")
         clearPendingCombat()
         if !isFt2() {
             state = .title
@@ -529,7 +534,10 @@ extension GameEngine {
             sd.bagItemCounts[i] = bagItemCounts[i]
         }
         for i in 0..<50 { sd.units[i] = units[i]! }
-        let ok = sd.saveToSlot(platform.getSaveDir(v.version), slot, v.version)
+        let saveDir = platform.getSaveDir(v.version)
+        let ok = sd.saveToSlot(saveDir, slot, v.version)
+        let savedSize = GameEngine.logFileSize(SaveData.getSlotFile(saveDir, slot))
+        FtLog.shared.log(ok ? .info : .error, "save", "게임 저장 slot=\(slot) 결과=\(ok) 파일=\(SaveData.getSlotFile(saveDir, slot).path) 크기=\(savedSize) stage=\(currentStage) turn=\(currentTurn) state=\(state)")
         if ok {
             playWav("myturn", false)
             showBanner("저장했습니다", 1600)
@@ -542,7 +550,13 @@ extension GameEngine {
     @discardableResult
     public func loadGame(_ slot: Int) -> Bool {
         guard let v = vfs, data != nil else { return false }
-        guard let sd = SaveData.loadFromSlot(platform.getSaveDir(v.version), v, slot, v.version) else {
+        let loadDir = platform.getSaveDir(v.version)
+        let appFile = SaveData.getSlotFile(loadDir, slot)
+        let appSize = GameEngine.logFileSize(appFile)
+        let gameSize = v.readDecompressed(String(format: "save/save%02ld.dat", slot))?.count ?? -1
+        FtLog.shared.i("save", "게임 불러오기 slot=\(slot) 앱저장폴더파일=\(appFile.path) (\(appSize)B, -1=없음) 게임폴더원본=\(gameSize)B (-1=없음) 삭제표시=\(FileManager.default.fileExists(atPath: SaveData.getDeletedMarker(loadDir, slot).path))")
+        guard let sd = SaveData.loadFromSlot(loadDir, v, slot, v.version) else {
+            FtLog.shared.w("save", "불러오기 실패: 비어있는 슬롯 slot=\(slot)")
             showBanner("비어있는 슬롯입니다.", 1500)
             return false
         }
@@ -641,6 +655,7 @@ extension GameEngine {
         } else {
             startStage(max(1, currentStage), "begin")
         }
+        FtLog.shared.i("save", "불러오기 완료 slot=\(slot) stage=\(sd.stageId) turn=\(sd.turn) map=\(sd.mapId) checkpoint=\(sd.hasCheckpoint) town=\(sd.townCheckpoint) gold=\(sd.gold)")
         showBanner(String(format: "슬롯 %02ld 불러오기 완료!", slot + 1), 1600)
         return true
     }
@@ -664,8 +679,18 @@ extension GameEngine {
     @discardableResult
     public func deleteSaveSlot(_ slot: Int) -> Bool {
         guard let v = vfs else { return false }
-        let file = SaveData.getSlotFile(platform.getSaveDir(v.version), slot)
-        guard FileManager.default.fileExists(atPath: file.path), (try? FileManager.default.removeItem(at: file)) != nil else { return false }
+        let dir = platform.getSaveDir(v.version)
+        let file = SaveData.getSlotFile(dir, slot)
+        var done = false
+        if FileManager.default.fileExists(atPath: file.path) {
+            done = (try? FileManager.default.removeItem(at: file)) != nil
+        }
+        // A slot that ships inside the game data folder (read-only) is hidden with a marker instead.
+        if SaveData.readsOriginalGameSaves, let d = v.readDecompressed(String(format: "save/save%02ld.dat", slot)), d.count >= 404 {
+            done = FileManager.default.createFile(atPath: SaveData.getDeletedMarker(dir, slot).path, contents: Data()) || done
+        }
+        FtLog.shared.log(done ? .info : .warn, "save", "슬롯 삭제 slot=\(slot) 결과=\(done)")
+        guard done else { return false }
         showBanner(String(format: "슬롯 %02ld 삭제됨", slot + 1), 1400)
         return true
     }
@@ -855,6 +880,7 @@ extension GameEngine {
     // MARK: - small helpers (banner, highlights, gold, messages, story)
 
     public func showBanner(_ text: String, _ durationMs: Int64) {
+        FtLog.shared.d("banner", text)
         banner.text = text
         banner.endMs = JavaMath.currentTimeMillis() + durationMs
     }

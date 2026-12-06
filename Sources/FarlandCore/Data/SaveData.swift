@@ -59,6 +59,11 @@ public final class SaveData {
         dir.appendingPathComponent(String(format: "SAVE%02ld.DAT", slot))
     }
 
+    /// Marker that hides a slot which only exists inside the (read-only) game data folder, so "delete" works for it too.
+    public static func getDeletedMarker(_ dir: URL, _ slot: Int) -> URL {
+        dir.appendingPathComponent(String(format: "SAVE%02ld.DEL", slot))
+    }
+
     public static func listSlots(_ dir: URL?, _ vfs: GameVfs?, _ version: GameVfs.GameVersion) -> [SlotInfo] {
         (0..<32).map { i -> SlotInfo in
             if let b = readSlotBytes(dir, vfs, i), b.count >= 404 {
@@ -77,6 +82,7 @@ public final class SaveData {
                 return [UInt8](data)
             }
         }
+        if let dir = dir, FileManager.default.fileExists(atPath: getDeletedMarker(dir, slot).path) { return nil }
         // Android (Java) also falls back to the game's own SAVE folder (`save/saveNN.dat` inside the data folder / ZIP), so
         // saves made by the ORIGINAL game show up in the load list. The iOS port deliberately does not: only the app's own
         // save directory (`getSaveDir`) is read. Flip `readsOriginalGameSaves` to bring the Java behaviour back.
@@ -191,6 +197,7 @@ public final class SaveData {
         if hasCheckpoint { out.append(contentsOf: writeCheckpoint()) }
         do {
             try out.write(to: SaveData.getSlotFile(dir, slot), options: .atomic)
+            try? FileManager.default.removeItem(at: SaveData.getDeletedMarker(dir, slot))
             return true
         } catch {
             return false

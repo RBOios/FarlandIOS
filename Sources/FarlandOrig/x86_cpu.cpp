@@ -1,4 +1,5 @@
 #include "x86_cpu.h"
+#include "ft_log.h"
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1900,6 +1901,46 @@ uint32_t X86Cpu::call_stdcall(uint32_t func_addr, const std::vector<uint32_t>& a
     regs[REG_ESI] = saved_esi;
     regs[REG_EDI] = saved_edi;
     regs[REG_EBP] = saved_ebp;
+    yield_requested = saved_yield;
+    return ret;
+}
+
+uint32_t X86Cpu::call_cdecl(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps) {
+    if (!func_addr || faulted || halted) return 0;
+    uint32_t saved_eip = eip;
+    uint32_t saved_eflags = eflags;
+    uint32_t saved_regs[8];
+    std::memcpy(saved_regs, regs, sizeof(saved_regs));
+    bool saved_yield = yield_requested;
+    yield_requested = false;
+    ++call_depth;
+
+    for (int i = int(args.size()) - 1; i >= 0; --i) {
+        push32(args[i]);
+    }
+    push32(CALLBACK_RET_ADDR);
+    eip = func_addr;
+
+    uint64_t steps = 0;
+    while (steps < max_steps && !halted && !faulted) {
+        if (eip == CALLBACK_RET_ADDR) break;
+        if (!step_one()) {
+            if (eip == CALLBACK_RET_ADDR) break;
+            if (yield_requested) {
+                yield_requested = false;
+                steps += 50000;
+                continue;
+            }
+            break;
+        }
+        ++steps;
+    }
+
+    --call_depth;
+    uint32_t ret = regs[REG_EAX];
+    std::memcpy(regs, saved_regs, sizeof(saved_regs));
+    eip = saved_eip;
+    eflags = saved_eflags;
     yield_requested = saved_yield;
     return ret;
 }

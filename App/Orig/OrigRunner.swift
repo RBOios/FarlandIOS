@@ -42,6 +42,8 @@ struct OrigDialogControl: Identifiable {
     let selected: Int
     let text: String
     let items: [String]
+    var rangeMin: Int? = nil   // UpDown buddy range (shop quantity etc.)
+    var rangeMax: Int? = nil
 }
 
 struct OrigDialog: Identifiable {
@@ -87,6 +89,8 @@ final class OrigRunner: ObservableObject {
 
     /// Called on the main thread when the session is over (quit / "런처로").
     var onFinished: (() -> Void)?
+    /// Session log file (FtLog). The native player appends to the same file.
+    var logPath: String?
 
     let audio = OrigAudio()
     private let rasterizer = OrigTextRasterizer()
@@ -121,6 +125,7 @@ final class OrigRunner: ObservableObject {
     // MARK: start / stop
 
     func start() {
+        FtLog.shared.i("orig", "원본 실행 준비 시작: \(version.rawValue) 원본경로=\(sourcePath)")
         let version = self.version, path = self.sourcePath
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             do {
@@ -130,8 +135,10 @@ final class OrigRunner: ObservableObject {
                 guard let self = self else { return }
                 self.launchNative(root)
             } catch let f as OrigDataPrep.Failure {
+                FtLog.shared.e("orig", "데이터 준비 실패: \(f.message)")
                 DispatchQueue.main.async { self?.phase = .failed(f.message) }
             } catch {
+                FtLog.shared.e("orig", "데이터 준비 중 오류: \(error)")
                 DispatchQueue.main.async { self?.phase = .failed("\(error)") }
             }
         }
@@ -139,6 +146,7 @@ final class OrigRunner: ObservableObject {
 
     private func launchNative(_ root: URL) {
         gameRoot = root
+        FtLog.shared.i("orig", "데이터 준비 완료: 게임 루트=\(root.path)")
         let fm = IosPlatform.documentsDir.appendingPathComponent("saves_orig", isDirectory: true)
             .appendingPathComponent(version.rawValue, isDirectory: true)
         try? FileManager.default.createDirectory(at: fm, withIntermediateDirectories: true)
@@ -146,6 +154,8 @@ final class OrigRunner: ObservableObject {
         audio.configure(gameRoot: root, bgm: settings.bgmEnabled, sfx: settings.sfxEnabled, bgmVolume: settings.bgmVolumePct)
 
         installCallbacks()
+        if let p = logPath { ft_orig_log_set_path(p) }
+        FtLog.shared.i("orig", "네이티브 플레이어 시작: 설정 speed=\(settings.fixedSpeed) voice=\(settings.voiceMode) bgm=\(settings.bgmEnabled) sfx=\(settings.sfxEnabled) hard/newdata=\(version == .ft2 ? settings.newDataFt2 : settings.hardModeFt1) debug=\(settings.debugMode)")
         var err = [CChar](repeating: 0, count: 512)
         let ft2: Int32 = version == .ft2 ? 1 : 0
         let hardOrNew: Int32 = (version == .ft2 ? settings.newDataFt2 : settings.hardModeFt1) ? 1 : 0
@@ -181,6 +191,7 @@ final class OrigRunner: ObservableObject {
             threadDone.wait()
             emuThread = nil
             ft_orig_close_game()
+            ft_orig_log_set_path("")
         }
         audio.shutdown()
     }
@@ -222,6 +233,8 @@ final class OrigRunner: ObservableObject {
         var buf = [CChar](repeating: 0, count: 1024)
         let faulted = ft_orig_get_fault(&buf, Int32(buf.count)) != 0
         let msg = faulted ? "원본 게임 실행이 중단됐어요.\n\n\(String(cString: buf))" : nil
+        if faulted { FtLog.shared.e("orig", "게임 CPU 오류로 중단: \(String(cString: buf))") }
+        else { FtLog.shared.i("orig", "게임이 스스로 종료함 (ExitProcess/창 닫기)") }
         DispatchQueue.main.async {
             if let msg = msg { self.phase = .failed(msg) }
             else { self.finishToLauncher() }
@@ -249,6 +262,7 @@ final class OrigRunner: ObservableObject {
     func setMenuOpen(_ open: Bool) {
         menuOpen = open
         paused.set(open)
+        FtLog.shared.d("orig", "☰ 메뉴 \(open ? "열림(게임 일시정지)" : "닫힘")")
         if open { audio.pause() } else { audio.resume() }
     }
 
@@ -265,7 +279,10 @@ final class OrigRunner: ObservableObject {
         }
     }
 
-    func menuCommand(_ id: Int) { ft_orig_menu_command(Int32(id)) }
+    func menuCommand(_ id: Int) {
+        FtLog.shared.i("orig", "메뉴 명령 전송 id=\(id)")
+        ft_orig_menu_command(Int32(id))
+    }
     func key(_ vk: Int) {
         ft_orig_key(Int32(vk), 1)
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.045) { ft_orig_key(Int32(vk), 0) }
@@ -284,6 +301,7 @@ final class OrigRunner: ObservableObject {
     func saveState(_ n: Int) {
         var ok = false
         let done = whilePaused { ok = ft_orig_save_state(slotURL(n).path) != 0 }
+        FtLog.shared.log(done && ok ? .info : .error, "orig", "세이브스테이트 저장 슬롯\(n) 일시정지성공=\(done) 결과=\(ok) 파일=\(slotURL(n).path)")
         flash(done && ok ? "슬롯 \(n)에 저장했어요." : "저장하지 못했어요.")
     }
 
@@ -291,14 +309,19 @@ final class OrigRunner: ObservableObject {
         guard slotExists(n) else { flash("슬롯 \(n)이 비어 있어요."); return }
         var ok = false
         let done = whilePaused { ok = ft_orig_load_state(slotURL(n).path) != 0 }
+        FtLog.shared.log(done && ok ? .info : .error, "orig", "세이브스테이트 불러오기 슬롯\(n) 일시정지성공=\(done) 결과=\(ok)")
         flash(done && ok ? "슬롯 \(n)을 불러왔어요." : "불러오지 못했어요.")
     }
 
     func applyCheats() {
+        FtLog.shared.i("orig", "치트 설정 god=\(godMode) oneHit=\(oneHitKill) infiniteActions=\(infiniteActions) exp5x=\(exp5x)")
         ft_orig_set_cheats(godMode ? 1 : 0, oneHitKill ? 1 : 0, infiniteActions ? 1 : 0, exp5x ? 1 : 0)
     }
 
-    func cheatAction(_ a: Int) { whilePaused { ft_orig_cheat_action(Int32(a)) } }
+    func cheatAction(_ a: Int) {
+        FtLog.shared.i("orig", "치트 동작 action=\(a)")
+        whilePaused { ft_orig_cheat_action(Int32(a)) }
+    }
 
     func flash(_ s: String) {
         DispatchQueue.main.async {
@@ -333,11 +356,18 @@ final class OrigRunner: ObservableObject {
     }
 
     // answers from the UI
-    func answerMessageBox(_ result: Int) { messageBox = nil; var r = ModalResult(); r.value = result; answer(r) }
-    func answerPopup(_ id: Int) { popup = nil; var r = ModalResult(); r.value = id; answer(r) }
+    func answerMessageBox(_ result: Int) {
+        FtLog.shared.i("orig-ui", "메시지 박스 응답=\(result)")
+        messageBox = nil; var r = ModalResult(); r.value = result; answer(r)
+    }
+    func answerPopup(_ id: Int) {
+        FtLog.shared.i("orig-ui", "팝업 메뉴 선택 id=\(id)")
+        popup = nil; var r = ModalResult(); r.value = id; answer(r)
+    }
     func answerDialog(type: Int, ctrl: Int, index: Int, owner: Int, text: String = "") {
         var r = ModalResult()
         r.type = type; r.ctrl = ctrl; r.index = index; r.owner = owner; r.text = text
+        FtLog.shared.i("orig-ui", "대화상자 응답 type=\(type) ctrl=\(ctrl) index=\(index) owner=\(owner) text='\(text.prefix(60))'")
         answer(r)
     }
 
@@ -347,17 +377,20 @@ final class OrigRunner: ObservableObject {
         let def = (flags & 0x0F) == 4 ? 7 : 2
         var d = ModalResult(); d.value = def
         let box = OrigMessageBox(title: title, text: text, flags: flags)
+        FtLog.shared.i("orig-ui", "메시지 박스 표시 flags=0x\(String(flags, radix: 16)) 제목='\(title)' 내용='\(text.prefix(300))' (사용자 응답 대기)")
         DispatchQueue.main.async { if self.running.get() { self.messageBox = box } }
         return block(default: d).value
     }
 
     fileprivate func onPopup(_ items: [OrigMenuItem]) -> Int {
+        FtLog.shared.i("orig-ui", "팝업 메뉴 표시 항목수=\(items.count) (사용자 선택 대기)")
         DispatchQueue.main.async { if self.running.get() { self.popup = items } }
         return block(default: ModalResult()).value
     }
 
     fileprivate func onDialogStep(hwnd: Int, dlgId: Int, title: String, controls: [OrigDialogControl]) -> ModalResult {
         dialogRevision += 1
+        FtLog.shared.limited(.info, "orig-ui", key: "dlg\(dlgId)#\(controls.count)", max: 3, "대화상자 표시 dlg=\(dlgId) hwnd=\(hwnd) 제목='\(title)' 컨트롤수=\(controls.count) (사용자 입력 대기)")
         let dlg = OrigDialog(id: hwnd, dlgId: dlgId, title: title, controls: controls, revision: dialogRevision)
         DispatchQueue.main.async { if self.running.get() { self.dialog = dlg } }
         var d = ModalResult(); d.owner = hwnd
@@ -501,7 +534,9 @@ final class OrigRunner: ObservableObject {
                                      x: int(o["x"]), y: int(o["y"]), w: int(o["w"]), h: int(o["h"]),
                                      cls: (o["cls"] as? String ?? "").uppercased(),
                                      enabled: o["en"] == nil ? true : bool(o["en"]), checked: bool(o["ck"]),
-                                     selected: o["sel"] == nil ? -1 : int(o["sel"]), text: jsonText(o), items: items)
+                                     selected: o["sel"] == nil ? -1 : int(o["sel"]), text: jsonText(o), items: items,
+                                     rangeMin: o["rmin"] == nil ? nil : int(o["rmin"]),
+                                     rangeMax: o["rmax"] == nil ? nil : int(o["rmax"]))
         }
     }
 }

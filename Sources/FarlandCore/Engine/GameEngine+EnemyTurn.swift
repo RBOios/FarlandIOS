@@ -134,7 +134,9 @@ extension GameEngine {
             guard let gd = data, let unit = activeEnemyUnit, let decision = activeEnemyDecision, let magic = decision.castMagic else { return }
             let skip = config.skipEnemyBattleAnim
             let captured = captureDragonTargets(magic, skip)
+            FtLog.shared.i("magic", "적/AI 마법 시전: \(logUnit(unit)) -> \(logMagic(magic)) 대상타일=(\(decision.magicTargetX),\(decision.magicTargetY)) 연출생략=\(skip)")
             let results = combat.executeMagic(currentMap, gd, unit, magic, decision.magicTargetX, decision.magicTargetY, units, cheats)
+            FtLog.shared.i("magic", "마법 결과 \(results.count)건: " + results.map { r in "\(logUnit(r.target)) 피해\(r.damage) 빗나감\(r.missed) 사망\(r.killed) 메모[\(r.note)]" }.joined(separator: " | "))
             if SpellEffectSequence.usesBattleRandom(isFt2(), magic.id) {
                 startSpellEffect(magic, unit, decision.magicTargetX, decision.magicTargetY, j, skip ? 180 : GameEngine.effectNoLimit)
             }

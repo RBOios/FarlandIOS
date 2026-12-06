@@ -63,6 +63,7 @@ struct LauncherView: View {
     let appVersion: String
     let onDiagnose: (GameVfs.GameVersion) -> Void
     @State private var showSettings = false
+    @State private var showLogs = false
 
     var body: some View {
         GeometryReader { geo in
@@ -83,6 +84,7 @@ struct LauncherView: View {
         }
         .background(LC.rootBg.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { SettingsSheet(host: host, isPresented: $showSettings) }
+        .sheet(isPresented: $showLogs) { LogsSheet(isPresented: $showLogs) }
         .alert(item: Binding(get: { host.notice.map(LauncherNotice.init) }, set: { _ in host.notice = nil })) { n in
             Alert(title: Text(n.text), dismissButton: .default(Text("확인")))
         }
@@ -161,6 +163,7 @@ struct LauncherView: View {
             HStack(spacing: 18) {
                 Button("FT1 데이터 점검") { onDiagnose(.ft1) }.disabled(!host.hasSource(.ft1))
                 Button("FT2 데이터 점검") { onDiagnose(.ft2) }.disabled(!host.hasSource(.ft2))
+                Button("실행 로그 보기") { showLogs = true }
             }
             .font(.system(size: 11.5)).foregroundColor(LC.muted)
             Text("Files 앱의 \u{201C}파랜드 택틱스\u{201D} 폴더에 게임 ZIP을 넣어 두면 자동으로 찾아요.")

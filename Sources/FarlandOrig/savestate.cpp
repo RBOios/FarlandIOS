@@ -7,7 +7,7 @@
 namespace ftorig {
 
 static constexpr uint32_t STATE_MAGIC = 0x53544631u; // "1FTS"
-static constexpr uint32_t STATE_VER   = 2u;
+static constexpr uint32_t STATE_VER   = 3u;
 
 struct BinWriter {
     std::vector<uint8_t> buf;
@@ -99,12 +99,13 @@ bool Win32Env::save_state(const std::string& path) {
     w.pod(primary_surface_ptr);
     w.pod(ddraw_obj_ptr);
     w.pod(dsound_obj_ptr);
+    w.pod(next_com_addr);
     w.pod(next_handle);
     w.pod(current_bgm_track);
     w.pod(bgm_volume_pct);
     w.pod(bgm_playing);
 
-    // 5. DirectDraw Palettes & Surfaces
+    // 5. DirectDraw Palettes, Surfaces, Clippers & COM free lists
     uint32_t npal = uint32_t(dd_palettes.size());
     w.pod(npal);
     for (const auto& kv : dd_palettes) w.pod(kv.second);
@@ -113,10 +114,24 @@ bool Win32Env::save_state(const std::string& path) {
     w.pod(nsurf);
     for (const auto& kv : dd_surfaces) w.pod(kv.second);
 
+    uint32_t nclip = uint32_t(dd_clippers.size());
+    w.pod(nclip);
+    for (const auto& kv : dd_clippers) w.pod(kv.second);
+
     // 6. DirectSound Buffers
     uint32_t ndsb = uint32_t(ds_buffers.size());
     w.pod(ndsb);
     for (const auto& kv : ds_buffers) w.pod(kv.second);
+
+    auto write_u32_vec = [&](const std::vector<uint32_t>& v) {
+        uint32_t n = uint32_t(v.size());
+        w.pod(n);
+        for (uint32_t x : v) w.pod(x);
+    };
+    write_u32_vec(free_dds_ptrs);
+    write_u32_vec(free_ddp_ptrs);
+    write_u32_vec(free_ddc_ptrs);
+    write_u32_vec(free_dsb_ptrs);
 
     // 7. Timers & Message Queue
     uint32_t nt = uint32_t(timers.size());
@@ -223,29 +238,49 @@ bool Win32Env::load_state(const std::string& path) {
     r.pod(primary_surface_ptr);
     r.pod(ddraw_obj_ptr);
     r.pod(dsound_obj_ptr);
+    r.pod(next_com_addr);
     r.pod(next_handle);
     r.pod(current_bgm_track);
     r.pod(bgm_volume_pct);
     r.pod(bgm_playing);
 
-    // 5. DirectDraw Palettes & Surfaces (preserve existing COM stubs!)
+    // 5. DirectDraw Palettes, Surfaces, Clippers (shared vtables stay valid across every stage & scene!)
+    dd_palettes.clear();
     uint32_t npal = 0; r.pod(npal);
     for (uint32_t i = 0; i < npal; ++i) {
         DDrawPalette pal; r.pod(pal);
         dd_palettes[pal.com_ptr] = pal;
     }
+    dd_surfaces.clear();
     uint32_t nsurf = 0; r.pod(nsurf);
     for (uint32_t i = 0; i < nsurf; ++i) {
         DDrawSurface s; r.pod(s);
         dd_surfaces[s.com_ptr] = s;
     }
+    dd_clippers.clear();
+    uint32_t nclip = 0; r.pod(nclip);
+    for (uint32_t i = 0; i < nclip; ++i) {
+        DDrawClipper cl; r.pod(cl);
+        dd_clippers[cl.com_ptr] = cl;
+    }
 
     // 6. DirectSound Buffers
+    ds_buffers.clear();
     uint32_t ndsb = 0; r.pod(ndsb);
     for (uint32_t i = 0; i < ndsb; ++i) {
         DSoundBuffer b; r.pod(b);
         ds_buffers[b.com_ptr] = b;
     }
+
+    auto read_u32_vec = [&](std::vector<uint32_t>& v) {
+        uint32_t n = 0; r.pod(n);
+        v.resize(n);
+        for (uint32_t i = 0; i < n; ++i) r.pod(v[i]);
+    };
+    read_u32_vec(free_dds_ptrs);
+    read_u32_vec(free_ddp_ptrs);
+    read_u32_vec(free_ddc_ptrs);
+    read_u32_vec(free_dsb_ptrs);
 
     // 7. Timers & Queue
     uint32_t nt = 0; r.pod(nt);

@@ -42,6 +42,9 @@ typedef struct FtOrigCallbacks {
 } FtOrigCallbacks;
 
 void ft_orig_set_callbacks(const FtOrigCallbacks* cb);
+// Session log file written by the native player (append mode; the Swift side writes its own lines to the same file).
+// Pass NULL or "" to stop logging.
+void ft_orig_log_set_path(const char* path);
 
 // Returns 1 on success. On failure returns 0 and writes a UTF-8 message into err.
 int  ft_orig_load_game(const char* game_root, const char* save_root, int ft2, int voice, int hard_or_newdata, int debug_mode,

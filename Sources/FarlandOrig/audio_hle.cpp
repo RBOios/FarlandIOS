@@ -48,7 +48,10 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
     if (env.dsbuffer_vtbl_va) return env.dsbuffer_vtbl_va;
 
     std::vector<std::function<void(X86Cpu&)>> vt(21);
-    for (int i = 0; i < 21; ++i) vt[i] = [](X86Cpu& c) { c.ret_stdcall(DS_OK, 1); };
+    for (int i = 0; i < 21; ++i) vt[i] = [i](X86Cpu& c) {
+        log_limited("com", "DSBuffer.vt" + std::to_string(i), 2, LOG_WARN, "미구현 DirectSoundBuffer 메서드 vtable[" + std::to_string(i) + "] 호출 (DS_OK 반환)");
+        c.ret_stdcall(DS_OK, 1);
+    };
     vt[0] = [](X86Cpu& c) { if (c.arg(2)) c.write32(c.arg(2), c.arg(0)); c.ret_stdcall(DS_OK, 3); };
     vt[1] = [](X86Cpu& c) { c.ret_stdcall(2, 1); };
     vt[2] = [&env](X86Cpu& c) {
@@ -56,12 +59,14 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
         auto it = env.ds_buffers.find(self);
         if (it != env.ds_buffers.end()) {
             DSoundBuffer& b = it->second;
-            // Only cut off active playback if looping or explicitly aborted well before its natural end
-            // (so one-shot SFX & voice tails never get clipped during 2x-4x speedhack!).
-            bool still_early = b.playing && (b.looping || (env.virtual_ms + 90.0 < b.play_end_ms));
-            if (!b.is_primary && still_early && env.host.on_stop_pcm) {
+            // Always immediately stop dialogue voice buffers (even under 2x-4x speedhack where
+            // virtual_ms advances faster than real wall-clock playback, preventing overlapping voices!).
+            // For short one-shot SFX, only cut off if looping or aborted early so SFX tails stay crisp.
+            bool still_early = b.playing && (b.looping || b.is_voice || (env.virtual_ms + 90.0 < b.play_end_ms));
+            if (!b.is_primary && (b.is_voice || still_early) && env.host.on_stop_pcm) {
                 env.host.on_stop_pcm(b.host_sound_id);
             }
+            if (env.active_voice_sound_id == b.host_sound_id) env.active_voice_sound_id = 0;
             if (b.owns_data && b.data_va) {
                 env.guest_free(b.data_va);
                 b.data_va = 0;
@@ -143,15 +148,31 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
                                        double(std::max(1, b.bits_per_sample / 8));
                 double dur_ms = (double(b.size) * 1000.0) / bytes_per_sec;
                 b.play_end_ms = env.virtual_ms + std::max(40.0, dur_ms);
+                // Classify dialogue voice clips: opened from DATA/VOICE* or WAVE/STAGE*, OR long mono non-looping clip (>480ms).
+                if (!b.is_voice && !b.looping && b.channels == 1 && dur_ms >= 480.0 && b.sample_rate <= 22050) {
+                    const std::string& lp = env.last_audio_path_low;
+                    if (lp.find("voice") != std::string::npos || lp.find("stage") != std::string::npos ||
+                        lp.find("talk") != std::string::npos || lp.empty() || dur_ms >= 900.0) {
+                        b.is_voice = true;
+                    }
+                }
+                // Enforce single active voice clip so advancing dialogue at 2x-4x NEVER overlaps two voices!
+                if (b.is_voice) {
+                    if (env.active_voice_sound_id != 0 && env.active_voice_sound_id != b.host_sound_id && env.host.on_stop_pcm) {
+                        env.host.on_stop_pcm(env.active_voice_sound_id);
+                    }
+                    env.active_voice_sound_id = b.host_sound_id;
+                }
                 int vol_pct = 100;
                 if (b.volume_mb <= -10000) vol_pct = 0;
                 else if (b.volume_mb < 0) {
                     vol_pct = int(std::round(100.0 * std::pow(10.0, double(b.volume_mb) / 2000.0)));
                     vol_pct = std::max(0, std::min(100, vol_pct));
                 }
+                int tagged_vol = vol_pct | (b.is_voice ? 0x10000 : 0);
                 if (env.host.on_play_pcm && b.data_va && b.size > 0 && c.valid_addr(b.data_va, b.size)) {
                     env.host.on_play_pcm(b.host_sound_id, c.mem + b.data_va, b.size,
-                                         b.sample_rate, b.channels, b.bits_per_sample, b.looping, vol_pct);
+                                         b.sample_rate, b.channels, b.bits_per_sample, b.looping, tagged_vol);
                 }
             }
         }
@@ -188,9 +209,10 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
         if (it != env.ds_buffers.end()) {
             bool was_playing = it->second.playing;
             it->second.playing = false;
-            if (was_playing && !it->second.is_primary && env.host.on_stop_pcm) {
+            if ((was_playing || it->second.is_voice) && !it->second.is_primary && env.host.on_stop_pcm) {
                 env.host.on_stop_pcm(it->second.host_sound_id);
             }
+            if (env.active_voice_sound_id == it->second.host_sound_id) env.active_voice_sound_id = 0;
         }
         c.ret_stdcall(DS_OK, 1);
     };
@@ -242,6 +264,9 @@ static uint32_t create_dsbuffer_com(Win32Env& env, uint32_t desc_va) {
     b.bits_per_sample = bits;
     b.is_primary = is_primary;
     b.owns_data = true;
+    b.is_voice = (!is_primary && (
+        env.last_audio_path_low.find("voice") != std::string::npos ||
+        env.last_audio_path_low.find("stage") != std::string::npos));
     b.host_sound_id = env.next_sound_id++;
     env.ds_buffers[ptr] = b;
     return ptr;
@@ -249,7 +274,10 @@ static uint32_t create_dsbuffer_com(Win32Env& env, uint32_t desc_va) {
 
 void Win32Env::create_dsound_object(uint32_t out_pp_va) {
     std::vector<std::function<void(X86Cpu&)>> vt(11);
-    for (int i = 0; i < 11; ++i) vt[i] = [](X86Cpu& c) { c.ret_stdcall(DS_OK, 1); };
+    for (int i = 0; i < 11; ++i) vt[i] = [i](X86Cpu& c) {
+        log_limited("com", "DirectSound.vt" + std::to_string(i), 2, LOG_WARN, "미구현 DirectSound 메서드 vtable[" + std::to_string(i) + "] 호출 (DS_OK 반환)");
+        c.ret_stdcall(DS_OK, 1);
+    };
     vt[0] = [](X86Cpu& c) { if (c.arg(2)) c.write32(c.arg(2), c.arg(0)); c.ret_stdcall(DS_OK, 3); };
     vt[1] = [](X86Cpu& c) { c.ret_stdcall(2, 1); };
     vt[2] = [](X86Cpu& c) { c.ret_stdcall(0, 1); };
@@ -288,6 +316,7 @@ void Win32Env::create_dsound_object(uint32_t out_pp_va) {
     vt[10] = [](X86Cpu& c) { c.ret_stdcall(DS_OK, 2); };
 
     dsound_obj_ptr = alloc_com_object(vt);
+    ensure_dsbuffer_vtbl(*this);
     if (out_pp_va) cpu.write32(out_pp_va, dsound_obj_ptr);
 }
 
@@ -296,6 +325,7 @@ bool Win32Env::dispatch_audio_api(const ImportEntry& ie) {
     if (nm == "DirectSoundCreate") {
         create_dsound_object(cpu.arg(1));
         AUD_LOGI("DirectSoundCreate -> obj=0x%08X", dsound_obj_ptr);
+        log_line(LOG_INFO, "audio", "DirectSoundCreate -> obj=0x%08X", dsound_obj_ptr);
         cpu.ret_stdcall(DS_OK, 3);
         return true;
     }
@@ -375,6 +405,11 @@ bool Win32Env::dispatch_audio_api(const ImportEntry& ie) {
             of.data = std::move(data);
             of.pos = 0;
             open_files[h] = std::move(of);
+            {
+                std::string low = path;
+                for (char& ch : low) if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');
+                last_audio_path_low = std::move(low);
+            }
             AUD_LOGI("_mioOpenA OK: '%s' (%zuB) -> h=0x%X", path.c_str(), open_files[h].data.size(), h);
             cpu.ret_stdcall(h, 3);
         } else if (path.empty() && info_va) {
@@ -387,6 +422,8 @@ bool Win32Env::dispatch_audio_api(const ImportEntry& ie) {
                 of.data.assign(cpu.mem + pch, cpu.mem + pch + cch);
                 of.pos = 0;
                 open_files[h] = std::move(of);
+                // Memory-backed WAVs in FT1/FT2 are voice clips extracted from DATA/VOICE*.DAT!
+                last_audio_path_low = "data/voice_mem";
                 cpu.ret_stdcall(h, 3);
             } else {
                 cpu.ret_stdcall(0, 3);

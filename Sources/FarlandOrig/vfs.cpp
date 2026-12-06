@@ -1,4 +1,5 @@
 #include "vfs.h"
+#include "ft_log.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -77,6 +78,25 @@ void GameVfs::rebuild_index() {
     }
     VFS_LOGI("VFS indexed %zu files (wave/=%zu, data/voice*=%zu) root=%s",
              index_.size(), wavs, voices, game_root_.c_str());
+    log_line(LOG_INFO, "vfs", "게임 폴더 인덱스: %zu개 파일 (wave=%zu, voice=%zu) root=%s save_root=%s", index_.size(), wavs, voices,
+             game_root_.c_str(), save_root_.c_str());
+    // Save files that ship inside the game folder (size 0 = empty slot) and the ones in the writable save root.
+    int shown = 0;
+    for (const auto& kv : index_) {
+        if (kv.first.rfind("save/", 0) != 0) continue;
+        struct stat st;
+        if (stat(kv.second.c_str(), &st) == 0 && st.st_size > 0 && shown++ < 40)
+            log_line(LOG_INFO, "save", "게임 폴더에 들어있는 세이브: %s (%lld바이트)", kv.first.c_str(), (long long)st.st_size);
+    }
+    if (!save_root_.empty()) {
+        std::unordered_map<std::string, std::string> sidx;
+        scan_dir(save_root_, "", sidx);
+        for (const auto& kv : sidx) {
+            struct stat st;
+            if (stat(kv.second.c_str(), &st) == 0)
+                log_line(LOG_INFO, "save", "앱 저장 폴더 파일: %s (%lld바이트)", kv.first.c_str(), (long long)st.st_size);
+        }
+    }
 }
 
 std::string GameVfs::normalize_rel(const std::string& win_path) const {
@@ -128,7 +148,14 @@ std::string GameVfs::resolve_read_path(const std::string& win_path) const {
         std::unordered_map<std::string, std::string> save_idx;
         scan_dir(save_root_, "", save_idx);
         auto sit = save_idx.find(low);
-        if (sit != save_idx.end()) return sit->second;
+        if (sit != save_idx.end()) {
+            if (low.rfind("save/", 0) == 0) log_limited("save", "r-app:" + low, 20, LOG_INFO, "읽기 " + low + " -> 앱 저장 폴더");
+            return sit->second;
+        }
+    }
+    if (low.rfind("save/", 0) == 0) {
+        auto gi = index_.find(low);
+        log_limited("save", "r-game:" + low, 20, LOG_INFO, "읽기 " + low + " -> " + (gi != index_.end() ? "게임 폴더(원본 파일)" : "없음"));
     }
 
     auto it = index_.find(low);
@@ -141,6 +168,19 @@ std::string GameVfs::resolve_read_path(const std::string& win_path) const {
         auto it2 = index_.find(alt);
         if (it2 != index_.end()) return it2->second;
     }
+    // Space <-> Underscore fallback (FT1 MAGIC.DAT lists "BREATH 1..6" while disk ships "BREATH_1..6.APD";
+    // without it LoadApd returns NULL and Haste (BREATH 4) null-derefs -> "OOB read32 @0x70").
+    if (low.find(' ') != std::string::npos) {
+        std::string alt = low;
+        for (char& c : alt) if (c == ' ') c = '_';
+        auto it3 = index_.find(alt);
+        if (it3 != index_.end()) return it3->second;
+        if (alt.size() >= 2) {
+            alt.back() = '_';
+            auto it4 = index_.find(alt);
+            if (it4 != index_.end()) return it4->second;
+        }
+    }
     return "";
 }
 
@@ -149,6 +189,7 @@ std::string GameVfs::resolve_write_path(const std::string& win_path) const {
     if (rel.empty() || save_root_.empty()) return "";
     // Normalize filename uppercase/lowercase cleanly inside save_root
     std::string full = save_root_ + "/" + rel;
+    if (to_lower_ascii(rel).rfind("save/", 0) == 0) log_limited("save", "w:" + rel, 20, LOG_INFO, "쓰기 " + rel + " -> " + full);
     size_t slash = full.rfind('/');
     if (slash != std::string::npos) mkdirs(full.substr(0, slash));
     return full;

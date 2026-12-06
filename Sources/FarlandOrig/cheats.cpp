@@ -42,6 +42,9 @@ struct MapAddrs {
     uint32_t debug_va;       // int32 original debugmode flag (controls 40020 stage clear & 40026 turn refresh)
     uint32_t fullscreen_va;  // int32 original fullscreen flag (controls 40030 DirectDraw fullscreen minimap!)
     uint32_t game_mode_va;   // uint16 game mode (4=event cutscene, 6=fullscreen minimap, 7=banner)
+    uint32_t set_cam_center_va; // Native cdecl SetCameraCenter(wx, wy, out_cx, out_cy) -> clamps cam & resyncs ALL 50 unit sprites!
+    uint32_t level_up_va;    // Native cdecl LevelUpUnit(Unit* u, int rand_growth, int show_msg) -> growth + heal + learn skills!
+    uint32_t pending_lv_va;  // int32 pending level-ups during EXP bar animation (0 when EXP bar inactive)
 };
 
 static constexpr MapAddrs FT1_ADDRS = {
@@ -53,7 +56,10 @@ static constexpr MapAddrs FT1_ADDRS = {
     0x00473638u, 0x0047363Cu,
     0x00452FC8u, 0x00461310u,
     0x00452FB8u, 0x00469CC8u,
-    0x004548B4u
+    0x004548B4u,
+    0x0041F97Du,
+    0x0042B853u,
+    0x004683E8u
 };
 
 static constexpr MapAddrs FT2_ADDRS = {
@@ -65,7 +71,10 @@ static constexpr MapAddrs FT2_ADDRS = {
     0x00468E00u, 0x00468E04u,
     0x0044AAA8u, 0x0045EFC8u,
     0x0044AA98u, 0x0046AEB0u,
-    0x00448484u
+    0x00448484u,
+    0x0042EA20u,
+    0x0041DA90u,
+    0x004553D0u
 };
 
 static inline const MapAddrs& get_addrs(bool is_ft2) {
@@ -277,20 +286,85 @@ static void map_pan_camera_for_tile(X86Cpu& cpu, const MapAddrs& A, int tx, int 
     }
     ncx = std::max<int32_t>(0, std::min(max_cx, ncx));
     ncy = std::max<int32_t>(0, std::min(max_cy, ncy));
-    if (ncx != cam_x) cpu.write32(A.cam_x_va, uint32_t(ncx));
-    if (ncy != cam_y) cpu.write32(A.cam_y_va, uint32_t(ncy));
+    if (ncx != cam_x || ncy != cam_y) {
+        // CRITICAL: Never write cam_x/cam_y directly without resyncing cached unit sprites!
+        // Invoke FT.EXE 0x41F97D / FT2.EXE 0x42EA20 SetCameraCenter(cx+320, cy+240, 0, 0) which updates
+        // cam_x/cam_y, hides stale cursor sprite, AND calls SyncUnits (0x42C7AD / 0x41E3E0) to reposition
+        // EVERY unit's cached sprite handles (+0x70/+0x74/+0x78) so map & characters NEVER shift apart!
+        if (A.set_cam_center_va && !cpu.faulted && !cpu.halted) {
+            cpu.call_cdecl(A.set_cam_center_va, {
+                uint32_t(ncx + SCREEN_W / 2),
+                uint32_t(ncy + SCREEN_H / 2),
+                0u, 0u
+            }, 500000ULL);
+        } else {
+            cpu.write32(A.cam_x_va, uint32_t(ncx));
+            cpu.write32(A.cam_y_va, uint32_t(ncy));
+        }
+    }
 }
 
 static int16_t s_prev_exp[UNIT_SLOTS];
 static bool s_prev_exp_valid[UNIT_SLOTS];
+static int s_exp_settled_frames = 0;
+
+static void native_apply_level_up(X86Cpu& cpu, const MapAddrs& A, uint32_t u) {
+    int16_t lv = int16_t(cpu.read16(u + 0x04));
+    if (lv <= 0 || lv >= 99) return;
+    cpu.write16(u + 0x04, uint16_t(lv + 1));
+    int16_t min_exp = int16_t(lv * 100);
+    int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
+    if (cur_exp < min_exp) cpu.write16(u + 0x2C, uint16_t(min_exp));
+    if (A.level_up_va && !cpu.faulted && !cpu.halted) {
+        // Native cdecl LevelUpUnit(Unit* u, int apply_rand_growth=1, int show_msg=0):
+        // computes class stat growth, heals HP/MP to full, AND learns all skills unlocked at u->level!
+        cpu.call_cdecl(A.level_up_va, {u, 1u, 0u}, 2000000ULL);
+    } else {
+        cpu.write16(u + 0x24, uint16_t(std::min<int>(999, int(cpu.read16(u + 0x24)) + 8)));
+        cpu.write16(u + 0x26, cpu.read16(u + 0x24));
+        cpu.write16(u + 0x28, uint16_t(std::min<int>(999, int(cpu.read16(u + 0x28)) + 4)));
+        cpu.write16(u + 0x2A, cpu.read16(u + 0x28));
+    }
+}
 
 void Win32Env::apply_cheats_tick() {
+    const MapAddrs& A = get_addrs(is_ft2);
+    uint32_t base = A.units_va;
+    if (!cpu.valid_addr(base, UNIT_STRIDE * UNIT_SLOTS)) return;
+
+    // Safeguard for "last boss kill fills EXP bar without leveling up":
+    // When EXP bar animation is NOT active (pending_lv == 0 and idle/event settled for >= 20 ticks),
+    // commit any overflowed cumulative EXP (cur_exp >= lv * 100) via the native level-up function!
+    int32_t pending_lv = cpu.valid_addr(A.pending_lv_va, 4) ? int32_t(mem_r32(cpu, A.pending_lv_va)) : 0;
+    uint16_t gmode = cpu.valid_addr(A.game_mode_va, 2) ? mem_r16(cpu, A.game_mode_va) : 0;
+    if (pending_lv == 0 && (gmode == 0 || gmode == 1 || gmode == 4)) {
+        if (s_exp_settled_frames < 60) ++s_exp_settled_frames;
+    } else {
+        s_exp_settled_frames = 0;
+    }
+
     if (!cheats.god_mode && !cheats.one_hit_kill && !cheats.infinite_actions && !cheats.exp_5x) {
         std::memset(s_prev_exp_valid, 0, sizeof(s_prev_exp_valid));
+        if (s_exp_settled_frames >= 24) {
+            for (int i = 0; i < UNIT_SLOTS; ++i) {
+                uint32_t u = base + uint32_t(i) * UNIT_STRIDE;
+                int16_t uid = int16_t(cpu.read16(u + 0x00));
+                if (uid <= 0) continue;
+                int16_t team = int16_t(cpu.read16(u + 0x12));
+                int16_t max_hp = int16_t(cpu.read16(u + 0x24));
+                int16_t lv = int16_t(cpu.read16(u + 0x04));
+                int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
+                if (team == 0 && max_hp > 0 && max_hp <= 9999 && lv > 0 && lv < 99 && cur_exp >= lv * 100) {
+                    int safety = 0;
+                    while (lv < 99 && cur_exp >= lv * 100 && safety++ < 10) {
+                        native_apply_level_up(cpu, A, u);
+                        lv = int16_t(cpu.read16(u + 0x04));
+                    }
+                }
+            }
+        }
         return;
     }
-    uint32_t base = get_addrs(is_ft2).units_va;
-    if (!cpu.valid_addr(base, UNIT_STRIDE * UNIT_SLOTS)) return;
 
     for (int i = 0; i < UNIT_SLOTS; ++i) {
         uint32_t u = base + uint32_t(i) * UNIT_STRIDE;
@@ -315,10 +389,11 @@ void Win32Env::apply_cheats_tick() {
                 cpu.write32(u + 0x60, 0);
             }
             if (cheats.exp_5x) {
+                // u+0x2C is CUMULATIVE EXP (0..9899 = 0x26AB in FT1/FT2, NOT 0..99!)
                 int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
                 if (s_prev_exp_valid[i] && cur_exp > s_prev_exp[i] && cur_exp - s_prev_exp[i] < 100) {
                     int delta = cur_exp - s_prev_exp[i];
-                    int boosted = std::min(99, int(cur_exp) + delta * 4);
+                    int boosted = std::min(9899, int(cur_exp) + delta * 4);
                     cpu.write16(u + 0x2C, uint16_t(boosted));
                     cur_exp = int16_t(boosted);
                 }
@@ -326,6 +401,15 @@ void Win32Env::apply_cheats_tick() {
                 s_prev_exp_valid[i] = true;
             } else {
                 s_prev_exp_valid[i] = false;
+            }
+            if (s_exp_settled_frames >= 24) {
+                int16_t lv = int16_t(cpu.read16(u + 0x04));
+                int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
+                int safety = 0;
+                while (lv > 0 && lv < 99 && cur_exp >= lv * 100 && safety++ < 10) {
+                    native_apply_level_up(cpu, A, u);
+                    lv = int16_t(cpu.read16(u + 0x04));
+                }
             }
         } else if (team >= 2 && team <= 6) {
             if (cheats.one_hit_kill && cur_hp > 1) {
@@ -363,7 +447,8 @@ static constexpr uint32_t FT1_LEVELUP_FN = 0x0042B853u;
 static constexpr uint32_t FT2_LEVELUP_FN = 0x0041DA90u;
 
 void Win32Env::cheat_level_up_all() {
-    uint32_t base = get_addrs(is_ft2).units_va;
+    const MapAddrs& A = get_addrs(is_ft2);
+    uint32_t base = A.units_va;
     if (!cpu.valid_addr(base, UNIT_STRIDE * UNIT_SLOTS)) return;
     const uint32_t fn = is_ft2 ? FT2_LEVELUP_FN : FT1_LEVELUP_FN;
     const bool can_call = cpu.valid_addr(fn, 16) && !cpu.faulted && !cpu.halted;
@@ -409,9 +494,9 @@ void Win32Env::safe_inject_menu_command(uint16_t cmd_id, bool needs_debug) {
     bool in_map = map_get_dim(cpu, A, mb, gp, ot, dim);
     int32_t phase = (in_map && cpu.valid_addr(A.phase_va, 4)) ? int32_t(mem_r32(cpu, A.phase_va)) : 0;
 
-    // If an ally's move/skill/item range is open (phase 1/3/4), cancel it first so original FT1/FT2
+    // If an ally's move/facing/skill/item range is open (phase 1/2/3/4), cancel it first so original FT1/FT2
     // does NOT silently ignore F2/F3/F5/F10/ClearCondition/StageClear/TurnRefresh!
-    if (in_map && (phase == 1 || phase == 3 || phase == 4)) {
+    if (in_map && (phase == 1 || phase == 2 || phase == 3 || phase == 4)) {
         pending_menu_cmd = cmd_id;
         pending_menu_cmd_needs_debug = needs_debug;
         pending_menu_cmd_frames = 12;
@@ -427,8 +512,8 @@ void Win32Env::safe_inject_menu_command(uint16_t cmd_id, bool needs_debug) {
         cpu.write32(A.debug_va, 1u);
         restore_debug_flag_frames = 6;
     }
-    // 40030 (F3 전체 지도): use the built-in DirectDraw fullscreen tactical minimap instead of a separate Win32 child window!
-    if (cmd_id == 40030 && cpu.valid_addr(A.fullscreen_va, 4)) {
+    // 40030 (F3 전체 지도) & 40010 (F2 유니트 일람): use fullscreen modal path so Unit List & Minimap ALWAYS open reliably!
+    if ((cmd_id == 40030 || cmd_id == 40010) && cpu.valid_addr(A.fullscreen_va, 4)) {
         if (restore_fs_flag_frames == 0) {
             saved_fs_flag_val = cpu.read32(A.fullscreen_va);
         }

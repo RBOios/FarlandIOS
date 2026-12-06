@@ -394,6 +394,7 @@ extension GameEngine {
 
     public func endPlayerTurn() {
         guard state == .battlePlayer else { return }
+        FtLog.shared.i("turn", "플레이어 턴 종료 (턴 \(currentTurn))")
         discardPlannedMove()
         ui?.closeAllOverlays()
         clearHighlights()

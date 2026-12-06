@@ -98,6 +98,7 @@ extension GameEngine {
     }
 
     func startSpellEffect(_ magic: GameData.MagicDef, _ unit: Unit, _ x: Int, _ y: Int, _ nowMs: Int64, _ maxMs: Int) {
+        FtLog.shared.d("effect", "마법 이펙트 시작: \(logMagic(magic)) 시전자=\(logUnit(unit)) 위치=(\(x),\(y)) 최대=\(maxMs)ms")
         startBattleEffect(magic.apdName, "EFFECT", x, y, nowMs, maxMs)
         guard let apd = activeEffectApd else { return }
         let ft2 = isFt2()
@@ -453,7 +454,9 @@ extension GameEngine {
         let now = currentNowMs()
         let skip = config.skipAllyBattleAnim
         let dragonTargets = captureDragonTargets(magic, skip)
+        FtLog.shared.i("magic", "플레이어 마법 시전: \(logUnit(unit)) -> \(logMagic(magic)) 대상타일=(\(x),\(y)) 연출생략=\(skip) 이펙트시작=\(startEffectNow)")
         let results = combat.executeMagic(currentMap, data, unit, magic, x, y, units, cheats)
+        FtLog.shared.i("magic", "마법 결과 \(results.count)건: " + results.map { r in "\(logUnit(r.target)) 피해\(r.damage) 빗나감\(r.missed) 사망\(r.killed) 메모[\(r.note)]" }.joined(separator: " | "))
         if startEffectNow {
             startSpellEffect(magic, unit, x, y, now, skip ? 260 : GameEngine.effectNoLimit)
         }
