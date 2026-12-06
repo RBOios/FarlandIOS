@@ -13,6 +13,8 @@ public protocol GameUi: AnyObject {
     func closeAllOverlays()
     func hasOverlay() -> Bool
     var isShopOverlayOpen: Bool { get }
+    /// True while no overlay window is open (`CustomUi.overlay == .none`); GameEngine.onAction* reads it.
+    var isNoOverlay: Bool { get }
     func onEnterTitle()
     func onEnterLauncher()
 
@@ -50,6 +52,8 @@ public protocol GameUi: AnyObject {
 }
 
 public extension GameUi {
+    /// Default so existing conformers keep compiling.
+    var isNoOverlay: Bool { !hasOverlay() }
     /// Default so existing conformers (tests) keep compiling.
     func cancelPointer() {}
     /// v1.0.75: modal notice (e.g. after the ending credits). Default no-op.
