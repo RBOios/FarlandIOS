@@ -47,6 +47,21 @@ void X86Cpu::set_fault(const char* reason, uint32_t addr) {
     std::snprintf(buf, sizeof(buf), "%s @ addr=0x%08X (EIP=0x%08X ESP=0x%08X EAX=0x%08X)",
                   reason, addr, eip, regs[REG_ESP], regs[REG_EAX]);
     fault_msg = buf;
+    // Extra diagnostics: instruction start, its bytes, registers and the last executed instruction starts.
+    char ex[512];
+    int n = std::snprintf(ex, sizeof(ex), "\ninsn=0x%08X bytes=", cur_insn_eip);
+    for (int i = 0; i < 8 && n < 200; ++i) {
+        uint32_t a = cur_insn_eip + uint32_t(i);
+        n += std::snprintf(ex + n, sizeof(ex) - size_t(n), "%02X ", (a >= 0x1000u && a < GUEST_MEM_SIZE && mem) ? mem[a] : 0);
+    }
+    n += std::snprintf(ex + n, sizeof(ex) - size_t(n), "\nEBX=%08X ECX=%08X EDX=%08X ESI=%08X EDI=%08X EBP=%08X",
+                       regs[REG_EBX], regs[REG_ECX], regs[REG_EDX], regs[REG_ESI], regs[REG_EDI], regs[REG_EBP]);
+    n += std::snprintf(ex + n, sizeof(ex) - size_t(n), "\ntrace:");
+    for (uint32_t i = 0; i < 24 && n < 480; ++i) {
+        uint32_t v = trace_eip[(trace_pos + i) % 24];
+        if (v) n += std::snprintf(ex + n, sizeof(ex) - size_t(n), " %X", v);
+    }
+    fault_msg += ex;
 }
 
 uint8_t X86Cpu::alu8(int op, uint8_t a, uint8_t b) {
@@ -967,6 +982,9 @@ bool X86Cpu::step_one() {
     }
 
     uint32_t insn_eip = eip;
+    cur_insn_eip = insn_eip;
+    trace_eip[trace_pos % 24] = insn_eip;
+    ++trace_pos;
     bool op16 = false;
     bool addr16 = false;
     uint32_t seg_base = 0;

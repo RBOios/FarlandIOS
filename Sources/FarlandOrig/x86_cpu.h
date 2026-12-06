@@ -67,6 +67,13 @@ struct X86Cpu {
     int call_depth = 0;
     std::string fault_msg;
     uint64_t insn_count = 0;
+    // Diagnostics: start address of the instruction being executed + ring buffer of the last instruction starts.
+    uint32_t cur_insn_eip = 0;
+    uint32_t trace_eip[24] = {0};
+    uint32_t trace_pos = 0;
+    // Reads from the null page (addr < 0x1000) return 0 instead of aborting the game (original Windows code that
+    // only works because of emulation differences); counted for the fault report.
+    uint32_t null_page_reads = 0;
 
     HleDispatcher hle_dispatch = nullptr;
     void* hle_user = nullptr;
@@ -84,15 +91,15 @@ struct X86Cpu {
     }
 
     inline uint8_t read8(uint32_t addr) {
-        if (!valid_addr(addr, 1)) { set_fault("OOB read8", addr); return 0; }
+        if (!valid_addr(addr, 1)) { if (addr < 0x1000u) { ++null_page_reads; return 0; } set_fault("OOB read8", addr); return 0; }
         return mem[addr];
     }
     inline uint16_t read16(uint32_t addr) {
-        if (!valid_addr(addr, 2)) { set_fault("OOB read16", addr); return 0; }
+        if (!valid_addr(addr, 2)) { if (addr < 0x1000u) { ++null_page_reads; return 0; } set_fault("OOB read16", addr); return 0; }
         return uint16_t(mem[addr]) | (uint16_t(mem[addr + 1]) << 8);
     }
     inline uint32_t read32(uint32_t addr) {
-        if (!valid_addr(addr, 4)) { set_fault("OOB read32", addr); return 0; }
+        if (!valid_addr(addr, 4)) { if (addr < 0x1000u) { ++null_page_reads; return 0; } set_fault("OOB read32", addr); return 0; }
         return uint32_t(mem[addr]) | (uint32_t(mem[addr + 1]) << 8) |
                (uint32_t(mem[addr + 2]) << 16) | (uint32_t(mem[addr + 3]) << 24);
     }
