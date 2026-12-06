@@ -482,13 +482,3 @@ The Android app starts in `MainActivity` (title, 3 control-mode tabs, two game c
 and cannot JIT, so it would need an interpreter-based x86 core. `원본 디버그` and `마우스 감도 (원본)` / `원본 BGM 볼륨` are stored but unused for the same reason.
 Also not ported: ZIP extraction and the busy badge (iOS reads ZIPs in place) and SAF folder import (the iOS picker returns a security-scoped URL).
 Tests: `LauncherSettingsTests` (cycles, names, sync + clamps through `GameConfig`, in-game changes, first launch). Not compiled here: CI is the first check.
-
-
-## ◆ 원본 시작: where saves live (Sources/FarlandOrig/vfs.cpp)
-* **Writes** of the original game always go to `Documents/saves_orig/<FT1|FT2>/…` (e.g. `SAVE/SAVE00.DAT`); the game folder / unpacked ZIP is never modified.
-  Emulator save states go to `Documents/savestates_orig/<ver>/`. The remaster's own saves are in `Documents/saves/`.
-* **Reads** used to check `saves_orig` first and then the whole game folder, so the PC saves shipped in the user's ZIP (`SAVE/SAVE00..26.DAT`) showed up
-  in the original's load dialog whenever `saves_orig` had no file of the same name. `GameVfs::resolve_read_path` now skips `SAVE/…` of the game folder
-  (`set_ignore_game_saves(true)` is the default), matching the remaster. Everything else (DATA, BMP, WAVE …) is still read from the game folder.
-* To import a PC save on purpose: copy it into `Documents/saves_orig/FT1/SAVE/` (or FT2) with the Files app.
-* Check: `Tests/NativeHost/vfs_saves_test.cpp` (plain g++, see the first line of the file).
