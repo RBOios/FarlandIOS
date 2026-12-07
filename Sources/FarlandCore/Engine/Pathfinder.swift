@@ -202,7 +202,7 @@ public enum Pathfinder {
         return false
     }
 
-    public static func computeDirectionalLine(_ map: Fm2Map?, _ x: Int, _ y: Int, _ dir: Int, _ minRange: Int, _ maxRange: Int) -> [[Int]] {
+    public static func computeDirectionalLine(_ map: Fm2Map?, _ x: Int, _ y: Int, _ dir: Int, _ minRange: Int, _ maxRange: Int, units: [Unit?]? = nil) -> [[Int]] {
         var list: [[Int]] = []
         guard let map = map else { return list }
         let d = dir & 3
@@ -212,13 +212,23 @@ public enum Pathfinder {
             let tx = (DX[d] * step) + x
             let ty = (DY[d] * step) + y
             if !map.inBounds(tx, ty) { break }
-            if let t = map.getTile(tx, ty), t.blockA == 0 { list.append([tx, ty]) }
+            if let t = map.getTile(tx, ty), t.blockA == 0 || hasActiveUnit(units, tx, ty) { list.append([tx, ty]) }
             step += 1
         }
         return list
     }
 
-    public static func computeRangeDiamond(_ map: Fm2Map?, _ x: Int, _ y: Int, _ minRange: Int, _ maxRange: Int) -> [[Int]] {
+    /// Android v1.0.8: tiles occupied by an active, visible unit stay targetable even when blockA != 0
+    /// (FT2 STAGE61 enemy on cliff tile (13,25) otherwise cannot be attacked -> soft-lock).
+    static func hasActiveUnit(_ units: [Unit?]?, _ gx: Int, _ gy: Int) -> Bool {
+        guard let units = units else { return false }
+        for u in units {
+            if let u = u, u.isActive(), u.visible, u.mapX == gx, u.mapY == gy { return true }
+        }
+        return false
+    }
+
+    public static func computeRangeDiamond(_ map: Fm2Map?, _ x: Int, _ y: Int, _ minRange: Int, _ maxRange: Int, units: [Unit?]? = nil) -> [[Int]] {
         var list: [[Int]] = []
         guard let map = map else { return list }
         let lo = max(0, minRange)
@@ -230,7 +240,7 @@ public enum Pathfinder {
                 if dist >= lo && dist <= hi {
                     let tx = x + dx
                     let ty = y + dy
-                    if map.inBounds(tx, ty), let t = map.getTile(tx, ty), t.blockA == 0 {
+                    if map.inBounds(tx, ty), let t = map.getTile(tx, ty), t.blockA == 0 || hasActiveUnit(units, tx, ty) {
                         list.append([tx, ty])
                     }
                 }

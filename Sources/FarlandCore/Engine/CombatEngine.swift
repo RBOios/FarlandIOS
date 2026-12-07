@@ -551,11 +551,17 @@ public final class CombatEngine {
         guard let item = item else { return r }
         if item.specialMagicId == 69 && !target.isAlive() {
             target.status = 0
+            target.visible = true                                      // Android v1.0.5
             target.activeAnimName = "STAND"                            // v1.0.75
             target.animLoop = true
             target.curHp = min(target.maxHp, max(20, item.hpBonus))
             r.damage = -target.curHp
             r.note = "부활!"
+            return r
+        }
+        if item.specialMagicId == 69 && target.status == Unit.STATUS_SLEEP {   // Android v1.0.5: wake a sleeping ally
+            target.status = Unit.STATUS_NORMAL
+            r.note = "기상!"
             return r
         }
         if item.atkBonus > 0 || item.defBonus > 0 || item.intBonus > 0 || item.mdefBonus > 0 || item.agiBonus > 0 {

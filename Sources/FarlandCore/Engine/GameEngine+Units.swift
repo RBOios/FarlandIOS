@@ -54,6 +54,9 @@ extension GameEngine {
         }
         unit.curHp = unit.maxHp
         unit.curMp = unit.maxMp
+        // Android v1.0.5: cumulative EXP lives in [(level-1)*100 ..< level*100); a Lv.5 joiner must start at 400/500, never 0/500.
+        let minExp = (level - 1) * 100
+        if unit.exp < minExp { unit.exp = minExp }
     }
 
     /// STAGEnnn.DAT: 28-byte records (u16 id, u16 race, u16 level, u16 dir, s32 x, s32 y, u16 state,
@@ -125,6 +128,8 @@ extension GameEngine {
                 u.team = 0
                 u.status = state == 1 ? 1 : 0
                 if u.status == 0 && u.curHp <= 0 { u.curHp = max(1, u.maxHp) }
+                let minExp = (max(1, u.level) - 1) * 100
+                if u.exp < minExp { u.exp = minExp }
                 u.canMove = true
                 u.canAct = true
                 u.visible = isFt2() || state != hiddenPlacementStatus()
@@ -204,6 +209,17 @@ extension GameEngine {
             }
         }
         return hiddenMatch
+    }
+
+    /// Android v1.0.5: a KO'd ally standing on (x, y) that a revive item (specialMagicId == 69) may target.
+    public func findRevivableAllyAt(_ user: Unit?, _ x: Int, _ y: Int) -> Unit? {
+        guard let user = user else { return nil }
+        for u in units {
+            guard let u = u, u.isActive(), u.visible, !u.isAlive() else { continue }
+            if u.team == 7 || u.isFt1Scenery() { continue }
+            if user.isSameSide(u) && u.mapX == x && u.mapY == y { return u }
+        }
+        return nil
     }
 
     public func findUnitAt(_ x: Int, _ y: Int) -> Unit? {

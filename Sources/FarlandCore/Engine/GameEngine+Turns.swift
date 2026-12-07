@@ -142,6 +142,15 @@ extension GameEngine {
             }
             if (!hasLivingEnemies() || !hasLivingAllies()) && checkBattleEndConditions() { return }
             if resume == nil || !resume!() {
+                // Android v1.0.8: restore standard battle sprites after mid-battle cutscenes (event-only CHAR_xxV/xxC.APD, FT2 stage 3 Al).
+                for i in 0..<50 {
+                    if let u = units[i], u.isActive(), u.team != 7, u.isAlive(), u.spriteSuffix != "a" || u.customApdName != nil {
+                        u.spriteSuffix = "a"
+                        u.customApdName = nil
+                        u.activeAnimName = "STAND"
+                        u.animLoop = true
+                    }
+                }
                 if !enemyQueue.isEmpty {
                     state = .battleEnemy
                     enemyStepPhase = 0

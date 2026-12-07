@@ -237,6 +237,12 @@ extension GameEngine {
                 fading = fadeAlpha > 0
             }
         }
+        // Android v1.0.7: the same single palette: fading to a visible tint also releases a pending white-out.
+        if (palTargetR > 0.01 || palTargetG > 0.01 || palTargetB > 0.01) && (whiteFlash > 0.005 || whiteFlashTarget > 0) {
+            whiteFlashTarget = 0
+            whiteFlashSpeed = max(whiteFlashSpeed, palSpeed)
+            if speed >= 50.0 { whiteFlash = 0 }
+        }
     }
 
     public func resetPaletteTint(_ speed: Float) {
@@ -633,6 +639,11 @@ extension GameEngine {
             units[i] = u
             u.slotIndex = i
             u.ft2Unit = isFt2()
+            // Android v1.0.5: repair broken EXP of older saves (hero exp below the level's floor).
+            if u.isActive() && u.isPlayerControlled() && u.level > 1 {
+                let minExp = (u.level - 1) * 100
+                if u.exp < minExp { u.exp = minExp }
+            }
         }
         triggeredEvents.removeAll()
         if sd.hasCheckpoint {
@@ -839,6 +850,13 @@ extension GameEngine {
         fadeSpeed = max(Float(0.8), min(Float(8.0), Float(speed) * 0.18))
         if toBlack && fadeAlpha >= 1.0 { fading = false }
         if !toBlack && fadeAlpha <= 0.0 { fading = false }
+        // Android v1.0.6 / v1.0.7: a fade (in or out) also takes a scripted white-out (SUBOP 22) away — the PC game has a single
+        // palette fade. Without it the screen stayed white after FT2's hand spell (EVENT01) and behind FT2 EVENT14 / EVENT15 dialogue.
+        if whiteFlash > 0.005 || whiteFlashTarget > 0 {
+            whiteFlashTarget = 0
+            whiteFlashSpeed = max(whiteFlashSpeed, fadeSpeed)
+            if !toBlack { fading = true }
+        }
     }
 
     public func isFading() -> Bool { fading }
@@ -846,6 +864,8 @@ extension GameEngine {
     public func finishFadeImmediately() {
         fadeAlpha = fadeToBlack ? 1.0 : 0.0
         fading = false
+        whiteFlashTarget = 0
+        whiteFlash = 0
     }
 
     public func getFadeAlpha() -> Float { fadeAlpha }

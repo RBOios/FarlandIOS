@@ -142,6 +142,7 @@ bool Win32Env::load_game(const std::string& game_root, const std::string& save_r
     grid_cursor_active = false;
     last_unacted_ally_idx = -1;
     virtual_ms = 1000.0;
+    audio_clock_ms = 0.0;
     quit_posted = false;
     fb_dirty = false;
     present_count = 0;
@@ -151,6 +152,7 @@ bool Win32Env::load_game(const std::string& game_root, const std::string& save_r
 
     vfs.set_roots(game_root, save_root);
     load_inmm_ini();
+    load_item_stat_tags(hard_or_newdata);
 
     std::string exe_name = ft2 ? "FT2.EXE" : "FT.EXE";
     std::vector<uint8_t> exe_bytes;
@@ -226,6 +228,92 @@ void Win32Env::inject_mouse_move(int x, int y) {
     post_msg(main_hwnd, 0x0200u, wp, lp); // WM_MOUSEMOVE
 }
 
+void Win32Env::load_item_stat_tags(bool hard_or_newdata) {
+    item_stat_tags_cp949.clear();
+    std::vector<uint8_t> raw;
+    bool loaded = false;
+    if (is_ft2 && hard_or_newdata) loaded = vfs.read_file("DATA/ITEM.NDT", raw, true);
+    if (!loaded) loaded = vfs.read_file("DATA/ITEM.DAT", raw, true);
+    if (!loaded || raw.size() < 56) return;
+
+    auto s16 = [&](size_t off) -> int {
+        return int(int16_t(uint16_t(raw[off]) | (uint16_t(raw[off + 1]) << 8)));
+    };
+    size_t count = raw.size() / 56;
+    for (size_t i = 0; i < count; ++i) {
+        size_t o = i * 56;
+        size_t nlen = 0;
+        while (nlen < 20 && raw[o + nlen] != 0) ++nlen;
+        std::string name(reinterpret_cast<const char*>(raw.data() + o), nlen);
+        while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) name.pop_back();
+        size_t lead = 0;
+        while (lead < name.size() && (name[lead] == ' ' || name[lead] == '\t')) ++lead;
+        if (lead > 0) name.erase(0, lead);
+        if (name.empty()) continue;
+
+        int hp   = s16(o + 22);
+        int mp   = s16(o + 24);
+        int atk  = s16(o + 26);
+        int def  = s16(o + 28);
+        int intl = s16(o + 30);
+        int mdef = s16(o + 32);
+        int agi  = s16(o + 34);
+        int minr = s16(o + 42);
+        int maxr = s16(o + 44);
+        int cat  = s16(o + 46); // 0=consumable, 1=weapon, 2=armor, 3=accessory
+
+        std::string stats;
+        auto add_stat = [&](const char* k, int v) {
+            if (v == 0) return;
+            if (!stats.empty()) stats += ' ';
+            char b[32];
+            std::snprintf(b, sizeof(b), "%s%+d", k, v);
+            stats += b;
+        };
+        add_stat("ATK", atk);
+        add_stat("DEF", def);
+        add_stat("INT", intl);
+        add_stat("MDEF", mdef);
+        add_stat("AGI", agi);
+        add_stat("HP", hp);
+        add_stat("MP", mp);
+        if (cat == 1 && maxr > 1) {
+            if (!stats.empty()) stats += ' ';
+            char b[32];
+            std::snprintf(b, sizeof(b), "RNG%d-%d", std::max(1, minr), maxr);
+            stats += b;
+        }
+        if (!stats.empty() && item_stat_tags_cp949.find(name) == item_stat_tags_cp949.end()) {
+            item_stat_tags_cp949[name] = "  [" + stats + "]";
+        }
+    }
+}
+
+std::string Win32Env::enrich_item_cp949(const std::string& raw_cp949) const {
+    if (raw_cp949.empty() || item_stat_tags_cp949.empty()) return raw_cp949;
+    // Trim leading/trailing spaces and strip trailing price/count columns (e.g. Shop "쇼트 소드   100G")
+    auto trim = [](std::string s) {
+        size_t a = 0;
+        while (a < s.size() && (s[a] == ' ' || s[a] == '\t')) ++a;
+        size_t b = s.size();
+        while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) --b;
+        return s.substr(a, b - a);
+    };
+    std::string t = trim(raw_cp949);
+    auto it = item_stat_tags_cp949.find(t);
+    if (it != item_stat_tags_cp949.end()) return raw_cp949 + it->second;
+    // Try prefix before double-space or tab (Shop rows: "<ItemName>   <Price>")
+    size_t sp2 = t.find("  ");
+    size_t tb = t.find('\t');
+    size_t cut = std::min(sp2, tb);
+    if (cut != std::string::npos && cut > 0) {
+        std::string head = trim(t.substr(0, cut));
+        it = item_stat_tags_cp949.find(head);
+        if (it != item_stat_tags_cp949.end()) return raw_cp949 + it->second;
+    }
+    return raw_cp949;
+}
+
 void Win32Env::inject_mouse_button(int button, bool down, int x, int y) {
     cursor_x = std::max(0, std::min(SCREEN_W - 1, x));
     cursor_y = std::max(0, std::min(SCREEN_H - 1, y));
@@ -240,6 +328,12 @@ void Win32Env::inject_mouse_button(int button, bool down, int x, int y) {
     uint32_t lp = (uint32_t(cursor_y & 0xFFFF) << 16) | uint32_t(cursor_x & 0xFFFF);
     uint32_t msg = (button == 0) ? (down ? 0x0201u : 0x0202u) : (down ? 0x0204u : 0x0205u);
     post_msg(main_hwnd, msg, wp, lp);
+    // On Victory Condition banner (gm == 7 in both FT1 & FT2), allow Right-Click (pad B) to dismiss cleanly too!
+    uint32_t gm_va = is_ft2 ? 0x00448484u : 0x004548B4u;
+    if (button != 0 && down && cpu.valid_addr(gm_va, 2) && cpu.read16(gm_va) == 7u) {
+        post_msg(main_hwnd, 0x0201u, 1u, lp);
+        post_msg(main_hwnd, 0x0202u, 0u, lp);
+    }
 }
 
 void Win32Env::inject_key(int vk, bool down) {
@@ -248,6 +342,13 @@ void Win32Env::inject_key(int vk, bool down) {
     post_msg(main_hwnd, down ? 0x0100u : 0x0101u, uint32_t(vk), 1u); // WM_KEYDOWN / WM_KEYUP
     if (down && vk >= 0x20 && vk <= 0x7E) {
         post_msg(main_hwnd, 0x0102u, uint32_t(vk), 1u); // WM_CHAR
+    }
+    // On Victory Condition banner (gm == 7), allow ESC / Enter / Space to dismiss cleanly!
+    uint32_t gm_va = is_ft2 ? 0x00448484u : 0x004548B4u;
+    if (down && (vk == 0x1B || vk == 0x0D || vk == 0x20) && cpu.valid_addr(gm_va, 2) && cpu.read16(gm_va) == 7u) {
+        uint32_t lp = (240u << 16) | 320u;
+        post_msg(main_hwnd, 0x0201u, 1u, lp);
+        post_msg(main_hwnd, 0x0202u, 0u, lp);
     }
 }
 
@@ -337,6 +438,7 @@ bool Win32Env::step_frame(double real_dt_ms, uint64_t max_insns) {
     if (substeps < 1) substeps = 1;
     if (substeps > 6) substeps = 6;
     speed_accum = std::max(0.0, speed_accum - double(substeps));
+    audio_clock_ms += base_dt; // Exact 1.0x real wall-clock ms (never accelerated by speedhack or Sleep/PeekMessage!)
 
     ++frame_no;
     for (int s = 0; s < substeps; ++s) {
@@ -344,6 +446,17 @@ bool Win32Env::step_frame(double real_dt_ms, uint64_t max_insns) {
         fire_due_timers();
         apply_cheats_tick();
         uint64_t i0 = cpu.insn_count, a0 = api_total;
+        // FT1 safety guard: if 0x40E24E aborted early (e.g. user folder missing a spell/caster APD) leaving
+        // g_magic_caster (0x4575BC) == 0 while state (0x4548B4) == 3, 0x41026F->0x410EBE would fault at 0x70.
+        // Cleanly complete the spell via FT1's own magic-done handler (0x42394F) instead of crashing!
+        if (!is_ft2 && cpu.read16(0x004548B4u) == 3u && cpu.read32(0x004575BCu) == 0u) {
+            cpu.call_cdecl(0x0042394Fu, {}, 2000000ULL);
+        }
+        // FT2 safety guard: if 0x4390B0 aborted early (missing effect BMP/APD) leaving g_effect_apd (0x4601C4) == 0
+        // while [0x4601B4] == 0 and game_mode (0x448484) == 3, 0x43B66E would fault reading [eax+0x70].
+        if (is_ft2 && cpu.read16(0x00448484u) == 3u && cpu.read32(0x004601B4u) == 0u && cpu.read32(0x004601C4u) == 0u) {
+            cpu.write16(0x00448484u, 1u);
+        }
         cpu.run(max_insns);
         // Hang detector: a whole run slice that burned (almost) the full instruction budget without a single API call.
         if (cpu.insn_count - i0 >= max_insns - max_insns / 50 && api_total == a0) ++spin_frames;
@@ -609,12 +722,19 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
             uc.range_max = cw.ud_max;
 
             bool is_owner_draw_lb = (cw.cls == "LISTBOX" && (cw.style & 0x0030u) != 0);
+            bool is_item_stat_lb = (cw.cls == "LISTBOX") && (
+                d_id == 150 ||
+                cw.ctrl_id == 1035 || cw.ctrl_id == 1036 || cw.ctrl_id == 1037 ||
+                cw.ctrl_id == 1034 || cw.ctrl_id == 1032 || cw.ctrl_id == 1044 || cw.ctrl_id == 1049);
             for (size_t idx = 0; idx < cw.list_items.size(); ++idx) {
                 const auto& li = cw.list_items[idx];
                 bool is_u8 = (idx < cw.list_items_utf8.size() && cw.list_items_utf8[idx]);
                 if (is_owner_draw_lb && li.empty()) {
                     std::string cap_cp949 = capture_owner_draw_item(d_hwnd, d_proc, cw_hwnd, idx);
                     if (!cap_cp949.empty()) {
+                        if (is_item_stat_lb && d_id != 143) {
+                            cap_cp949 = enrich_item_cp949(cap_cp949);
+                        }
                         // Enrich DLG 107 (Unit List) rows: replace bare graphic-bar labels "HP  MP" with live LV/HP/MP!
                         if (d_id == 107 && cw.ctrl_id == 1002) {
                             uint32_t item_d = (idx < cw.list_item_data.size()) ? cw.list_item_data[idx] : 0xFFFFFFFFu;
@@ -680,9 +800,11 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                     }
                     uc.list_items_utf8.push_back("—");
                 } else {
+                    std::string display_li = (is_item_stat_lb && !is_u8 && d_id != 143)
+                        ? enrich_item_cp949(li) : li;
                     uc.list_items_utf8.push_back(is_u8
-                        ? li
-                        : cp949_to_utf8(reinterpret_cast<const uint8_t*>(li.data()), li.size()));
+                        ? display_li
+                        : cp949_to_utf8(reinterpret_cast<const uint8_t*>(display_li.data()), display_li.size()));
                 }
             }
             out.push_back(std::move(uc));
@@ -1158,6 +1280,22 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
     }
 
     // ---- File I/O (CreateFileA, ReadFile, WriteFile, SetFilePointer, GetFileSize, CloseHandle, LZ32) ----
+    // FT1 (FT.EXE 0x43032E -> 0x441917) expects SAVE00.DAT..SAVE31.DAT to exist as 0-byte files on a fresh install
+    // (the 1996 FT1 CD-ROM ships 0-byte SAVE01..29.DAT). If a read returns INVALID_HANDLE_VALUE, FT.EXE pops 32
+    // error MessageBoxes and releases DirectDraw surfaces 0x4548C4/0x453ADC, faulting DLG 143!
+    // If an FT1 SAVE%02d.DAT slot does not exist in either APK save_root/ or PC game_root/SAVE/,
+    // synthesize a 0-byte virtual handle so FT.EXE DLG 143 never crashes with 32 error popups.
+    auto is_virtual_empty_ft1_save = [&](const std::string& raw_path) -> bool {
+        if (is_ft2) return false;
+        std::string rel = vfs.normalize_rel(raw_path);
+        for (char& c : rel) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        if (rel.size() == 15 && rel.rfind("save/save", 0) == 0 && rel.substr(11) == ".dat" &&
+            rel[9] >= '0' && rel[9] <= '9' && rel[10] >= '0' && rel[10] <= '9') {
+            int slot = (rel[9] - '0') * 10 + (rel[10] - '0');
+            return slot >= 0 && slot <= 31;
+        }
+        return false;
+    };
     if (nm == "CreateFileA") {
         std::string path = cpu.read_cstr(cpu.arg(0));
         uint32_t access = cpu.arg(1);
@@ -1186,6 +1324,10 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
             open_files[h] = std::move(of);
             log_limited("file", "newrw:" + path, 40, LOG_INFO, "파일 없음 -> 새로 만들기 '" + path + "'");
             cpu.ret_stdcall(h, 7);
+        } else if (is_virtual_empty_ft1_save(path)) {
+            uint32_t h = alloc_handle();
+            open_files[h] = std::move(of); // 0-byte virtual empty slot
+            cpu.ret_stdcall(h, 7);
         } else {
             log_limited("file", "miss:" + path, 60, LOG_WARN, "파일 열기 실패(없음) '" + path + "'");
             cpu.ret_stdcall(0xFFFFFFFFu, 7);
@@ -1199,6 +1341,10 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
         if (vfs.read_file(path, of.data, true)) {
             uint32_t h = alloc_handle();
             open_files[h] = std::move(of);
+            cpu.ret_stdcall(h, 3);
+        } else if (is_virtual_empty_ft1_save(path)) {
+            uint32_t h = alloc_handle();
+            open_files[h] = std::move(of); // 0-byte virtual empty slot
             cpu.ret_stdcall(h, 3);
         } else {
             cpu.ret_stdcall(0xFFFFFFFFu, 3);

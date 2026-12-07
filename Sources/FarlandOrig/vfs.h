@@ -11,6 +11,8 @@ namespace ftorig {
 class GameVfs {
 public:
     void set_roots(const std::string& game_root, const std::string& save_root);
+    void set_ignore_bundled_saves(bool ignore) { ignore_bundled_saves_ = ignore; }
+    bool ignore_bundled_saves() const { return ignore_bundled_saves_; }
     const std::string& game_root() const { return game_root_; }
     const std::string& save_root() const { return save_root_; }
 
@@ -31,6 +33,7 @@ public:
 private:
     std::string game_root_;
     std::string save_root_;
+    bool ignore_bundled_saves_ = false;
     // Lowercase relative path -> actual filesystem path
     std::unordered_map<std::string, std::string> index_;
     void rebuild_index();

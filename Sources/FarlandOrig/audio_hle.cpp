@@ -44,6 +44,21 @@ void Win32Env::load_inmm_ini() {
     }
 }
 
+static bool is_voice_audio_path(const std::string& raw_low) {
+    if (raw_low.empty()) return false;
+    std::string p = raw_low;
+    for (char& ch : p) if (ch == '\\') ch = '/';
+    if (p.find("voice") != std::string::npos) return true;
+    // In both FT1 & FT2, ALL SFX live directly in WAVE/*.WAV while ALL dialogue voices live in subdirectories
+    // under WAVE/ (e.g. wave/stage01/..., wave/open/..., wave/ending/..., wave/final/...).
+    size_t wpos = p.find("wave/");
+    if (wpos != std::string::npos) {
+        size_t next_sl = p.find('/', wpos + 5);
+        if (next_sl != std::string::npos) return true;
+    }
+    return false;
+}
+
 static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
     if (env.dsbuffer_vtbl_va) return env.dsbuffer_vtbl_va;
 
@@ -59,11 +74,11 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
         auto it = env.ds_buffers.find(self);
         if (it != env.ds_buffers.end()) {
             DSoundBuffer& b = it->second;
-            // Always immediately stop dialogue voice buffers (even under 2x-4x speedhack where
-            // virtual_ms advances faster than real wall-clock playback, preventing overlapping voices!).
-            // For short one-shot SFX, only cut off if looping or aborted early so SFX tails stay crisp.
-            bool still_early = b.playing && (b.looping || b.is_voice || (env.virtual_ms + 90.0 < b.play_end_ms));
-            if (!b.is_primary && (b.is_voice || still_early) && env.host.on_stop_pcm) {
+            // Only stop Android PCM if this buffer is STILL actively playing in 1.0x real wall-clock time
+            // (e.g. player clicked early to skip dialogue, scene changed, or looping SFX ended).
+            // Once audio_clock_ms >= play_end_ms, playback already finished naturally so let any audio tail ring out cleanly!
+            bool still_playing_real = b.playing && (b.looping || env.audio_clock_ms < b.play_end_ms);
+            if (!b.is_primary && still_playing_real && env.host.on_stop_pcm) {
                 env.host.on_stop_pcm(b.host_sound_id);
             }
             if (env.active_voice_sound_id == b.host_sound_id) env.active_voice_sound_id = 0;
@@ -106,7 +121,7 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
         uint32_t st = 0;
         if (it != env.ds_buffers.end()) {
             DSoundBuffer& b = it->second;
-            if (b.playing && !b.looping && !b.is_primary && env.virtual_ms >= b.play_end_ms) {
+            if (b.playing && !b.looping && !b.is_primary && env.audio_clock_ms >= b.play_end_ms) {
                 b.playing = false;
             }
             if (b.playing) {
@@ -147,15 +162,16 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
                                        double(std::max(1, b.channels)) *
                                        double(std::max(1, b.bits_per_sample / 8));
                 double dur_ms = (double(b.size) * 1000.0) / bytes_per_sec;
-                b.play_end_ms = env.virtual_ms + std::max(40.0, dur_ms);
-                // Classify dialogue voice clips: opened from DATA/VOICE* or WAVE/STAGE*, OR long mono non-looping clip (>480ms).
-                if (!b.is_voice && !b.looping && b.channels == 1 && dur_ms >= 480.0 && b.sample_rate <= 22050) {
-                    const std::string& lp = env.last_audio_path_low;
-                    if (lp.find("voice") != std::string::npos || lp.find("stage") != std::string::npos ||
-                        lp.find("talk") != std::string::npos || lp.empty() || dur_ms >= 900.0) {
-                        b.is_voice = true;
-                    }
+                // Classify dialogue voice clips accurately by path (DATA/VOICE* or WAVE/<subdir>/*) so ALL FT1/FT2
+                // voices (stage*, open, ending, final) use VOICE_SLOT_IDX=0 while long SFX (WAVE/ANGRY.WAV) never steal it!
+                if (!b.is_voice && !b.looping && is_voice_audio_path(env.last_audio_path_low)) {
+                    b.is_voice = true;
                 }
+                // Track 1.0x real wall-clock playback end (NEVER virtual_ms, which is accelerated by speedhack and
+                // Sleep/PeekMessage!). Include 220ms pipeline margin for dialogue voices so FT.EXE's 1s GetStatus()
+                // garbage collector never stops/releases a voice buffer while Android AudioTrack is still speaking!
+                double margin_ms = b.is_voice ? 220.0 : 40.0;
+                b.play_end_ms = env.audio_clock_ms + std::max(40.0, dur_ms) + margin_ms;
                 // Enforce single active voice clip so advancing dialogue at 2x-4x NEVER overlaps two voices!
                 if (b.is_voice) {
                     if (env.active_voice_sound_id != 0 && env.active_voice_sound_id != b.host_sound_id && env.host.on_stop_pcm) {
@@ -207,9 +223,9 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
     vt[18] = [&env](X86Cpu& c) {
         auto it = env.ds_buffers.find(c.arg(0));
         if (it != env.ds_buffers.end()) {
-            bool was_playing = it->second.playing;
+            bool still_playing_real = it->second.playing && (it->second.looping || env.audio_clock_ms < it->second.play_end_ms);
             it->second.playing = false;
-            if ((was_playing || it->second.is_voice) && !it->second.is_primary && env.host.on_stop_pcm) {
+            if (still_playing_real && !it->second.is_primary && env.host.on_stop_pcm) {
                 env.host.on_stop_pcm(it->second.host_sound_id);
             }
             if (env.active_voice_sound_id == it->second.host_sound_id) env.active_voice_sound_id = 0;
@@ -264,9 +280,7 @@ static uint32_t create_dsbuffer_com(Win32Env& env, uint32_t desc_va) {
     b.bits_per_sample = bits;
     b.is_primary = is_primary;
     b.owns_data = true;
-    b.is_voice = (!is_primary && (
-        env.last_audio_path_low.find("voice") != std::string::npos ||
-        env.last_audio_path_low.find("stage") != std::string::npos));
+    b.is_voice = (!is_primary && is_voice_audio_path(env.last_audio_path_low));
     b.host_sound_id = env.next_sound_id++;
     env.ds_buffers[ptr] = b;
     return ptr;

@@ -200,7 +200,7 @@ extension GameEngine {
                 if fadeAlpha >= 1.0 { fading = false }
             } else {
                 fadeAlpha = max(0.0, fadeAlpha - step)
-                if fadeAlpha <= 0.0 { fading = false }
+                if fadeAlpha <= 0.0 && whiteFlash <= 0.005 { fading = false }
             }
         }
         let palStep = palSpeed * dt * speedF

@@ -143,7 +143,7 @@ std::string GameVfs::resolve_read_path(const std::string& win_path) const {
     std::string low = to_lower_ascii(rel);
     if (low.empty()) return "";
 
-    // Check writable save_root first (for user saves & modified files)
+    // Check writable save_root first (for APK-created & explicitly imported user saves)
     if (!save_root_.empty()) {
         std::unordered_map<std::string, std::string> save_idx;
         scan_dir(save_root_, "", save_idx);
@@ -158,6 +158,11 @@ std::string GameVfs::resolve_read_path(const std::string& win_path) const {
         log_limited("save", "r-game:" + low, 20, LOG_INFO, "읽기 " + low + " -> " + (gi != index_.end() ? "게임 폴더(원본 파일)" : "없음"));
     }
 
+    // Never fall back to pre-existing Doogie/PC bundled SAVE/* files inside game_root_ when isolated!
+    if (ignore_bundled_saves_ && (low.rfind("save/", 0) == 0)) {
+        return "";
+    }
+
     auto it = index_.find(low);
     if (it != index_.end()) return it->second;
 
@@ -168,18 +173,46 @@ std::string GameVfs::resolve_read_path(const std::string& win_path) const {
         auto it2 = index_.find(alt);
         if (it2 != index_.end()) return it2->second;
     }
-    // Space <-> Underscore fallback (FT1 MAGIC.DAT lists "BREATH 1..6" while disk ships "BREATH_1..6.APD";
-    // without it LoadApd returns NULL and Haste (BREATH 4) null-derefs -> "OOB read32 @0x70").
+
+    // Space <-> Underscore & Space-strip fallback (FT1 MAGIC.DAT lists "BREATH 1..6" while disk ships "BREATH_1..6.APD" or "BREATH1..6.APD"!)
+    auto try_alt = [&](std::string alt) -> std::string {
+        auto it_a = index_.find(alt);
+        if (it_a != index_.end()) return it_a->second;
+        if (alt.size() >= 2) {
+            std::string sz = alt;
+            sz.back() = '_';
+            auto it_b = index_.find(sz);
+            if (it_b != index_.end()) return it_b->second;
+        }
+        return "";
+    };
     if (low.find(' ') != std::string::npos) {
         std::string alt = low;
         for (char& c : alt) if (c == ' ') c = '_';
-        auto it3 = index_.find(alt);
-        if (it3 != index_.end()) return it3->second;
-        if (alt.size() >= 2) {
-            alt.back() = '_';
-            auto it4 = index_.find(alt);
-            if (it4 != index_.end()) return it4->second;
-        }
+        std::string r = try_alt(alt);
+        if (!r.empty()) return r;
+        std::string stripped;
+        stripped.reserve(low.size());
+        for (char c : low) if (c != ' ') stripped.push_back(c);
+        r = try_alt(stripped);
+        if (!r.empty()) return r;
+    }
+    if (low.find('_') != std::string::npos) {
+        std::string alt = low;
+        for (char& c : alt) if (c == '_') c = ' ';
+        std::string r = try_alt(alt);
+        if (!r.empty()) return r;
+    }
+    // Known 1997 TGL FT2 asset typos in shipped APDs:
+    // - BREATH_4.APD (#74 바람브레스) references "Tornado.bmp" while disk ships "TORNADE.BMP" (prevents 0x0043B66E crash!)
+    // - CHAR_11E.APD references "Char_11e.bmp" while disk ships "CHAR_11A.BMP"
+    if (low == "sprite/tornado.bmp") {
+        std::string r = try_alt("sprite/tornade.bmp");
+        if (!r.empty()) return r;
+    }
+    if (low == "sprite/char_11e.bmp") {
+        std::string r = try_alt("sprite/char_11a.bmp");
+        if (!r.empty()) return r;
     }
     return "";
 }

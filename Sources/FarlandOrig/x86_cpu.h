@@ -199,7 +199,7 @@ struct X86Cpu {
     uint64_t run(uint64_t max_steps);
 
     // Invoke a guest stdcall callback (e.g. WndProc/DlgProc) synchronously
-    uint32_t call_stdcall(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps = 50000000ULL);
+    uint32_t call_stdcall(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps = 250000000ULL);
 
     // Invoke a guest cdecl helper (e.g. SetCameraCenter) preserving ALL guest registers, ESP, and EFLAGS
     uint32_t call_cdecl(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps = 500000ULL);

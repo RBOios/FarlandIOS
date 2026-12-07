@@ -313,6 +313,7 @@ void setup_callbacks(Win32Env& emu) {
         // sleep scaled inversely by the speed multiplier so animations stay smooth
         int sleep_ms = std::max(1, int(14.0f / std::max(0.5f, sp)));
         std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
+        emu.audio_clock_ms += double(sleep_ms);
     };
 }
 

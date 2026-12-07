@@ -279,6 +279,7 @@ public:
 
     // Virtual time & Speedhack
     double virtual_ms = 1000.0;
+    double audio_clock_ms = 0.0; // Unscaled 1.0x real wall-clock ms for DirectSound playback timing
     double speed_accum = 0.0;
     int idle_poll_count = 0;
     float speed_multiplier = 1.0f;
@@ -366,6 +367,11 @@ public:
     std::string last_audio_path_low;
     int active_voice_sound_id = 0;
     bool bgm_playing = false;
+
+    // Equipment/Item stat lookup table from DATA/ITEM.DAT or ITEM.NDT (CP949 item name -> "[ATK+5 ...]")
+    std::unordered_map<std::string, std::string> item_stat_tags_cp949;
+    void load_item_stat_tags(bool hard_or_newdata);
+    std::string enrich_item_cp949(const std::string& raw_cp949) const;
 
     std::deque<WinMsg> msg_queue;
     std::vector<WinTimer> timers;

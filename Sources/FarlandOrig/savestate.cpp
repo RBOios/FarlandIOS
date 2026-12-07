@@ -228,6 +228,12 @@ bool Win32Env::load_state(const std::string& path) {
 
     // 4. Scalars
     r.pod(virtual_ms);
+    audio_clock_ms = 0.0;
+    active_voice_sound_id = 0;
+    for (auto& kv : ds_buffers) {
+        kv.second.playing = false;
+        kv.second.play_end_ms = 0.0;
+    }
     r.pod(cursor_x);
     r.pod(cursor_y);
     r.pod(left_btn_down);

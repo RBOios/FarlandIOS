@@ -1865,6 +1865,7 @@ uint64_t X86Cpu::run(uint64_t max_steps) {
 uint32_t X86Cpu::call_stdcall(uint32_t func_addr, const std::vector<uint32_t>& args, uint64_t max_steps) {
     if (!func_addr || faulted || halted) return 0;
     uint32_t saved_eip = eip;
+    uint32_t saved_esp = regs[REG_ESP];
     uint32_t saved_ebx = regs[REG_EBX];
     uint32_t saved_esi = regs[REG_ESI];
     uint32_t saved_edi = regs[REG_EDI];
@@ -1896,6 +1897,7 @@ uint32_t X86Cpu::call_stdcall(uint32_t func_addr, const std::vector<uint32_t>& a
 
     --call_depth;
     uint32_t ret = regs[REG_EAX];
+    if (eip != CALLBACK_RET_ADDR) regs[REG_ESP] = saved_esp;
     eip = saved_eip;
     regs[REG_EBX] = saved_ebx;
     regs[REG_ESI] = saved_esi;

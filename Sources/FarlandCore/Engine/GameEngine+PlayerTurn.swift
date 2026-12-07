@@ -110,20 +110,20 @@ extension GameEngine {
         switch magic.aoeType {
         case 1:
             let r = magic.aoeRadiusFor(unit)
-            if r > 0 { aoePreviewTiles = Pathfinder.computeRangeDiamond(currentMap, cursorX, cursorY, 0, r) }
+            if r > 0 { aoePreviewTiles = Pathfinder.computeRangeDiamond(currentMap, cursorX, cursorY, 0, r, units: units) }
         case 2:
             aoePreviewTiles = Pathfinder.computeDirectionalLine(
                 currentMap, unit.mapX, unit.mapY, Pathfinder.calcDirection(unit.mapX, unit.mapY, cursorX, cursorY),
-                max(1, magic.minRange), max(1, magic.maxRange))
+                max(1, magic.minRange), max(1, magic.maxRange), units: units)
         case 3:
             if magic.maxRange > 0 {
                 aoePreviewTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY,
-                                                                 max(0, magic.minRange), magic.maxRange)
+                                                                 max(0, magic.minRange), magic.maxRange, units: units)
             }
         case 5:
             let dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, cursorX, cursorY)
-            var tiles = Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir, magic.minRange, magic.maxRange)
-            tiles += Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir ^ 3, magic.minRange, magic.maxRange)
+            var tiles = Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir, magic.minRange, magic.maxRange, units: units)
+            tiles += Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir ^ 3, magic.minRange, magic.maxRange, units: units)
             aoePreviewTiles = tiles
         default:
             break
@@ -220,8 +220,13 @@ extension GameEngine {
 
         case .itemTarget:
             guard let unit = selectedUnit, selectedConsumableBagIdx >= 0,
-                  let target = findUnitAt(cursorX, cursorY), unit.isSameSide(target),
                   isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+            let selItem = (selectedConsumableBagIdx < bagItemIds.count) ? data?.getItem(bagItemIds[selectedConsumableBagIdx]) : nil
+            let isRevive = (selItem?.specialMagicId == 69)
+            var found: Unit? = isRevive ? findRevivableAllyAt(unit, cursorX, cursorY) : nil
+            if found == nil { found = findUnitAt(cursorX, cursorY) }
+            // Never apply a non-revive item to a KO'd ally.
+            guard let target = found, unit.isSameSide(target), target.isAlive() || isRevive else { return }
             playHaptic(.confirm)
             executePlayerUseItem(unit, target, selectedConsumableBagIdx)
 
@@ -395,7 +400,7 @@ extension GameEngine {
         clearHighlights()
         let px = plannedPlayerMove?.x ?? unit.mapX
         let py = plannedPlayerMove?.y ?? unit.mapY
-        var tiles = Pathfinder.computeRangeDiamond(map, px, py, unit.getAttackMinRange(gd), unit.getAttackMaxRange(gd))
+        var tiles = Pathfinder.computeRangeDiamond(map, px, py, unit.getAttackMinRange(gd), unit.getAttackMaxRange(gd), units: units)
         if CombatEngine.isPiercingWeapon(gd, unit) {
             // piercing weapons only hit straight lines at (almost) the same height
             let h = map.getTileHeight(px, py)
@@ -440,17 +445,17 @@ extension GameEngine {
         let minR = max(0, magic.minRange)
         let maxR = max(minR, magic.maxRange)
         if magic.isSelfChargeSkill() || magic.aoeType == 4 || (magic.aoeType == 3 && maxR == 0) {
-            actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, 0, 0)
+            actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, 0, 0, units: units)
             cursorX = unit.mapX
             cursorY = unit.mapY
         } else if magic.aoeType == 2 || magic.aoeType == 5 {
             var tiles: [[Int]] = []
             for dir in 0..<4 {
-                tiles += Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir, max(1, minR), max(1, maxR))
+                tiles += Pathfinder.computeDirectionalLine(currentMap, unit.mapX, unit.mapY, dir, max(1, minR), max(1, maxR), units: units)
             }
             actionHighlightTiles = tiles
         } else {
-            actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, minR, maxR)
+            actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, minR, maxR, units: units)
         }
         actionHighlightSupport = magic.isHealingOrSupport()
         battleSub = .magicTarget
@@ -498,10 +503,17 @@ extension GameEngine {
         guard let unit = selectedUnit, bagIndex >= 0, bagIndex < 80, bagItemIds[bagIndex] != 0 else { return }
         selectedConsumableBagIdx = bagIndex
         clearHighlights()
-        actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, 0, 1)
+        actionHighlightTiles = Pathfinder.computeRangeDiamond(currentMap, unit.mapX, unit.mapY, 0, 1, units: units)
         actionHighlightSupport = true
         cursorX = unit.mapX
         cursorY = unit.mapY
+        // Android v1.0.5: for revive items (각성제 / 깨어나는 약) auto-focus an adjacent KO'd ally.
+        if let it = data?.getItem(bagItemIds[bagIndex]), it.specialMagicId == 69 {
+            for t in actionHighlightTiles where findRevivableAllyAt(unit, t[0], t[1]) != nil {
+                cursorX = t[0]; cursorY = t[1]
+                break
+            }
+        }
         battleSub = .itemTarget
     }
 
