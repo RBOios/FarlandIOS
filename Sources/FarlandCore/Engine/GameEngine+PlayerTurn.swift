@@ -509,7 +509,7 @@ extension GameEngine {
         cursorY = unit.mapY
         // Android v1.0.5: for revive items (각성제 / 깨어나는 약) auto-focus an adjacent KO'd ally.
         if let it = data?.getItem(bagItemIds[bagIndex]), it.specialMagicId == 69 {
-            for t in actionHighlightTiles where findRevivableAllyAt(unit, t[0], t[1]) != nil {
+            for t in (actionHighlightTiles ?? []) where findRevivableAllyAt(unit, t[0], t[1]) != nil {
                 cursorX = t[0]; cursorY = t[1]
                 break
             }
