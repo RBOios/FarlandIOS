@@ -99,6 +99,20 @@ extension GameEngine {
 
     func startSpellEffect(_ magic: GameData.MagicDef, _ unit: Unit, _ x: Int, _ y: Int, _ nowMs: Int64, _ maxMs: Int) {
         FtLog.shared.d("effect", "마법 이펙트 시작: \(logMagic(magic)) 시전자=\(logUnit(unit)) 위치=(\(x),\(y)) 최대=\(maxMs)ms")
+        if !isFt2() && magic.id == 61 {
+            // Android v1.0.10 — FT.EXE 0x410960..0x410c48: Death Fault (#61, apd "0") splits the battlefield along the caster's
+            // 2:1 isometric diagonal and shears both halves apart over 4000ms; damage lands when it ends.
+            clearBattleEffect()
+            let spd = max(1, getEffectiveSpeed())
+            activeEffectStartMs = nowMs
+            activeEffectSpeed = spd
+            if let seq = SpellEffectSequence.prepareDeathFault(currentMap, unit) {
+                activeSpellSequence = seq
+                activeEffectEndMs = nowMs + Int64(min(maxMs, (seq.durationMs + spd - 1) / spd))
+                playWav("fault", false)
+                return
+            }
+        }
         startBattleEffect(magic.apdName, "EFFECT", x, y, nowMs, maxMs)
         guard let apd = activeEffectApd else { return }
         let ft2 = isFt2()
@@ -575,7 +589,8 @@ extension GameEngine {
     }
 
     func captureDragonTargets(_ magic: GameData.MagicDef, _ skipAnim: Bool) -> [SpellTargetState] {
-        if skipAnim || !isFt2() || (magic.id != 19 && magic.id != 26) { return [] }
+        let delayedSpell = isFt2() ? (magic.id == 19 || magic.id == 26) : (magic.id == 61)
+        if skipAnim || !delayedSpell { return [] }
         var out: [SpellTargetState] = []
         for u in units {
             if let u = u, u.isAlive(), u.visible { out.append(SpellTargetState(u)) }
@@ -584,7 +599,9 @@ extension GameEngine {
     }
 
     func scheduleDragonImpact(_ captured: [SpellTargetState], _ then: @escaping () -> Void) -> Bool {
-        guard !captured.isEmpty, activeEffectOpeningDelayMs != 0, let clip = activeEffectClip else { return false }
+        let isDeathFault = activeSpellSequence?.isDeathFault ?? false
+        guard !captured.isEmpty else { return false }
+        if !isDeathFault && (activeEffectOpeningDelayMs == 0 || activeEffectClip == nil) { return false }
         var after: [SpellTargetState] = []
         for s in captured {
             let u = s.unit
@@ -594,7 +611,12 @@ extension GameEngine {
             }
         }
         let sp = Int64(max(1, activeEffectSpeed))
-        animResumeAtMs = activeEffectStartMs + (Int64(activeEffectOpeningDelayMs + clip.totalDurationMs) + sp - 1) / sp
+        if isDeathFault {
+            // FT1 0x413d79..0x413df4: damage is applied after the 4000ms map-splitting sequence.
+            animResumeAtMs = activeEffectEndMs
+        } else if let clip = activeEffectClip {
+            animResumeAtMs = activeEffectStartMs + (Int64(activeEffectOpeningDelayMs + clip.totalDurationMs) + sp - 1) / sp
+        }
         pendingAnimCallback = {
             for s in after { s.apply() }
             then()

@@ -29,15 +29,39 @@ public final class SpellEffectSequence {
     private var particleClips: [ApdSprite.Animation?] = []
     private var particleDelayMs = 0
     private var particleFrames: [[Int]]? = nil
-    private let sprite: ApdSprite
+    private let spriteOpt: ApdSprite?
+    /// Android v1.0.10: FT2 Banish (#29) halves the battlefield RGB under the pillars.
+    public private(set) var dimsBattlefield = false
+    /// Android v1.0.10: FT1 Death Fault (#61, apd "0") — a screen-space "map split" sequence with no APD sprite.
+    public private(set) var isDeathFault = false
+    public private(set) var deathFaultDir = 0
+    public private(set) var deathFaultWorldX = 0
+    public private(set) var deathFaultWorldY = 0
+    public private(set) var deathFaultCaster: Unit? = nil
+    private var sprite: ApdSprite { spriteOpt! }
 
-    private init(_ sprite: ApdSprite) { self.sprite = sprite }
+    private init(_ sprite: ApdSprite?) { self.spriteOpt = sprite }
+
+    /// FT.EXE 0x410960..0x410c48 & 0x413c37..0x413df5 (Death Fault #61): 4000ms, no sprite layers.
+    static func prepareDeathFault(_ map: Fm2Map?, _ caster: Unit?) -> SpellEffectSequence? {
+        guard let caster = caster else { return nil }
+        let s = SpellEffectSequence(nil)
+        s.isDeathFault = true
+        s.replacesPrimary = true
+        s.deathFaultDir = caster.dir & 3
+        let p = tilePixel(map, caster.mapX, caster.mapY)
+        s.deathFaultWorldX = p.0
+        s.deathFaultWorldY = p.1
+        s.deathFaultCaster = caster
+        s.durationMs = 4000
+        return s
+    }
 
     /// Java `Math.floorMod` (the D8 backport used by the original).
     private static func floorMod(_ a: Int, _ b: Int) -> Int { ((a % b) + b) % b }
 
     static func usesBattleRandom(_ ft2: Bool, _ magicId: Int) -> Bool {
-        if ft2 { return magicId == 12 || magicId == 19 || magicId == 26 || magicId == 83 }
+        if ft2 { return magicId == 12 || magicId == 19 || magicId == 26 || magicId == 29 || magicId == 83 }
         return magicId == 12 || magicId == 19 || magicId == 35 || magicId == 47 || magicId == 64
     }
 
@@ -61,6 +85,8 @@ public final class SpellEffectSequence {
             s.prepareThunder(ce, map!, magic.maxRange, unit, baseDelay + 500)
         } else if ft2 && id == 83 {
             s.prepareStardust(ce)
+        } else if ft2 && id == 29 && map != nil {
+            s.prepareBanish(ce, map!, magic.maxRange, unit)
         } else if !ft2 && id == 35 {
             s.replacesPrimary = true
             for _ in 0..<30 {
@@ -178,6 +204,25 @@ public final class SpellEffectSequence {
         return t.blockA == 0 && t.blockB == 0 && Pathfinder.manhattan(x, y, tx, ty) <= range
     }
 
+    /// FT2 0x439ad8..0x439c37 & 0x43b3d7 (Banish #29): the battlefield is dimmed by 50% and 20 BANISH.APD F.EFFECT pillars drop on
+    /// random walkable tiles in the caster's range, one every 200ms (0..3800ms).
+    private func prepareBanish(_ ce: CombatEngine, _ map: Fm2Map, _ range: Int, _ caster: Unit) {
+        let cx = caster.mapX, cy = caster.mapY
+        guard SpellEffectSequence.hasThunderTile(map, cx, cy, range) else { return }
+        replacesPrimary = true
+        dimsBattlefield = true
+        let span = range * 2 + 1
+        for i in 0..<20 {
+            var x = 0, y = 0
+            repeat {
+                x = cx + ce.nextEffectRandom(span) - range
+                y = cy + ce.nextEffectRandom(span) - range
+            } while !SpellEffectSequence.isThunderTile(map, cx, cy, x, y, range)
+            let p = SpellEffectSequence.tilePixel(map, x, y)
+            add("F.EFFECT", p.0, p.1, i * 200, 0, false, .staticPos, 0)
+        }
+    }
+
     private func prepareDragonSnow(_ ce: CombatEngine, _ delay: Int) {
         particleDelayMs = delay + 30
         prepareParticles("SNOW", 1, 3, 200, 99)
@@ -255,7 +300,7 @@ public final class SpellEffectSequence {
 
     /// Java `render(int[] fb, int w, int h, int camX, int camY, long t)`.
     public func render(_ fb: inout [UInt32], _ w: Int, _ h: Int, _ camX: Int, _ camY: Int, _ t: Int64) {
-        if t < 0 || t >= Int64(durationMs) { return }
+        if spriteOpt == nil || t < 0 || t >= Int64(durationMs) { return }
         let ti = Int(t)
         for layer in layers {
             let local = ti - layer.delayMs

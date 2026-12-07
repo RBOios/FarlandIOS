@@ -109,7 +109,7 @@ final class CombatPureTests: XCTestCase {
 
 final class SpellEffectPureTests: XCTestCase {
     func testUsesBattleRandomTables() {
-        for id in [12, 19, 26, 83] { XCTAssertTrue(SpellEffectSequence.usesBattleRandom(true, id), "FT2 \(id)") }
+        for id in [12, 19, 26, 29, 83] { XCTAssertTrue(SpellEffectSequence.usesBattleRandom(true, id), "FT2 \(id)") }
         for id in [12, 19, 35, 47, 64] { XCTAssertTrue(SpellEffectSequence.usesBattleRandom(false, id), "FT1 \(id)") }
         XCTAssertFalse(SpellEffectSequence.usesBattleRandom(true, 35))
         XCTAssertFalse(SpellEffectSequence.usesBattleRandom(false, 26))

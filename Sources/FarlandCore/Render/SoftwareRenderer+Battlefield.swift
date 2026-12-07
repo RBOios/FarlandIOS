@@ -68,6 +68,9 @@ extension SoftwareRenderer {
         let lastDiag = grid * 2 - 2
         let inBattle = engine.isInBattleState()
         if inBattle { buildHighlightMask(engine, map, grid) }
+        // Android v1.0.10: during FT1 Death Fault the caster is drawn last (on top of the sheared map) instead of in the depth pass.
+        let deathFaultActive = (engine.activeSpellSequence?.isDeathFault ?? false) && nowMs < engine.activeEffectEndMs
+        let deathFaultCaster: Unit? = deathFaultActive ? engine.activeSpellSequence?.deathFaultCaster : nil
 
         var list: [Unit] = []
         for case let u? in engine.units
@@ -98,7 +101,7 @@ extension SoftwareRenderer {
                 drawHighlightsOnDiagonal(engine, map, grid, d, gxStart, gxEnd, camX, camY, nowMs)
             }
             while next < list.count && unitDepthDiag(engine, list[next]) <= d {
-                drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255)
+                if list[next] !== deathFaultCaster { drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255) }
                 next += 1
             }
             gx = gxStart
@@ -116,11 +119,11 @@ extension SoftwareRenderer {
             d += 1
         }
         while next < list.count {
-            drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255)
+            if list[next] !== deathFaultCaster { drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255) }
             next += 1
         }
 
-        if engine.config.showHiddenBehindObstacles && inBattle {
+        if engine.config.showHiddenBehindObstacles && inBattle && !deathFaultActive {
             for u in list where u.isPlayerControlled() || u.isEnemy() {
                 if isUnitBehindMapObstacle(engine, map, u, list) {
                     drawUnitSprite(engine, map, u, camX, camY, nowMs, 58)
@@ -136,7 +139,7 @@ extension SoftwareRenderer {
             drawCursorBracketsOverlay(p.x - camX, p.y - camY, timeMs: nowMs)
         }
 
-        if engine.isInBattleState() {
+        if engine.isInBattleState() && !deathFaultActive {
             for u in list where u.isAlive() && u.team != 7 && !u.isFt1Scenery() {
                 let pos = unitScreenPos(engine, map, u, camX, camY)
                 if u === engine.selectedUnit {
@@ -431,9 +434,18 @@ extension SoftwareRenderer {
     // MARK: - battle effects, arrows, numbers, facing arrows
 
     private func drawBattleEffects(_ engine: GameEngine, _ map: Fm2Map, _ camX: Int, _ camY: Int, _ now: Int64) {
+        if let seq = engine.activeSpellSequence, seq.isDeathFault, now < engine.activeEffectEndMs {
+            let elapsed = max(0, (now - engine.activeEffectStartMs) * Int64(engine.activeEffectSpeed))
+            renderDeathFault(engine, map, seq, camX, camY, now, elapsed)
+            return
+        }
         guard let apd = engine.activeEffectApd, now < engine.activeEffectEndMs else { return }
         let speed = Int64(engine.activeEffectSpeed)
         let t = (now - engine.activeEffectStartMs) * speed
+        // Android v1.0.10 — FT2 0x43b3d7..0x43b403 (Banish #29): halve the battlefield RGB beneath the bright spell pillars.
+        if engine.activeSpellSequence?.dimsBattlefield ?? false {
+            for p in 0..<fb.count { fb[p] = 0xFF000000 | ((fb[p] & 0x00FEFEFE) >> 1) }
+        }
         let t2 = t - Int64(engine.activeEffectOpeningDelayMs)
         if let clip = engine.activeEffectClip, engine.showPrimaryBattleEffect(), t2 >= 0, t2 < Int64(clip.totalDurationMs) {
             if engine.activeEffectScreenCentered {
@@ -460,6 +472,54 @@ extension SoftwareRenderer {
             }
         }
         engine.activeSpellSequence?.render(&fb, 640, 480, camX, camY, t)
+    }
+
+    /// Android v1.0.10 — FT.EXE 0x410960..0x410bff & 0x413c37..0x413d79 (Death Fault #61): split the rendered battlefield along the
+    /// 2:1 isometric diagonal through the caster and shear the halves apart over 4000ms (d = 0..40, ±2d in X and ±d in Y), exposing black
+    /// void along the shifted edges, darkening the terrain after 1000ms and drawing the caster on top.
+    private func renderDeathFault(_ engine: GameEngine, _ map: Fm2Map, _ seq: SpellEffectSequence,
+                                  _ camX: Int, _ camY: Int, _ nowMs: Int64, _ elapsedMs: Int64) {
+        let W = 640, H = 480
+        let src = fb
+        let cx = seq.deathFaultWorldX - camX
+        let cy = seq.deathFaultWorldY - camY
+        let d = max(0, min(40, Int((Float(elapsedMs) / 100.0).rounded())))
+        let dir = seq.deathFaultDir
+        let slash = (dir == 0 || dir == 3)
+        let dxL = -2 * d, dyL = slash ? d : -d
+        let dxR = 2 * d, dyR = slash ? -d : d
+        var shade = 256
+        if elapsedMs > 1000 {
+            let fadeMs = min(2600, elapsedMs - 1000)
+            shade = Int(256 - (208 * fadeMs) / 2600)
+        }
+        for y in 0..<H {
+            let splitX = slash ? (cx + 2 * (cy - y)) : (cx + 2 * (y - cy))
+            let rowOff = y * W
+            for x in 0..<W {
+                if d > 0 && abs(x - splitX) <= 1 {
+                    fb[rowOff + x] = 0xFF000000
+                    continue
+                }
+                let sx: Int, sy: Int
+                if x < splitX { sx = x - dxL; sy = y - dyL } else { sx = x - dxR; sy = y - dyR }
+                if sx < 0 || sx >= W || sy < 0 || sy >= H {
+                    fb[rowOff + x] = 0xFF000000
+                } else {
+                    var px = src[sy * W + sx]
+                    if shade < 256 {
+                        let r = (Int((px >> 16) & 0xFF) * shade) >> 8
+                        let g = (Int((px >> 8) & 0xFF) * shade) >> 8
+                        let b = (Int(px & 0xFF) * shade) >> 8
+                        px = 0xFF000000 | (UInt32(r) << 16) | (UInt32(g) << 8) | UInt32(b)
+                    }
+                    fb[rowOff + x] = px
+                }
+            }
+        }
+        if let caster = seq.deathFaultCaster {
+            drawUnitSprite(engine, map, caster, camX, camY, nowMs, 255)
+        }
     }
 
     /// v1.0.75: bow arrow in flight (`arrow.apd`, RUN1 for a straight shot, RUN scrubbed over the flight for a lob).

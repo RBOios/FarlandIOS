@@ -74,10 +74,10 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
         auto it = env.ds_buffers.find(self);
         if (it != env.ds_buffers.end()) {
             DSoundBuffer& b = it->second;
-            // Only stop Android PCM if this buffer is STILL actively playing in 1.0x real wall-clock time
-            // (e.g. player clicked early to skip dialogue, scene changed, or looping SFX ended).
-            // Once audio_clock_ms >= play_end_ms, playback already finished naturally so let any audio tail ring out cleanly!
-            bool still_playing_real = b.playing && (b.looping || env.audio_clock_ms < b.play_end_ms);
+            // Dialogue voices track 1.0x real audio_clock_ms so 1s WM_TIMER GC never cuts them off mid-sentence;
+            // non-voice SFX (healing/magic/meter/hits) track virtual_ms so 2x/3x/4x speedhack speeds up battle & numbers!
+            double clk_now = b.is_voice ? env.audio_clock_ms : env.virtual_ms;
+            bool still_playing_real = b.playing && (b.looping || clk_now < b.play_end_ms);
             if (!b.is_primary && still_playing_real && env.host.on_stop_pcm) {
                 env.host.on_stop_pcm(b.host_sound_id);
             }
@@ -121,7 +121,8 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
         uint32_t st = 0;
         if (it != env.ds_buffers.end()) {
             DSoundBuffer& b = it->second;
-            if (b.playing && !b.looping && !b.is_primary && env.audio_clock_ms >= b.play_end_ms) {
+            double clk_now = b.is_voice ? env.audio_clock_ms : env.virtual_ms;
+            if (b.playing && !b.looping && !b.is_primary && clk_now >= b.play_end_ms) {
                 b.playing = false;
             }
             if (b.playing) {
@@ -167,11 +168,12 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
                 if (!b.is_voice && !b.looping && is_voice_audio_path(env.last_audio_path_low)) {
                     b.is_voice = true;
                 }
-                // Track 1.0x real wall-clock playback end (NEVER virtual_ms, which is accelerated by speedhack and
-                // Sleep/PeekMessage!). Include 220ms pipeline margin for dialogue voices so FT.EXE's 1s GetStatus()
-                // garbage collector never stops/releases a voice buffer while Android AudioTrack is still speaking!
+                // Dialogue voices use 1.0x real wall-clock audio_clock_ms (+220ms pipeline margin) so FT.EXE's 1s
+                // GetStatus() GC never cuts off speech mid-sentence at 1x-4x; non-voice SFX (healing, magic, hits,
+                // meter) use virtual_ms so 2x/3x/4x speedhack accelerates spell/number tempos cleanly like v1.0.8!
+                double base_clk = b.is_voice ? env.audio_clock_ms : env.virtual_ms;
                 double margin_ms = b.is_voice ? 220.0 : 40.0;
-                b.play_end_ms = env.audio_clock_ms + std::max(40.0, dur_ms) + margin_ms;
+                b.play_end_ms = base_clk + std::max(40.0, dur_ms) + margin_ms;
                 // Enforce single active voice clip so advancing dialogue at 2x-4x NEVER overlaps two voices!
                 if (b.is_voice) {
                     if (env.active_voice_sound_id != 0 && env.active_voice_sound_id != b.host_sound_id && env.host.on_stop_pcm) {
@@ -223,7 +225,8 @@ static uint32_t ensure_dsbuffer_vtbl(Win32Env& env) {
     vt[18] = [&env](X86Cpu& c) {
         auto it = env.ds_buffers.find(c.arg(0));
         if (it != env.ds_buffers.end()) {
-            bool still_playing_real = it->second.playing && (it->second.looping || env.audio_clock_ms < it->second.play_end_ms);
+            double clk_now = it->second.is_voice ? env.audio_clock_ms : env.virtual_ms;
+            bool still_playing_real = it->second.playing && (it->second.looping || clk_now < it->second.play_end_ms);
             it->second.playing = false;
             if (still_playing_real && !it->second.is_primary && env.host.on_stop_pcm) {
                 env.host.on_stop_pcm(it->second.host_sound_id);

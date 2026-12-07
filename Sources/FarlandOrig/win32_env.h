@@ -434,6 +434,7 @@ public:
 
     uint32_t run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint32_t dlgproc, uint32_t lparam);
     uint32_t create_modeless_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint32_t dlgproc, uint32_t lparam);
+    uint32_t find_dlg_item(uint32_t dlg_hwnd, uint16_t ctrl_id) const;
     uint32_t build_menu_from_res(const std::vector<MenuItemRes>& items);
 
     // Cheats & Gamepad tile bridge

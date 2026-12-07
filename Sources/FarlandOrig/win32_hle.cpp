@@ -565,6 +565,23 @@ uint32_t Win32Env::build_menu_from_res(const std::vector<MenuItemRes>& items) {
 }
 
 // ---- Modal & Modeless Dialogs ----
+uint32_t Win32Env::find_dlg_item(uint32_t dlg_hwnd, uint16_t ctrl_id) const {
+    // Deterministically prefer real dialog controls (e.g. buddy EDIT 1073/1086) over hidden msctls_updown32
+    // spin controls that share the exact same ctrl_id (FT1/FT2 Shop DLG 151 & 153), and break ties by
+    // lowest hwnd (dialog-template creation order, NEVER arbitrary unordered_map hash bucket order!).
+    uint32_t best_primary = 0;
+    uint32_t best_fallback = 0;
+    for (const auto& kv : windows) {
+        if (kv.second.parent != dlg_hwnd || kv.second.ctrl_id != ctrl_id) continue;
+        if (kv.second.cls != "msctls_updown32") {
+            if (best_primary == 0 || kv.first < best_primary) best_primary = kv.first;
+        } else {
+            if (best_fallback == 0 || kv.first < best_fallback) best_fallback = kv.first;
+        }
+    }
+    return best_primary ? best_primary : best_fallback;
+}
+
 uint32_t Win32Env::create_modeless_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint32_t dlgproc, uint32_t lparam) {
     uint32_t hwnd = alloc_handle();
     WinWindow w;
@@ -899,13 +916,11 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                     // Dialogs like DLG 107 (1005 닫기), DLG 144/145 (1064 확인), DLG 150 (1078 나가기) use custom close IDs
                     static const uint16_t close_ids[] = {1005, 1064, 1078, 1};
                     for (uint16_t cid : close_ids) {
-                        for (const auto& kv : windows) {
-                            if (kv.second.parent == hwnd && kv.second.ctrl_id == cid) {
-                                cpu.call_stdcall(dlgproc, {hwnd, 0x0111u, uint32_t(cid), kv.first});
-                                break;
-                            }
+                        uint32_t ch = find_dlg_item(hwnd, cid);
+                        if (ch) {
+                            cpu.call_stdcall(dlgproc, {hwnd, 0x0111u, uint32_t(cid), ch});
+                            if (windows[hwnd].dlg_ended) break;
                         }
-                        if (windows[hwnd].dlg_ended) break;
                     }
                 }
             }
@@ -917,11 +932,10 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 }
             }
         } else if (act.type == 1) { // click button
-            uint32_t ctrl_hwnd = 0;
+            uint32_t ctrl_hwnd = find_dlg_item(target_dlg, act.ctrl_id);
             std::vector<std::pair<uint32_t, int32_t>> od_sync;
             for (const auto& kv : windows) {
                 if (kv.second.parent == target_dlg) {
-                    if (kv.second.ctrl_id == act.ctrl_id) ctrl_hwnd = kv.first;
                     if (act.ctrl_id == 1 && kv.second.cls == "LISTBOX" &&
                         (kv.second.style & 0x0030u) != 0 && kv.second.list_cur_sel >= 0) {
                         od_sync.emplace_back(kv.first, kv.second.list_cur_sel);
@@ -937,15 +951,12 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 sync_and_close_dlg107_move();
             }
         } else if (act.type == 2 || act.type == 3) { // listbox selchange (1) or dblclk (2)
-            uint32_t ctrl_hwnd = 0;
+            uint32_t ctrl_hwnd = find_dlg_item(target_dlg, act.ctrl_id);
             bool is_od = false;
-            for (auto& kv : windows) {
-                if (kv.second.parent == target_dlg && kv.second.ctrl_id == act.ctrl_id) {
-                    kv.second.list_cur_sel = act.index;
-                    ctrl_hwnd = kv.first;
-                    is_od = (kv.second.cls == "LISTBOX" && (kv.second.style & 0x0030u) != 0);
-                    break;
-                }
+            if (ctrl_hwnd && windows.count(ctrl_hwnd)) {
+                auto& cw = windows[ctrl_hwnd];
+                cw.list_cur_sel = act.index;
+                is_od = (cw.cls == "LISTBOX" && (cw.style & 0x0030u) != 0);
             }
             // Immediately dispatch WM_DRAWITEM with ODA_SELECT (2) + ODS_SELECTED (1) so BOTH:
             // - DLG 143 Save/Load (FT1 0x430589 / FT2 0x4213AF) updates g_selected_slot = itemID!
@@ -959,32 +970,26 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 sync_and_close_dlg107_move();
             }
         } else if (act.type == 4) { // toggle checkbox / radio
-            uint32_t ctrl_hwnd = 0;
-            for (auto& kv : windows) {
-                if (kv.second.parent == target_dlg && kv.second.ctrl_id == act.ctrl_id) {
-                    kv.second.check_state = kv.second.check_state ? 0 : 1;
-                    ctrl_hwnd = kv.first;
-                    break;
-                }
+            uint32_t ctrl_hwnd = find_dlg_item(target_dlg, act.ctrl_id);
+            if (ctrl_hwnd && windows.count(ctrl_hwnd)) {
+                windows[ctrl_hwnd].check_state = windows[ctrl_hwnd].check_state ? 0 : 1;
             }
             if (target_proc) cpu.call_stdcall(target_proc, {target_dlg, 0x0111u, uint32_t(act.ctrl_id), ctrl_hwnd});
         } else if (act.type == 5) { // set text (e.g. DLG 151/153 quantity EDIT + UpDown buddy)
-            uint32_t ctrl_hwnd = 0;
-            for (auto& kv : windows) {
-                if (kv.second.parent == target_dlg && kv.second.ctrl_id == act.ctrl_id) {
-                    kv.second.text = utf8_to_cp949(act.text_utf8);
-                    kv.second.text_is_utf8 = false;
-                    if (kv.second.has_updown) {
-                        kv.second.ud_pos = std::atoi(act.text_utf8.c_str());
-                    }
-                    ctrl_hwnd = kv.first;
-                    break;
-                }
-            }
-            if (ctrl_hwnd) {
+            uint32_t ctrl_hwnd = find_dlg_item(target_dlg, act.ctrl_id);
+            if (ctrl_hwnd && windows.count(ctrl_hwnd)) {
+                auto& cw = windows[ctrl_hwnd];
+                std::string cp_txt = utf8_to_cp949(act.text_utf8);
                 int32_t nval = std::atoi(act.text_utf8.c_str());
+                cw.text = cp_txt;
+                cw.text_is_utf8 = false;
+                if (cw.has_updown) cw.ud_pos = nval;
                 for (auto& kv : windows) {
-                    if (kv.second.ud_buddy == ctrl_hwnd) kv.second.ud_pos = nval;
+                    if (kv.second.ud_buddy == ctrl_hwnd) {
+                        kv.second.ud_pos = nval;
+                        kv.second.text = cp_txt;
+                        kv.second.text_is_utf8 = false;
+                    }
                 }
                 // Notify DlgProc with EN_CHANGE (0x0300) so shop quantity dialogs recalculate total price immediately!
                 if (target_proc) {
@@ -992,13 +997,9 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 }
             }
         } else if (act.type == 6) { // tab select (SysTabControl32 -> WM_NOTIFY TCN_SELCHANGE)
-            uint32_t ctrl_hwnd = 0;
-            for (auto& kv : windows) {
-                if (kv.second.parent == target_dlg && kv.second.ctrl_id == act.ctrl_id) {
-                    kv.second.list_cur_sel = act.index;
-                    ctrl_hwnd = kv.first;
-                    break;
-                }
+            uint32_t ctrl_hwnd = find_dlg_item(target_dlg, act.ctrl_id);
+            if (ctrl_hwnd && windows.count(ctrl_hwnd)) {
+                windows[ctrl_hwnd].list_cur_sel = act.index;
             }
             if (target_proc && ctrl_hwnd) {
                 uint32_t nmhdr_va = guest_alloc(16, true);
@@ -1522,6 +1523,8 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
         w.ud_min = lo;
         w.ud_max = hi;
         w.ud_pos = nPos;
+        w.text = std::to_string(nPos);
+        w.text_is_utf8 = false;
         windows[h] = std::move(w);
 
         if (hBuddy && windows.count(hBuddy)) {
@@ -1915,11 +1918,7 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
             uint16_t cid = uint16_t(cpu.arg(1) & 0xFFFFu);
             msg = cpu.arg(2); wp = cpu.arg(3); lp = cpu.arg(4);
             nargs = 5;
-            uint32_t found = 0;
-            for (const auto& kv : windows) {
-                if (kv.second.parent == target_hwnd && kv.second.ctrl_id == cid) { found = kv.first; break; }
-            }
-            target_hwnd = found;
+            target_hwnd = find_dlg_item(target_hwnd, cid);
         } else {
             msg = cpu.arg(1); wp = cpu.arg(2); lp = cpu.arg(3);
         }
@@ -2013,9 +2012,11 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
                 int32_t prev = w.ud_pos;
                 int32_t nv = int16_t(lp & 0xFFFFu);
                 w.ud_pos = std::max(w.ud_min, std::min(w.ud_max, nv));
+                w.text = std::to_string(w.ud_pos);
+                w.text_is_utf8 = false;
                 if (w.ud_buddy && windows.count(w.ud_buddy)) {
                     windows[w.ud_buddy].ud_pos = w.ud_pos;
-                    windows[w.ud_buddy].text = std::to_string(w.ud_pos);
+                    windows[w.ud_buddy].text = w.text;
                     windows[w.ud_buddy].text_is_utf8 = false;
                 }
                 ret = uint32_t(prev);
@@ -2447,11 +2448,7 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
     if (nm == "IsDialogMessageA") { cpu.ret_stdcall(0, 2); return; }
     if (nm == "GetDlgItem") {
         uint32_t dlg = cpu.arg(0); uint16_t cid = uint16_t(cpu.arg(1) & 0xFFFFu);
-        uint32_t found = 0;
-        for (const auto& kv : windows) {
-            if (kv.second.parent == dlg && kv.second.ctrl_id == cid) { found = kv.first; break; }
-        }
-        cpu.ret_stdcall(found, 2);
+        cpu.ret_stdcall(find_dlg_item(dlg, cid), 2);
         return;
     }
     if (nm == "GetDlgCtrlID") {
@@ -2462,11 +2459,16 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
     if (nm == "SetDlgItemTextA") {
         uint32_t dlg = cpu.arg(0); uint16_t cid = uint16_t(cpu.arg(1) & 0xFFFFu);
         std::string txt = cpu.read_cstr(cpu.arg(2));
-        for (auto& kv : windows) {
-            if (kv.second.parent == dlg && kv.second.ctrl_id == cid) {
-                kv.second.text = txt;
-                kv.second.text_is_utf8 = false;
-                break;
+        uint32_t ch = find_dlg_item(dlg, cid);
+        if (ch && windows.count(ch)) {
+            windows[ch].text = txt;
+            windows[ch].text_is_utf8 = false;
+            if (windows[ch].has_updown) {
+                int32_t nval = std::atoi(txt.c_str());
+                windows[ch].ud_pos = nval;
+                for (auto& kv : windows) {
+                    if (kv.second.ud_buddy == ch) { kv.second.ud_pos = nval; kv.second.text = txt; }
+                }
             }
         }
         cpu.ret_stdcall(1, 3);
@@ -2477,8 +2479,16 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
         int32_t val = int32_t(cpu.arg(2));
         bool is_signed = (cpu.arg(3) != 0);
         std::string txt = is_signed ? std::to_string(val) : std::to_string(uint32_t(val));
-        for (auto& kv : windows) {
-            if (kv.second.parent == dlg && kv.second.ctrl_id == cid) { kv.second.text = txt; break; }
+        uint32_t ch = find_dlg_item(dlg, cid);
+        if (ch && windows.count(ch)) {
+            windows[ch].text = txt;
+            windows[ch].text_is_utf8 = false;
+            if (windows[ch].has_updown) {
+                windows[ch].ud_pos = val;
+                for (auto& kv : windows) {
+                    if (kv.second.ud_buddy == ch) { kv.second.ud_pos = val; kv.second.text = txt; }
+                }
+            }
         }
         cpu.ret_stdcall(1, 4);
         return;
@@ -2487,10 +2497,10 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
         uint32_t dlg = cpu.arg(0); uint16_t cid = uint16_t(cpu.arg(1) & 0xFFFFu);
         uint32_t ok_va = cpu.arg(2);
         int32_t v = 0; bool ok = false;
-        for (const auto& kv : windows) {
-            if (kv.second.parent == dlg && kv.second.ctrl_id == cid) {
-                v = std::atoi(kv.second.text.c_str()); ok = true; break;
-            }
+        uint32_t ch = find_dlg_item(dlg, cid);
+        if (ch && windows.count(ch)) {
+            v = std::atoi(windows[ch].text.c_str());
+            ok = true;
         }
         if (ok_va) cpu.write32(ok_va, ok ? 1u : 0u);
         cpu.ret_stdcall(uint32_t(v), 4);
@@ -2499,18 +2509,15 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
     if (nm == "CheckDlgButton") {
         uint32_t dlg = cpu.arg(0); uint16_t cid = uint16_t(cpu.arg(1) & 0xFFFFu);
         int st = int(cpu.arg(2));
-        for (auto& kv : windows) {
-            if (kv.second.parent == dlg && kv.second.ctrl_id == cid) { kv.second.check_state = st; break; }
-        }
+        uint32_t ch = find_dlg_item(dlg, cid);
+        if (ch && windows.count(ch)) windows[ch].check_state = st;
         cpu.ret_stdcall(1, 3);
         return;
     }
     if (nm == "IsDlgButtonChecked") {
         uint32_t dlg = cpu.arg(0); uint16_t cid = uint16_t(cpu.arg(1) & 0xFFFFu);
-        uint32_t st = 0;
-        for (const auto& kv : windows) {
-            if (kv.second.parent == dlg && kv.second.ctrl_id == cid) { st = uint32_t(kv.second.check_state); break; }
-        }
+        uint32_t ch = find_dlg_item(dlg, cid);
+        uint32_t st = (ch && windows.count(ch)) ? uint32_t(windows[ch].check_state) : 0u;
         cpu.ret_stdcall(st, 2);
         return;
     }
