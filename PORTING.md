@@ -482,3 +482,12 @@ The Android app starts in `MainActivity` (title, 3 control-mode tabs, two game c
 and cannot JIT, so it would need an interpreter-based x86 core. `원본 디버그` and `마우스 감도 (원본)` / `원본 BGM 볼륨` are stored but unused for the same reason.
 Also not ported: ZIP extraction and the busy badge (iOS reads ZIPs in place) and SAF folder import (the iOS picker returns a security-scoped URL).
 Tests: `LauncherSettingsTests` (cycles, names, sync + clamps through `GameConfig`, in-game changes, first launch). Not compiled here: CI is the first check.
+
+## Android v1.0.6 reports ported (FT1 stage 4 / 5 flashback scenes, FT2 Al's costume)
+* **FT1 `[03 -> 04]` Valgaran-Kaiser and `[04 -> 05]` Kassim-Nora**: EVENT04 / EVENT05 fade to black (OP 0x03) and then open the flame-tinted flashback
+  with SUBOP 8 + SUBOP 9 (16) instead of an OP 0x02. `setPaletteTint` now replaces a pending black fade-out when the new tint is visible
+  (`r + g + b > 0.01`): same fade speed, instant for `speed >= 50`. Before, `fadeAlpha` stayed 1.0 and only the dialogue box was visible.
+* **FT2 `[01]` Al in the guild**: the bedroom scene switches Al to `CHAR_01C.APD` (blanket). OP 0x23 (refresh units) and `enterTownMode()` now put
+  the party (slots 0-9) back to `spriteSuffix = "a"`, `customApdName = nil` (town also resets the clip to `SET`).
+* Not ported on purpose (not reported on iOS): white screen after the hand's spell (4), FT2 MP recovery (5), depot-scene Al visibility (6, iOS has `hiddenBySubOp15`).
+* Tests: `GameEngineV106Tests`, `EventVmTests.testRefreshOpcodeRestoresTheCutsceneSpritesOfThePartyOnly`.

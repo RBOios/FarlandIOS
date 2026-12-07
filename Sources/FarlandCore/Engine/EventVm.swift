@@ -793,6 +793,13 @@ public final class EventVm {
             return true
         case 35:
             engine.refreshAllUnitsForTurn()
+            // Android v1.0.6: clear temporary cutscene sprite overrides (FT2 Al's CHAR_01C.APD blanket) before the guild scene.
+            for i in 0..<10 {
+                if let h = engine.units[i], h.isActive() {
+                    h.spriteSuffix = "a"
+                    h.customApdName = nil
+                }
+            }
             if ft2 {
                 for case let u? in engine.units where u.team == 7 && u.customApdName != nil { u.visible = false }
             }

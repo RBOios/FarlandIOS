@@ -239,6 +239,19 @@ final class EventVmTests: XCTestCase {
         XCTAssertEqual(vm.vars[1], 2)
     }
 
+    func testRefreshOpcodeRestoresTheCutsceneSpritesOfThePartyOnly() throws {
+        let host = try makeHost(ft2: true, events: [1: buildEvent([("begin", cat(ins(35), ins(36)))])])
+        let al = FarlandCore.Unit(); al.unitId = 2; al.spriteSuffix = "c"; al.customApdName = "CHAR_01C"
+        let prop = FarlandCore.Unit(); prop.unitId = 101; prop.team = 7; prop.customApdName = "char_01d"; prop.visible = true
+        host.units[1] = al
+        host.units[20] = prop
+        let vm = run(host); vm.update(0)
+        XCTAssertEqual(al.spriteSuffix, "a")                      // Android v1.0.6: Al no longer keeps the blanket costume
+        XCTAssertNil(al.customApdName)
+        XCTAssertEqual(prop.customApdName, "char_01d")            // event props keep their own sprite ...
+        XCTAssertFalse(prop.visible)                              // ... and are hidden as before (FT2)
+    }
+
     func testEndlessLoopYieldsAfter256Instructions() throws {
         let host = try makeHost(events: [1: buildEvent([("begin", ins(32, cs("begin")))])])
         let vm = run(host)

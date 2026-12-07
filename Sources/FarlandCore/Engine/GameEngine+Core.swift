@@ -224,6 +224,19 @@ extension GameEngine {
             palG = palTargetG
             palB = palTargetB
         }
+        // Android v1.0.6: in the PC game (FT.EXE 0x41be9a / 0x442005) fading the palette to any visible tint replaces a black
+        // fade-out (OP 0x03) without an OP 0x02. EVENT04 / EVENT05 open the Valgaran-Kaiser and Kassim-Nora flashbacks this way;
+        // without it the fade alpha stayed at 1.0 and only the dialogue box was visible over a black screen.
+        if (palTargetR > 0.01 || palTargetG > 0.01 || palTargetB > 0.01) && (fadeAlpha > 0 || (fading && fadeToBlack)) {
+            fadeToBlack = false
+            fadeSpeed = palSpeed
+            if speed >= 50.0 {
+                fadeAlpha = 0
+                fading = false
+            } else {
+                fading = fadeAlpha > 0
+            }
+        }
     }
 
     public func resetPaletteTint(_ speed: Float) {
@@ -462,6 +475,15 @@ extension GameEngine {
         clearHighlights()
         selectedUnit = nil
         townHoverSpot = -1
+        // Android v1.0.6: drop temporary cutscene costumes (Al's blanket / cloak CHAR_01C.APD from Karin's bedroom) on returning to town.
+        for i in 0..<10 {
+            if let u = units[i], u.isActive() {
+                u.spriteSuffix = "a"
+                u.customApdName = nil
+                u.activeAnimName = "SET"
+                u.animLoop = true
+            }
+        }
         if currentBgmId < 0 { playBgm(2) }
         startFade(false, 12)
     }
