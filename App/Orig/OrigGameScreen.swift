@@ -20,6 +20,7 @@ final class OrigEmuView: UIView {
     private var moved = false
     private var maxTouches = 0
     private var consumed = false
+    private var lastTap: (pos: (Int, Int), time: TimeInterval)? = nil
     private var panRemainderX = 0.0
     private var panRemainderY = 0.0
     private var longPress: DispatchWorkItem?
@@ -140,7 +141,15 @@ final class OrigEmuView: UIView {
         guard runner.phase == .running, !runner.menuOpen, let t = touches.first else { return }
         let dur = t.timestamp - touchStartTime
         if maxTouches >= 2 {
-            if dur < 0.5 { let g = touchpad ? runner.cursor : toGame(touchStart); runner.click(g.0, g.1, button: 1) }
+            if dur < 0.5 {
+                // Android v1.0.15: in direct touch, tap a unit and then tap with two fingers within 4 s -> right-click THAT unit
+                // (its command menu / magic), otherwise where the first finger landed — never where the last finger lifted.
+                var g = touchpad ? runner.cursor : toGame(touchStart)
+                if !touchpad, let tap = lastTap, t.timestamp - tap.time < 4.0 { g = tap.pos }
+                if !touchpad { runner.pointerMove(g.0, g.1) }
+                runner.click(g.0, g.1, button: 1)
+                lastTap = nil
+            }
             return
         }
         if consumed { return }
@@ -149,6 +158,7 @@ final class OrigEmuView: UIView {
         } else {
             let g = toGame(t.location(in: self))
             runner.click(g.0, g.1)
+            lastTap = (g, t.timestamp)
         }
     }
 

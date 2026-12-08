@@ -174,6 +174,30 @@ final class OrigRunner: ObservableObject {
         emuThread = thread
         DispatchQueue.main.async { self.phase = .running }
         thread.start()
+        if settings.voiceMode && !Self.hasVoiceData(root) {
+            // Android v1.0.15: without the voice pack the dialogue voice is silent — tell the user instead of failing silently.
+            let name = version == .ft2 ? "2" : "1"
+            FtLog.shared.w("orig", "음성팩 없음 (DATA/VOICE01.DAT · WAVE/stage01)")
+            DispatchQueue.main.async {
+                self.statusLine = "파랜드 택틱스 \(name): 음성팩이 없어 대사 음성이 나오지 않습니다 (DATA/VOICE01.DAT · WAVE/stage01 필요)"
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.statusLine = nil }
+            }
+        }
+    }
+
+    /// Case-insensitive check for DATA/VOICE01.DAT and WAVE/stage01 under the game folder.
+    static func hasVoiceData(_ root: URL) -> Bool {
+        func child(_ dir: URL, _ name: String) -> Bool {
+            let items = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            return items.contains { $0.caseInsensitiveCompare(name) == .orderedSame }
+        }
+        func sub(_ dir: URL, _ name: String) -> URL? {
+            let items = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+            return items.first { $0.caseInsensitiveCompare(name) == .orderedSame }.map { dir.appendingPathComponent($0) }
+        }
+        guard let data = sub(root, "DATA"), child(data, "VOICE01.DAT"),
+              let wave = sub(root, "WAVE"), child(wave, "stage01") else { return false }
+        return true
     }
 
     /// Stops everything. Safe to call more than once; blocks until the emulation thread has ended.

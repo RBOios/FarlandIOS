@@ -16,28 +16,39 @@ static std::string to_lower_str(std::string s) {
 }
 
 // ---- Guest Heap Allocator ----
+// First-fit over an address-sorted block list with splitting and coalescing (report 2026-12-08: in long FT2 sessions
+// the old exact-ish reuse rule fragmented the 47 MB heap until a sprite sheet allocation returned 0, leaving story
+// characters invisible while their SYSTEM.APD shadows, loaded at startup, still drew).
 uint32_t Win32Env::guest_alloc(uint32_t size, bool zero) {
     if (size == 0) size = 16;
     size = (size + 15u) & ~15u;
-    // Reuse a free block of sufficient size if available
-    for (auto& blk : heap_blocks) {
-        if (!blk.in_use && blk.size >= size && blk.size <= size * 2 + 4096) {
+    for (size_t i = 0; i < heap_blocks.size(); ++i) {
+        HeapBlock& blk = heap_blocks[i];
+        if (blk.in_use || blk.size < size) continue;
+        uint32_t addr = blk.addr;
+        if (blk.size - size >= 64u) {
+            HeapBlock rest{blk.addr + size, blk.size - size, false};
+            blk.size = size;
             blk.in_use = true;
-            if (zero && cpu.valid_addr(blk.addr, size)) std::memset(cpu.mem + blk.addr, 0, size);
-            return blk.addr;
+            heap_blocks.insert(heap_blocks.begin() + long(i) + 1, rest);
+        } else {
+            blk.in_use = true;
         }
+        if (zero && cpu.valid_addr(addr, size)) std::memset(cpu.mem + addr, 0, size);
+        return addr;
     }
-    if (heap_cursor + size >= HEAP_LIMIT_ADDR) {
-        // Fallback: scan any free block large enough
-        for (auto& blk : heap_blocks) {
-            if (!blk.in_use && blk.size >= size) {
-                blk.in_use = true;
-                if (zero && cpu.valid_addr(blk.addr, size)) std::memset(cpu.mem + blk.addr, 0, size);
-                return blk.addr;
-            }
-        }
-        return 0;
+    // Grow at the top; a free block ending at the cursor is extended instead of leaving a gap.
+    if (!heap_blocks.empty() && !heap_blocks.back().in_use
+            && heap_blocks.back().addr + heap_blocks.back().size == heap_cursor
+            && heap_blocks.back().addr + size < HEAP_LIMIT_ADDR) {
+        HeapBlock& last = heap_blocks.back();
+        heap_cursor = last.addr + size;
+        last.size = size;
+        last.in_use = true;
+        if (zero && cpu.valid_addr(last.addr, size)) std::memset(cpu.mem + last.addr, 0, size);
+        return last.addr;
     }
+    if (heap_cursor + size >= HEAP_LIMIT_ADDR) return 0;
     uint32_t addr = heap_cursor;
     heap_cursor += size;
     if (zero && cpu.valid_addr(addr, size)) std::memset(cpu.mem + addr, 0, size);
@@ -47,11 +58,30 @@ uint32_t Win32Env::guest_alloc(uint32_t size, bool zero) {
 
 void Win32Env::guest_free(uint32_t addr) {
     if (!addr) return;
-    for (auto& blk : heap_blocks) {
-        if (blk.addr == addr && blk.in_use) {
-            blk.in_use = false;
-            return;
-        }
+    // Binary search on the address-sorted list.
+    size_t lo = 0, hi = heap_blocks.size();
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (heap_blocks[mid].addr < addr) lo = mid + 1; else hi = mid;
+    }
+    if (lo >= heap_blocks.size() || heap_blocks[lo].addr != addr || !heap_blocks[lo].in_use) return;
+    heap_blocks[lo].in_use = false;
+    // Coalesce with the next and previous free neighbours.
+    if (lo + 1 < heap_blocks.size() && !heap_blocks[lo + 1].in_use
+            && heap_blocks[lo].addr + heap_blocks[lo].size == heap_blocks[lo + 1].addr) {
+        heap_blocks[lo].size += heap_blocks[lo + 1].size;
+        heap_blocks.erase(heap_blocks.begin() + long(lo) + 1);
+    }
+    if (lo > 0 && !heap_blocks[lo - 1].in_use
+            && heap_blocks[lo - 1].addr + heap_blocks[lo - 1].size == heap_blocks[lo].addr) {
+        heap_blocks[lo - 1].size += heap_blocks[lo].size;
+        heap_blocks.erase(heap_blocks.begin() + long(lo));
+        --lo;
+    }
+    // Hand a free tail back to the cursor.
+    if (lo + 1 == heap_blocks.size() && heap_blocks[lo].addr + heap_blocks[lo].size == heap_cursor) {
+        heap_cursor = heap_blocks[lo].addr;
+        heap_blocks.pop_back();
     }
 }
 

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "win32_env.h"
 #include <cstdio>
 #include <cstring>
@@ -225,6 +226,9 @@ bool Win32Env::load_state(const std::string& path) {
     uint32_t nb = 0; r.pod(nb);
     heap_blocks.resize(nb);
     for (uint32_t i = 0; i < nb; ++i) r.pod(heap_blocks[i]);
+    // The allocator binary-searches and coalesces by address (v1.0.15); older states are already ordered, but sort anyway.
+    std::sort(heap_blocks.begin(), heap_blocks.end(),
+              [](const HeapBlock& x, const HeapBlock& y) { return x.addr < y.addr; });
 
     // 4. Scalars
     r.pod(virtual_ms);
