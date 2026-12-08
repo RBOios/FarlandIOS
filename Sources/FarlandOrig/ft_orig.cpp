@@ -185,6 +185,7 @@ void drain_pending_inputs(Win32Env& emu) {
                 break;
             case 7: emu.safe_inject_menu_command(uint16_t(pi.a), false); break;
             case 8: emu.cheat_jump_next_unacted_ally(); break;
+            case 9: emu.pan_camera_by(pi.a, pi.b); break;   // Android v1.0.11: drag-to-scroll
         }
     }
 }
@@ -443,6 +444,12 @@ int ft_orig_unacted_allies(void) { return g_unacted_allies.load(std::memory_orde
 void ft_orig_jump_next_unacted_ally(void) {
     std::lock_guard<std::mutex> lk(g_input_mutex);
     g_pending_inputs.push_back(PendingInput{8, 0, 0, 0, 0});
+}
+
+/// Android v1.0.11: scroll the battle camera by (dx, dy) game pixels through the native SetCameraCenter (keeps all 50 sprites in sync).
+void ft_orig_pan_camera(int dx, int dy) {
+    std::lock_guard<std::mutex> lk(g_input_mutex);
+    g_pending_inputs.push_back(PendingInput{9, dx, dy, 0, 0});
 }
 
 void ft_orig_tactical_info(int32_t* out16) {

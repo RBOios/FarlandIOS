@@ -314,6 +314,7 @@ extension GameEngine {
     public func startScriptWalk(_ unit: Unit, _ anim: String?, _ path: String, _ nowMs: Int64) {
         unit.scriptedScreenPosition = nil
         unit.walkQueue.removeAll()
+        unit.battleRun = false
         var x = unit.mapX
         var y = unit.mapY
         for c in path {
@@ -341,15 +342,33 @@ extension GameEngine {
         if let path = path, path.count > 1 {
             for i in 1..<path.count { unit.walkQueue.append(path[i]) }
             unit.activeAnimName = "RUN"
+            unit.battleRun = true
             unit.animLoop = true
             unit.animStartMs = nowMs
             beginNextWalkStep(unit)
         }
     }
 
+    /// Android v1.0.12: time of one battle movement tile — half of the merged RUN1+RUN2 stride (or one RUN1 clip), else 200 ms.
+    func battleStepMs(_ u: Unit) -> Int {
+        guard let sprite = getSpriteForUnit(u), let clip = sprite.findAnim("RUN", u.dir) else { return 200 }
+        let name = clip.name.uppercased()
+        let ms: Int
+        if name.hasSuffix("RUN_FULL") { ms = clip.totalDurationMs / 2 }
+        else if name.hasSuffix("RUN1") || name.hasSuffix("RUN2") { ms = clip.totalDurationMs }
+        else { ms = 200 }
+        return max(60, min(400, ms))
+    }
+
+    /// Battle runs play their clip at game speed, so footsteps stay on their tiles under fast-forward.
+    public static func runsAtGameSpeed(_ u: Unit) -> Bool {
+        u.isWalking && u.battleRun && u.activeAnimName == "RUN"
+    }
+
     func beginNextWalkStep(_ unit: Unit) {
         if unit.walkQueue.isEmpty {
             unit.isWalking = false
+            unit.battleRun = false
             unit.walkProgress = 0
             unit.activeAnimName = "STAND"
             unit.animLoop = true
@@ -379,6 +398,7 @@ extension GameEngine {
             unit.walkQueue.removeAll()
         }
         unit.isWalking = false
+        unit.battleRun = false
         unit.walkProgress = 0
         unit.activeAnimName = "STAND"
         unit.animLoop = true

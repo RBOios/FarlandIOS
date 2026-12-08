@@ -508,10 +508,10 @@ public final class CustomUi: GameUi {
                         eng.playHaptic(.navigate)
                     }
                 }
-            } else if pressedId == nil && hypot(x - dragStartX, y - dragStartY) > dp(12) {
+            } else if pressedId == nil && hypot(x - dragStartX, y - dragStartY) > dp(8) {
                 pointerDragged = true
                 if eng.isWorldTouchAllowed() && overlay == .none && eng.isInBattleState() && vpW > 0 && vpH > 0 {
-                    eng.panCameraBy((-dx * 640) / Float(vpW), (-dy * 480) / Float(vpH))
+                    eng.panCameraBy((-dx * 640 * 1.5) / Float(vpW), (-dy * 480 * 1.5) / Float(vpH))
                 }
             }
         } else if !dragging && eng.isWorldTouchAllowed() && overlay == .none && vpW > 0 && vpH > 0 {

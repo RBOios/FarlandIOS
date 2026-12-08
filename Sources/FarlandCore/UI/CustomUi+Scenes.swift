@@ -159,7 +159,8 @@ extension CustomUi {
         var ty = by + (26 * k)
         let hasName = !box.speakerName.isEmpty
         if hasName {
-            c.drawText(box.speakerName, textX + (8 * k), ty, fontSize, argb(-986896), false, 0)
+            // Android v1.0.13: the original draws the speaker's name in yellow over white speech (FT2 capture 08: ~240,220,168).
+            c.drawText(box.speakerName, textX + (8 * k), ty, fontSize, argb(-992088), false, 0)
             ty += k * 22
         }
         let open = eng.isFt2() ? "「" : "["

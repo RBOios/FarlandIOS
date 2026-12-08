@@ -132,6 +132,8 @@ public final class GameEngine {
     public var activeEffectSpeed = 0
     public var activeEffectStartMs: Int64 = 0
     public var activeEffectTargets: [Unit] = []
+    /// Android v1.0.11: full AoE tile area an area spell's per-tile effect clip is drawn on (even with a single victim inside).
+    public var activeEffectTiles: [[Int]] = []
     public var activeEffectX = 0
     public var activeEffectY = 0
     var activeEnemyDecision: EnemyAI.Decision? = nil

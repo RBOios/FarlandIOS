@@ -290,6 +290,8 @@ final class OrigRunner: ObservableObject {
     var cursor: (Int, Int) { (Int(ft_orig_cursor_x()), Int(ft_orig_cursor_y())) }
     var unactedAllies: Int { Int(ft_orig_unacted_allies()) }
     func jumpNextUnactedAlly() { ft_orig_jump_next_unacted_ally() }
+    /// Android v1.0.11: drag-to-scroll — moves the battle camera by (dx, dy) game pixels via the native SetCameraCenter.
+    func panCamera(_ dx: Int, _ dy: Int) { if dx != 0 || dy != 0 { ft_orig_pan_camera(Int32(dx), Int32(dy)) } }
 
     func copyFrame(into dst: UnsafeMutablePointer<UInt8>) -> Bool { ft_orig_blit_rgba(dst) != 0 }
 

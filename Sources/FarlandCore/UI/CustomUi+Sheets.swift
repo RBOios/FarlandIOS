@@ -162,7 +162,10 @@ extension CustomUi {
         }
         let race = d.getRace(u.raceId)
         // Original unit list (FT.EXE capture 17): "랄프", then "권투사 L1"; 경험치 is the raw EXP value.
-        c.drawText(u.getDisplayName(d) + "   " + (race != nil ? race!.name + " " : "") + "L\(u.level)", tx, y + dp(46) * scale,
+        // Android v1.0.12: monsters are named after their class — show the class only once.
+        let sheetName = u.getDisplayName(d)
+        let className = (race != nil && race!.name != sheetName) ? race!.name + " " : ""
+        c.drawText(sheetName + "   " + className + "L\(u.level)", tx, y + dp(46) * scale,
                    sp(28) * fontScale, argb(UiPal.goldBright), true, 0)
         c.drawText("경험치 \(u.exp) / \(u.level * 100)   상태: " + u.getStatusText(), tx, y + dp(80) * scale,
                    sp(21) * fontScale, argb(UiPal.muted), false, 0)

@@ -146,7 +146,25 @@ extension GameEngine {
         if let seq = SpellEffectSequence.prepare(ft2, magic, apd, primary, currentMap, unit, x, y, units, combat) {
             activeSpellSequence = seq
             activeEffectEndMs = max(activeEffectEndMs, nowMs + Int64(min(maxMs, (seq.durationMs + sp - 1) / sp)))
-        } else if !activeEffectScreenCentered && !GameEngine.isTransferEffect(apd) && magic.aoeType == 1 && magic.aoeRadiusFor(unit) > 0 {
+        } else if !activeEffectScreenCentered && !GameEngine.isTransferEffect(apd)
+                    && ((magic.aoeType == 1 && magic.aoeRadiusFor(unit) > 0) || magic.aoeType == 2 || magic.aoeType == 3
+                        || magic.aoeType == 4 || magic.aoeType == 5) {
+            // Android v1.0.11: draw AoE / line spells across the FULL AoE tile area (even when only 1 enemy is inside).
+            if let map = currentMap {
+                if magic.aoeType == 1 {
+                    activeEffectTiles = Pathfinder.computeRangeDiamond(map, x, y, 0, magic.aoeRadiusFor(unit), units: units)
+                } else if magic.aoeType == 2 {
+                    let d = Pathfinder.calcDirection(unit.mapX, unit.mapY, x, y)
+                    activeEffectTiles = Pathfinder.computeDirectionalLine(map, unit.mapX, unit.mapY, d,
+                                                                         max(1, magic.minRange), max(1, magic.maxRange), units: units)
+                } else if magic.aoeType == 5 {
+                    let d = Pathfinder.calcDirection(unit.mapX, unit.mapY, x, y)
+                    activeEffectTiles = Pathfinder.computeDirectionalLine(map, unit.mapX, unit.mapY, d, magic.minRange, magic.maxRange, units: units)
+                        + Pathfinder.computeDirectionalLine(map, unit.mapX, unit.mapY, d ^ 3, magic.minRange, magic.maxRange, units: units)
+                } else if magic.aoeType == 3 && magic.maxRange > 0 && magic.maxRange <= 3 {
+                    activeEffectTiles = Pathfinder.computeRangeDiamond(map, unit.mapX, unit.mapY, max(1, magic.minRange), magic.maxRange, units: units)
+                }
+            }
             activeEffectTargets = combat.collectMagicTargets(currentMap, unit, magic, x, y, units)
                 .filter { GameEngine.spellEffectTargetFilter(magic, unit, $0) }
         }

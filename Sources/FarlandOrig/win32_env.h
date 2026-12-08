@@ -447,6 +447,7 @@ public:
     TacticalOverlayInfo get_tactical_overlay_info() const;
     void cheat_jump_next_unacted_ally();
     void cheat_move_cursor_tile(int dx, int dy); // Exact height-aware 1-tile step + 4-way facing!
+    void pan_camera_by(int dx, int dy); // Smooth native camera pan via SetCameraCenter (syncs all 50 sprites!)
     void safe_inject_menu_command(uint16_t cmd_id, bool needs_debug = false);
     void tick_deferred_commands();
     void sync_grid_cursor_to_mouse(bool force = false);

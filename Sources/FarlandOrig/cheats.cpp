@@ -304,9 +304,41 @@ static void map_pan_camera_for_tile(X86Cpu& cpu, const MapAddrs& A, int tx, int 
     }
 }
 
+void Win32Env::pan_camera_by(int dx, int dy) {
+    if (dx == 0 && dy == 0) return;
+    const MapAddrs& A = get_addrs(is_ft2);
+    uint32_t mb = 0, gp = 0, ot = 0; int dim = 0;
+    if (!map_get_dim(cpu, A, mb, gp, ot, dim)) return;
+    if (cpu.valid_addr(A.game_mode_va, 2)) {
+        uint16_t gm = mem_r16(cpu, A.game_mode_va);
+        // Never pan during cutscenes (4), minimap (6), modal banners (7), or FT2 Town Hub (9)
+        if (gm == 4 || gm == 6 || gm == 7 || (is_ft2 && gm == 9)) return;
+    }
+    int32_t cam_x = int32_t(mem_r32(cpu, A.cam_x_va));
+    int32_t cam_y = int32_t(mem_r32(cpu, A.cam_y_va));
+    int32_t pw = int32_t(mem_r32(cpu, A.map_pw_va));
+    int32_t ph = int32_t(mem_r32(cpu, A.map_ph_va));
+    int32_t max_cx = std::max<int32_t>(0, pw - SCREEN_W);
+    int32_t max_cy = std::max<int32_t>(0, ph - SCREEN_H);
+    int32_t ncx = std::max<int32_t>(0, std::min(max_cx, cam_x + dx));
+    int32_t ncy = std::max<int32_t>(0, std::min(max_cy, cam_y + dy));
+    if (ncx == cam_x && ncy == cam_y) return;
+    grid_cursor_active = false;
+    if (A.set_cam_center_va && !cpu.faulted && !cpu.halted) {
+        cpu.call_cdecl(A.set_cam_center_va, {
+            uint32_t(ncx + SCREEN_W / 2),
+            uint32_t(ncy + SCREEN_H / 2),
+            0u, 0u
+        }, 500000ULL);
+    } else {
+        cpu.write32(A.cam_x_va, uint32_t(ncx));
+        cpu.write32(A.cam_y_va, uint32_t(ncy));
+    }
+}
+
 static int16_t s_prev_exp[UNIT_SLOTS];
 static bool s_prev_exp_valid[UNIT_SLOTS];
-static int s_exp_settled_frames = 0;
+static int s_exp_unchanged_ticks[UNIT_SLOTS];
 
 static void native_apply_level_up(X86Cpu& cpu, const MapAddrs& A, uint32_t u) {
     int16_t lv = int16_t(cpu.read16(u + 0x04));
@@ -332,44 +364,21 @@ void Win32Env::apply_cheats_tick() {
     uint32_t base = A.units_va;
     if (!cpu.valid_addr(base, UNIT_STRIDE * UNIT_SLOTS)) return;
 
-    // Safeguard for "last boss kill fills EXP bar without leveling up":
-    // When EXP bar animation is NOT active (pending_lv == 0 and idle/event settled for >= 20 ticks),
-    // commit any overflowed cumulative EXP (cur_exp >= lv * 100) via the native level-up function!
-    int32_t pending_lv = cpu.valid_addr(A.pending_lv_va, 4) ? int32_t(mem_r32(cpu, A.pending_lv_va)) : 0;
+    // Safe game modes for committing settled overflowed EXP (battle map=1, event/cutscene=4, title/idle=0, FT2 town=9).
+    // NOTE (v1.0.11): Never gate on pending_lv == 0 or phase == 0! FT.EXE (0x43c887) & FT2.EXE (0x40ea85) leave
+    // pending_lv >= 1 after a level-up until the next EXP bar starts, and phase can be non-zero with infinite_actions!
+    // Waiting until a unit's EXP has stopped changing for >= 10 ticks guarantees the native EXP bar has finished!
     uint16_t gmode = cpu.valid_addr(A.game_mode_va, 2) ? mem_r16(cpu, A.game_mode_va) : 0;
-    if (pending_lv == 0 && (gmode == 0 || gmode == 1 || gmode == 4)) {
-        if (s_exp_settled_frames < 60) ++s_exp_settled_frames;
-    } else {
-        s_exp_settled_frames = 0;
-    }
-
-    if (!cheats.god_mode && !cheats.one_hit_kill && !cheats.infinite_actions && !cheats.exp_5x) {
-        std::memset(s_prev_exp_valid, 0, sizeof(s_prev_exp_valid));
-        if (s_exp_settled_frames >= 24) {
-            for (int i = 0; i < UNIT_SLOTS; ++i) {
-                uint32_t u = base + uint32_t(i) * UNIT_STRIDE;
-                int16_t uid = int16_t(cpu.read16(u + 0x00));
-                if (uid <= 0) continue;
-                int16_t team = int16_t(cpu.read16(u + 0x12));
-                int16_t max_hp = int16_t(cpu.read16(u + 0x24));
-                int16_t lv = int16_t(cpu.read16(u + 0x04));
-                int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
-                if (team == 0 && max_hp > 0 && max_hp <= 9999 && lv > 0 && lv < 99 && cur_exp >= lv * 100) {
-                    int safety = 0;
-                    while (lv < 99 && cur_exp >= lv * 100 && safety++ < 10) {
-                        native_apply_level_up(cpu, A, u);
-                        lv = int16_t(cpu.read16(u + 0x04));
-                    }
-                }
-            }
-        }
-        return;
-    }
+    bool safe_mode = (gmode == 0 || gmode == 1 || gmode == 4 || (is_ft2 && gmode == 9));
 
     for (int i = 0; i < UNIT_SLOTS; ++i) {
         uint32_t u = base + uint32_t(i) * UNIT_STRIDE;
         int16_t uid = int16_t(cpu.read16(u + 0x00));
-        if (uid <= 0) { s_prev_exp_valid[i] = false; continue; }
+        if (uid <= 0) {
+            s_prev_exp_valid[i] = false;
+            s_exp_unchanged_ticks[i] = 0;
+            continue;
+        }
         int16_t team = int16_t(cpu.read16(u + 0x12));
         int16_t max_hp = int16_t(cpu.read16(u + 0x24));
         int16_t cur_hp = int16_t(cpu.read16(u + 0x26));
@@ -388,27 +397,41 @@ void Win32Env::apply_cheats_tick() {
                 cpu.write32(u + 0x5C, 0);
                 cpu.write32(u + 0x60, 0);
             }
-            if (cheats.exp_5x) {
-                // u+0x2C is CUMULATIVE EXP (0..9899 = 0x26AB in FT1/FT2, NOT 0..99!)
-                int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
-                if (s_prev_exp_valid[i] && cur_exp > s_prev_exp[i] && cur_exp - s_prev_exp[i] < 100) {
+
+            // Track cumulative EXP (u+0x2C: 0..9899 = 0x26AB in FT1/FT2)
+            int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
+            if (s_prev_exp_valid[i] && cur_exp != s_prev_exp[i]) {
+                if (cheats.exp_5x && cur_exp > s_prev_exp[i] && (cur_exp - s_prev_exp[i]) <= 250) {
                     int delta = cur_exp - s_prev_exp[i];
                     int boosted = std::min(9899, int(cur_exp) + delta * 4);
                     cpu.write16(u + 0x2C, uint16_t(boosted));
                     cur_exp = int16_t(boosted);
                 }
                 s_prev_exp[i] = cur_exp;
-                s_prev_exp_valid[i] = true;
+                s_exp_unchanged_ticks[i] = 0;
             } else {
-                s_prev_exp_valid[i] = false;
+                s_prev_exp[i] = cur_exp;
+                s_prev_exp_valid[i] = true;
+                if (safe_mode) {
+                    if (s_exp_unchanged_ticks[i] < 60) ++s_exp_unchanged_ticks[i];
+                } else {
+                    s_exp_unchanged_ticks[i] = 0;
+                }
             }
-            if (s_exp_settled_frames >= 24) {
+
+            // Commit any overflowed EXP (>= lv * 100) once EXP bar has settled (both cheats ON and final-boss safeguard!)
+            int settle_threshold = cheats.exp_5x ? 8 : 16;
+            if (safe_mode && s_exp_unchanged_ticks[i] >= settle_threshold) {
                 int16_t lv = int16_t(cpu.read16(u + 0x04));
-                int16_t cur_exp = int16_t(cpu.read16(u + 0x2C));
-                int safety = 0;
-                while (lv > 0 && lv < 99 && cur_exp >= lv * 100 && safety++ < 10) {
-                    native_apply_level_up(cpu, A, u);
-                    lv = int16_t(cpu.read16(u + 0x04));
+                if (lv > 0 && lv < 99 && cur_exp >= lv * 100) {
+                    int safety = 0;
+                    while (lv < 99 && cur_exp >= lv * 100 && safety++ < 15) {
+                        native_apply_level_up(cpu, A, u);
+                        lv = int16_t(cpu.read16(u + 0x04));
+                        cur_exp = int16_t(cpu.read16(u + 0x2C));
+                    }
+                    s_prev_exp[i] = cur_exp;
+                    if (cpu.valid_addr(A.pending_lv_va, 4)) cpu.write32(A.pending_lv_va, 0u);
                 }
             }
         } else if (team >= 2 && team <= 6) {
@@ -635,11 +658,14 @@ void Win32Env::sync_grid_cursor_to_mouse(bool force) {
     if (grid_cursor_active && interactive && last_grid_tx >= 0 && last_grid_ty >= 0) {
         bool need_resync = force || cam_changed || returned_from_busy;
         if (!need_resync) {
-            // Also verify cursor_x/y still maps to (last_grid_tx, last_grid_ty) via exact FT1/FT2 hit test!
-            int htx = -1, hty = -1;
-            if (!map_orig_screen_to_tile_exact(cpu, A, cursor_x, cursor_y, htx, hty) ||
-                htx != last_grid_tx || hty != last_grid_ty) {
-                need_resync = true;
+            // Only verify hit-test lock when standing on a selectable tile (never snap backwards off a tree/water tile!)
+            int th = 0;
+            if (map_get_tile_height(cpu, A, last_grid_tx, last_grid_ty, th, true)) {
+                int htx = -1, hty = -1;
+                if (!map_orig_screen_to_tile_exact(cpu, A, cursor_x, cursor_y, htx, hty) ||
+                    htx != last_grid_tx || hty != last_grid_ty) {
+                    need_resync = true;
+                }
             }
         }
         if (need_resync) {
@@ -1113,13 +1139,19 @@ void Win32Env::cheat_move_cursor_tile(int dx, int dy) {
             int ntx = tx + dx;
             int nty = ty + dy;
             int h = 0;
-            // Strict 1-tile step to selectable tile (matches FT1/FT2 screen_to_tile flags!)
-            bool valid = map_get_tile_height(cpu, A, ntx, nty, h, true);
-            // If direct neighbor is a 1-tile unselectable bridge/cliff gap, allow stepping 1 extra tile across it
-            if (!valid && map_get_tile_height(cpu, A, tx + dx * 2, ty + dy * 2, h, true)) {
-                ntx = tx + dx * 2;
-                nty = ty + dy * 2;
-                valid = true;
+            // Allow 1-tile step onto ANY existing map tile (including trees/rocks/water/cliffs) so D-pad
+            // NEVER freezes or "evaporates" when crossing a tree cluster or river!
+            bool valid = map_get_tile_height(cpu, A, ntx, nty, h, false);
+            if (!valid) {
+                // If off-map void (narrow chasm/bridge gap), scan up to 4 tiles ahead for next valid map tile!
+                for (int step = 2; step <= 4; ++step) {
+                    if (map_get_tile_height(cpu, A, tx + dx * step, ty + dy * step, h, false)) {
+                        ntx = tx + dx * step;
+                        nty = ty + dy * step;
+                        valid = true;
+                        break;
+                    }
+                }
             }
             if (valid) {
                 map_pan_camera_for_tile(cpu, A, ntx, nty, false);
@@ -1128,13 +1160,16 @@ void Win32Env::cheat_move_cursor_tile(int dx, int dy) {
                     last_grid_tx = ntx;
                     last_grid_ty = nty;
                     grid_cursor_active = true;
-                    int px = sx, py = sy;
-                    map_find_exact_hit_pixel(cpu, A, ntx, nty, sx, sy, px, py);
+                    int px = std::max(24, std::min(SCREEN_W - 25, sx));
+                    int py = std::max(24, std::min(SCREEN_H - 25, sy));
+                    if (map_get_tile_height(cpu, A, ntx, nty, h, true)) {
+                        map_find_exact_hit_pixel(cpu, A, ntx, nty, sx, sy, px, py);
+                    }
                     inject_mouse_move(px, py);
                     ++guest_cursor_seq;
                 }
             } else {
-                // Hit map boundary cleanly: keep grid cursor locked in place without drifting!
+                // Hit true map boundary cleanly: keep grid cursor locked in place without drifting!
                 last_grid_tx = tx;
                 last_grid_ty = ty;
                 grid_cursor_active = true;

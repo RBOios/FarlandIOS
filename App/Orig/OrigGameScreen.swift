@@ -20,6 +20,8 @@ final class OrigEmuView: UIView {
     private var moved = false
     private var maxTouches = 0
     private var consumed = false
+    private var panRemainderX = 0.0
+    private var panRemainderY = 0.0
     private var longPress: DispatchWorkItem?
 
     init(runner: OrigRunner) {
@@ -91,6 +93,7 @@ final class OrigEmuView: UIView {
         let p = t.location(in: self)
         if all == 1 {
             touchStart = p; lastPoint = p; moved = false; consumed = false
+            panRemainderX = 0; panRemainderY = 0
             touchStartTime = t.timestamp
             if !touchpad { let g = toGame(p); runner.pointerMove(g.0, g.1) }
             scheduleLongPress()
@@ -113,6 +116,15 @@ final class OrigEmuView: UIView {
             let nx = max(0, min(639, Double(c.0) + Double(dx) * base * accel))
             let ny = max(0, min(479, Double(c.1) + Double(dy) * base * accel))
             runner.pointerMove(Int(nx), Int(ny))
+        } else if moved {
+            // Android v1.0.11: in direct-touch mode a drag scrolls the map (a short tap still clicks the tile).
+            consumed = true
+            let scale = 640 / max(1, Double(viewport.width))
+            panRemainderX += -Double(p.x - lastPoint.x) * scale
+            panRemainderY += -Double(p.y - lastPoint.y) * scale
+            let ix = Int(panRemainderX.rounded(.towardZero)), iy = Int(panRemainderY.rounded(.towardZero))
+            panRemainderX -= Double(ix); panRemainderY -= Double(iy)
+            runner.panCamera(ix, iy)
         } else {
             let g = toGame(p)
             runner.pointerMove(g.0, g.1)

@@ -419,6 +419,7 @@ extension GameEngine {
         activeEffectScreenCentered = false
         activeEffectOpeningDelayMs = 0
         activeEffectTargets = []
+        activeEffectTiles = []
         activeCasterEffectClip = nil
         activeEffectEndMs = 0
     }

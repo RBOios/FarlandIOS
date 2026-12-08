@@ -342,11 +342,11 @@ extension SoftwareRenderer {
         }
 
         let knocked = SoftwareRenderer.isKnockedOutAlly(unit)
-        if knocked && !(unit.dyingUntilMs > now || unit.activeAnimName == "DEAD" || unit.activeAnimName == "DOWN2") {
-            // v1.0.75: use DEAD when the sheet has it, otherwise the DOWN2 pose
-            let sheet = engine.getSpriteCached(unit.getSpriteAssetName())
-            let hasDead = sheet != nil && (sheet!.anims["F.DEAD"] != nil || sheet!.anims["B.DEAD"] != nil)
-            unit.activeAnimName = hasDead ? "DEAD" : "DOWN2"
+        let koPose = engine.isFt2() ? "DEAD" : "DOWN_DAMAGE"
+        if knocked && !(unit.dyingUntilMs > now || unit.activeAnimName == koPose) {
+            // Android v1.0.12 — FT.EXE 0x42a283 picks the body clip by status: status 1 (knocked out) -> DOWN_DAMAGE for every class,
+            // with the SYSTEM.APD "DEAD" angel drawn over it. FT2 uses the sheet's DEAD clip.
+            unit.activeAnimName = koPose
             unit.animLoop = false
             unit.animStartMs = now - 60000
         }
@@ -384,7 +384,7 @@ extension SoftwareRenderer {
             let clip = sheet.findAnim(unit.activeAnimName, dir)
             let flipped = scripted ? unit.scriptedAnimFlipped : ApdSprite.isDirFlipped(dir)
             var elapsed = now - unit.animStartMs
-            if scripted || unit.activeAnimName == "DASH_ATTACK1" {
+            if scripted || unit.activeAnimName == "DASH_ATTACK1" || GameEngine.runsAtGameSpeed(unit) {
                 elapsed *= Int64(max(1, engine.getEffectiveSpeed()))
             }
             var time = elapsed
@@ -422,6 +422,8 @@ extension SoftwareRenderer {
                           unit.isPlayerControlled() ? UiColor.mpBlue : argb(-42406), drawAlpha)
         }
 
+        drawFt1StatusOverlay(engine, unit, px, py, drawAlpha, now)
+
         if baseAlpha == 255 && now >= unit.eventSweatStartMs && now < unit.eventSweatEndMs,
            let sys = engine.getSpriteCached("system"), let sweat = sys.findAnim("SWEAT", unit.dir) {
             let t = ((now - unit.eventSweatStartMs) * Int64(sweat.totalDurationMs)) / (unit.eventSweatEndMs - unit.eventSweatStartMs)
@@ -429,6 +431,24 @@ extension SoftwareRenderer {
                                flip: ApdSprite.isDirFlipped(unit.dir), applyMove: true, alpha: drawAlpha,
                                eventStep: ft1PaletteStep)
         }
+    }
+
+    /// Android v1.0.12 — FT.EXE 0x42a3b3..0x42a414: a looping SYSTEM.APD clip over the unit by status —
+    /// 1 DEAD (allies only), 2 POISON, 3 SLEEP, 6 MUTE, 7 CHARM; 4 and 5 have none.
+    private func drawFt1StatusOverlay(_ engine: GameEngine, _ unit: Unit, _ sx: Int, _ sy: Int, _ drawAlpha: Int, _ now: Int64) {
+        if engine.isFt2() || unit.team == Unit.TEAM_OBJECT || !engine.isInBattleState() { return }
+        let clipName: String?
+        switch unit.status {
+        case Unit.STATUS_DEAD: clipName = (unit.team == Unit.TEAM_PLAYER && unit.dyingUntilMs <= now) ? "DEAD" : nil
+        case Unit.STATUS_POISON: clipName = "POISON"
+        case Unit.STATUS_SLEEP: clipName = "SLEEP"
+        case Unit.STATUS_SILENCE: clipName = "MUTE"
+        case Unit.STATUS_CONFUSE: clipName = "CHARM"
+        default: clipName = nil
+        }
+        guard let name = clipName, let system = engine.getSpriteCached("system"), let clip = system.anims[name] else { return }
+        system.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: sx, y: sy, anim: clip, timeMs: now, loop: true, flip: false,
+                              applyMove: true, alpha: drawAlpha, eventStep: ft1PaletteStep)
     }
 
     // MARK: - battle effects, arrows, numbers, facing arrows
@@ -451,6 +471,12 @@ extension SoftwareRenderer {
             if engine.activeEffectScreenCentered {
                 apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: 320, y: 240, anim: clip, timeMs: t2, loop: false, flip: false,
                                    applyMove: true, alpha: 255)
+            } else if !engine.activeEffectTiles.isEmpty {
+                for t in engine.activeEffectTiles {
+                    let p = map.tileToMapPixel(t[0], t[1])
+                    apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: p.x - camX, y: p.y - camY, anim: clip, timeMs: t2, loop: false,
+                                       flip: false, applyMove: true, alpha: 255)
+                }
             } else if engine.activeEffectTargets.isEmpty {
                 let p = map.tileToMapPixel(engine.activeEffectX, engine.activeEffectY)
                 apd.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: p.x - camX, y: p.y - camY, anim: clip, timeMs: t2, loop: false,

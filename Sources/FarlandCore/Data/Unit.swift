@@ -71,6 +71,8 @@ public final class Unit {
     public var walkQueue: [[Int]] = []
     public var walkProgress: Float = 0
     public var isWalking = false
+    /// Android v1.0.12: true while a battle move (not an event walk) is under way: it runs at the RUN clip's own tile time.
+    public var battleRun = false
     public var dashDir = -1
     public var dashSteps = 0
 

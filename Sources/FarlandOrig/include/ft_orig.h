@@ -65,6 +65,7 @@ int  ft_orig_cursor_y(void);
 uint64_t ft_orig_guest_cursor_seq(void);
 int  ft_orig_unacted_allies(void);
 void ft_orig_jump_next_unacted_ally(void);
+void ft_orig_pan_camera(int dx, int dy);
 // out16: valid, battle_phase, tile_tx, tile_ty, tile_sx, tile_sy, facing_cx, facing_cy,
 //        hover_unit_id, hover_team, hover_lv, hover_hp, hover_max_hp, hover_mp, hover_max_mp, hover_acted
 void ft_orig_tactical_info(int32_t* out16);
