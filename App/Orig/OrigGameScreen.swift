@@ -190,14 +190,14 @@ struct OrigGameScreen: View {
             switch runner.phase {
             case .preparing(let f, let text):
                 VStack(spacing: 14) {
-                    Text("◆ 원본 시작").font(.title2.bold()).foregroundColor(.white)
+                    Text("◆ 원본 시작").font(OrigFont.make(.title2, bold: true)).foregroundColor(.white)
                     ProgressView(value: f).frame(width: 260)
-                    Text(text).font(.footnote).foregroundColor(.gray)
+                    Text(text).font(OrigFont.make(.footnote)).foregroundColor(.gray)
                 }
             case .failed(let msg):
                 VStack(spacing: 16) {
-                    Text("◆ 실행 중단").font(.title3.bold()).foregroundColor(.orange)
-                    Text(msg).font(.footnote).foregroundColor(.white).multilineTextAlignment(.center).padding(.horizontal, 30)
+                    Text("◆ 실행 중단").font(OrigFont.make(.title3, bold: true)).foregroundColor(.orange)
+                    Text(msg).font(OrigFont.make(.footnote)).foregroundColor(.white).multilineTextAlignment(.center).padding(.horizontal, 30)
                     if let url = FtLog.shared.currentURL {
                         Button("로그 공유") { shareLog = ShareItems(items: [url]) }
                             .padding(.horizontal, 28).padding(.vertical, 10)
@@ -214,7 +214,7 @@ struct OrigGameScreen: View {
             if runner.phase == .running {
                 menuButton
                 if let s = runner.statusLine {
-                    VStack { Spacer(); Text(s).font(.footnote).padding(8).background(Color.black.opacity(0.75))
+                    VStack { Spacer(); Text(s).font(OrigFont.make(.footnote)).padding(8).background(Color.black.opacity(0.75))
                         .foregroundColor(.white).cornerRadius(8).padding(.bottom, 24) }
                 }
                 if runner.menuOpen { systemMenu }
@@ -223,6 +223,7 @@ struct OrigGameScreen: View {
                 if let m = runner.messageBox { OrigMessageBoxView(runner: runner, box: m) }
             }
         }
+        .font(OrigFont.make(.body))      // default for every overlay text without its own font (custom TTF + weight option)
         .sheet(item: $shareLog) { ShareSheet(items: $0.items) }
         .onAppear {
             bgmOn = runner.settings.bgmEnabled; sfxOn = runner.settings.sfxEnabled; bgmVol = Double(runner.settings.bgmVolumePct)
@@ -235,7 +236,7 @@ struct OrigGameScreen: View {
             HStack {
                 Spacer()
                 Button { page = 0; runner.setMenuOpen(true) } label: {
-                    Text("☰").font(.title3.bold()).foregroundColor(.white)
+                    Text("☰").font(OrigFont.make(.title3, bold: true)).foregroundColor(.white)
                         .frame(width: 44, height: 44).background(Color.black.opacity(0.45)).clipShape(Circle())
                 }
                 .opacity(runner.menuOpen || runner.dialog != nil || runner.popup != nil || runner.messageBox != nil ? 0 : 1)
@@ -254,7 +255,7 @@ struct OrigGameScreen: View {
                 HStack {
                     if page != 0 { Button("‹ 뒤로") { page = 0 } }
                     Spacer()
-                    Text(pageTitle).font(.headline)
+                    Text(pageTitle).font(OrigFont.make(.headline, bold: true))
                     Spacer()
                     Button("닫기") { runner.setMenuOpen(false) }
                 }
@@ -285,7 +286,7 @@ struct OrigGameScreen: View {
     private func row(_ title: String, detail: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack { Text(title).foregroundColor(.primary); Spacer()
-                if let d = detail { Text(d).foregroundColor(.secondary).font(.footnote) } }
+                if let d = detail { Text(d).foregroundColor(.secondary).font(OrigFont.make(.footnote)) } }
                 .padding(.horizontal, 16).padding(.vertical, 13)
         }
     }
@@ -360,7 +361,7 @@ struct OrigGameScreen: View {
                 Slider(value: Binding(get: { bgmVol }, set: { bgmVol = $0; runner.audio.setBgmVolume(Int($0)) }), in: 0...100)
             }.padding(.horizontal, 16).padding(.vertical, 8)
             Text("조작 방식·속도 등 나머지 설정은 런처에서 바꿀 수 있어요.")
-                .font(.footnote).foregroundColor(.secondary).padding(16)
+                .font(OrigFont.make(.footnote)).foregroundColor(.secondary).padding(16)
         }
     }
 
@@ -388,8 +389,8 @@ struct OrigMessageBoxView: View {
         ZStack {
             Color.black.opacity(0.55).ignoresSafeArea()
             VStack(spacing: 14) {
-                if !box.title.isEmpty { Text(box.title).font(.headline) }
-                ScrollView { Text(box.text).font(.subheadline).multilineTextAlignment(.center) }.frame(maxHeight: 220)
+                if !box.title.isEmpty { Text(box.title).font(OrigFont.make(.headline, bold: true)) }
+                ScrollView { Text(box.text).font(OrigFont.make(.subheadline)).multilineTextAlignment(.center) }.frame(maxHeight: 220)
                 HStack(spacing: 10) {
                     ForEach(Array(buttons.enumerated()), id: \.offset) { _, b in
                         Button(b.0) { runner.answerMessageBox(b.1) }
@@ -483,7 +484,7 @@ struct OrigDialogView: View {
             Color.black.opacity(0.55).ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack {
-                    Text(title).font(.headline)
+                    Text(title).font(OrigFont.make(.headline, bold: true))
                     Spacer()
                     if canClose { Button("✕") { send(type: 1, ctrl: 2) } }
                 }.padding(12)
@@ -525,11 +526,11 @@ struct OrigDialogView: View {
                 HStack { Text(c.cls == "RADIO" ? (c.checked ? "◉" : "○") : (c.checked ? "☑" : "☐")); Text(clean(c.text)); Spacer() }
             }.disabled(!c.enabled).foregroundColor(c.enabled ? .primary : .gray)
         case "GROUPBOX":
-            Text(clean(c.text)).font(.footnote.bold()).foregroundColor(.secondary).padding(.top, 6)
+            Text(clean(c.text)).font(OrigFont.make(.footnote, bold: true)).foregroundColor(.secondary).padding(.top, 6)
         case "LISTBOX":
             VStack(alignment: .leading, spacing: 0) {
                 if let label = OrigDialogView.listLabels[c.ctrlId] {
-                    Text(label).font(.footnote.bold()).foregroundColor(.secondary).padding(.bottom, 2)
+                    Text(label).font(OrigFont.make(.footnote, bold: true)).foregroundColor(.secondary).padding(.bottom, 2)
                 }
                 ForEach(Array(c.items.enumerated()), id: \.offset) { i, item in
                     Button {
@@ -549,7 +550,7 @@ struct OrigDialogView: View {
                 // Quantity box with an UpDown buddy: +/- steps send the new text to the guest (EN_CHANGE).
                 let cur = Int(clean(c.text).trimmingCharacters(in: .whitespaces)) ?? lo
                 HStack {
-                    Text("수량 \(cur)").font(.subheadline)
+                    Text("수량 \(cur)").font(OrigFont.make(.subheadline))
                     Spacer()
                     Stepper("", value: Binding(get: { cur }, set: { send(type: 5, ctrl: c.ctrlId, text: String(max(lo, min(hi, $0)))) }),
                             in: lo...hi).labelsHidden()
@@ -559,7 +560,7 @@ struct OrigDialogView: View {
             }
         default:   // STATIC and anything else
             let t = clean(c.text)
-            if !t.isEmpty { Text(t).font(.subheadline) }
+            if !t.isEmpty { Text(t).font(OrigFont.make(.subheadline)) }
         }
     }
 }
