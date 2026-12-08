@@ -9,6 +9,8 @@ import FarlandCore
 
 @main
 struct FarlandApp: App {
+    @UIApplicationDelegateAdaptor(FarlandAppDelegate.self) private var appDelegate
+
     var body: some Scene {
         WindowGroup { RootView().background(Color.black).ignoresSafeArea() }
     }

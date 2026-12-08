@@ -31,7 +31,10 @@ final class OrigTextRasterizer {
     func rasterize(cp949: [UInt8], fontPx: Int, bold: Bool, needPixels: Bool) -> (w: Int, h: Int, alpha: [UInt8]?) {
         let text = TextCodec.decode(cp949[...], as: TextCodec.cp949)
         let cellH = max(10, min(48, fontPx))
-        let key = "\(cellH)\(bold ? "B" : "N"):" + text
+        // Android v1.0.13: the game's bold requests are only honoured when the "굵게" option is on.
+        let bold = bold && FontPrefs.bold
+        let custom = FontPrefs.customFont
+        let key = "\(FontPrefs.version)|\(cellH)\(bold ? "B" : "N"):" + text
         lock.lock()
         if let hit = cache[key] {
             lock.unlock()
@@ -43,7 +46,10 @@ final class OrigTextRasterizer {
         var drawSize: CGFloat
         var h: Int
         var baseline: Int
-        if cellH <= 13, font11 != nil { cg = font11; drawSize = 12; h = max(cellH, 14); baseline = 12 }
+        if let c = custom {
+            // Android v1.0.11: user-picked TTF/OTF — scaled to the cell like the fallback branch, no pixel-grid tricks.
+            cg = c; drawSize = CGFloat(cellH) * 0.84; h = cellH; baseline = Int((CGFloat(cellH) * 0.8).rounded())
+        } else if cellH <= 13, font11 != nil { cg = font11; drawSize = 12; h = max(cellH, 14); baseline = 12 }
         else if cellH <= 21, font14 != nil { cg = font14; drawSize = 18; h = max(cellH, 18); baseline = 15 }
         else if cellH <= 30, font11 != nil { cg = font11; drawSize = 24; h = max(cellH, 26); baseline = 23 }
         else if font14 != nil { cg = font14; drawSize = 36; h = max(cellH, 36); baseline = 30 }

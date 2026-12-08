@@ -60,7 +60,9 @@ final class GameHost: ObservableObject {
         // Java discoverGameSources(): look inside the app's Documents folder (Files app -> "파랜드 택틱스").
         engine.autoScanDirectories([IosPlatform.documentsDir])
         gamepad = GamepadInput(engine: engine)
+        CustomFontManager.loadSaved()
         settings = LauncherSettings.load(platform)
+        OrientationLock.mode = settings.screenOrientation
         syncState()
     }
 
@@ -81,9 +83,11 @@ final class GameHost: ObservableObject {
     func mutate(_ change: (inout LauncherSettings) -> Void) {
         var s = settings
         change(&s)
+        let orientationChanged = s.screenOrientation != settings.screenOrientation
         settings = s
         s.save(platform)
         engine.config.load(platform)
+        if orientationChanged { OrientationLock.apply(s.screenOrientation) }
     }
 
     /// "★ 리마스터 시작"

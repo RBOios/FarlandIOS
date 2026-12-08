@@ -35,6 +35,10 @@ public struct LauncherSettings: Equatable {
     public var hardModeFt1 = false
     public var newDataFt2 = false
     public var debugMode = false               // original binary only
+    /// Android v1.0.11: 0 auto-rotate, 1 landscape lock, 2 portrait lock.
+    public var screenOrientation = 0
+    /// Android v1.0.13: false = every bold text request is drawn regular (default), true = bold honoured.
+    public var fontBold = false
 
     public static let origPrefix = "orig."
 
@@ -70,6 +74,14 @@ public struct LauncherSettings: Equatable {
         case 1: return "약"
         case 3: return "강"
         default: return "보통"
+        }
+    }
+
+    public var screenOrientationName: String {
+        switch screenOrientation {
+        case 1: return "가로 고정 (랜드스케이프)"
+        case 2: return "세로 고정"
+        default: return "자동 회전 (기본)"
         }
     }
 
@@ -112,6 +124,7 @@ public struct LauncherSettings: Equatable {
 
     public mutating func cycleFixedSpeed() { fixedSpeed = (fixedSpeed % 4) + 1 }
     public mutating func cycleZoomMode() { zoomMode = (zoomMode + 1) % 3 }
+    public mutating func cycleScreenOrientation() { screenOrientation = (screenOrientation + 1) % 3 }
     public mutating func cycleHaptic() { hapticStrength = (hapticStrength + 1) % 4 }
 
     public mutating func cycleBgmVolume() {
@@ -167,6 +180,9 @@ public struct LauncherSettings: Equatable {
         s.mouseSensitivity = float(p, o + "mouseSensitivity") ?? 1.0
         s.bgmVolumePct = int(p, o + "bgmVolumePct") ?? 80
         s.debugMode = bool(p, o + "debugMode", false)
+        s.screenOrientation = max(0, min(2, int(p, "screenOrientation") ?? 0))
+        s.fontBold = bool(p, "fontBold", false)
+        FontPrefs.bold = s.fontBold
         // control mode: the remaster only knows pad on/off, so that value wins when it disagrees
         let padOn = bool(p, "virtualGamepadEnabled", p.isAndroid)
         let saved = max(0, min(2, int(p, o + "controlMode") ?? (padOn ? 0 : 1)))
@@ -183,6 +199,9 @@ public struct LauncherSettings: Equatable {
         p.setPreference(o + "mouseSensitivity", "\(mouseSensitivity)")
         p.setPreference(o + "bgmVolumePct", String(bgmVolumePct))
         p.setPreference(o + "debugMode", String(debugMode))
+        p.setPreference("screenOrientation", String(screenOrientation))
+        p.setPreference("fontBold", String(fontBold))
+        FontPrefs.bold = fontBold
         p.setPreference("virtualGamepadEnabled", String(controlMode == 0))
         p.setPreference("xboxControllerLayout", String(xboxLayout))
         p.setPreference("voiceMode", String(voiceMode))

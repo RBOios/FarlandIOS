@@ -9,6 +9,7 @@
 // extracted), so there is no "busy" state.
 
 import SwiftUI
+import UniformTypeIdentifiers
 import FarlandCore
 
 extension Color {
@@ -274,6 +275,9 @@ private struct LauncherNotice: Identifiable {
 struct SettingsSheet: View {
     @ObservedObject var host: GameHost
     @Binding var isPresented: Bool
+    @State private var showFontPicker = false
+    @State private var fontName: String? = CustomFontManager.activeName
+    @State private var fontMessage: String? = nil
 
     private typealias Row = (title: String, change: (inout LauncherSettings) -> Void)
 
@@ -291,11 +295,48 @@ struct SettingsSheet: View {
         r.append(("상시 고정 배속: " + s.fixedSpeedName, { $0.cycleFixedSpeed() }))
         r.append(("화면 선명도: " + (s.crispPixels ? "칼픽셀 (선명, 기본)" : "부드럽게 (보간)"), { $0.crispPixels.toggle() }))
         r.append(("화면 비율: " + s.zoomModeName, { $0.cycleZoomMode() }))
+        r.append(("화면 방향: " + s.screenOrientationName, { $0.cycleScreenOrientation() }))
+        r.append(("글꼴 굵기: " + (s.fontBold ? "굵게 (볼드)" : "보통 (기본)"), { $0.fontBold.toggle() }))
         r.append(("진동(햅틱): " + s.hapticName, { $0.cycleHaptic() }))
         r.append(("배경음악(BGM): " + (s.bgmEnabled ? "켜짐" : "꺼짐"), { $0.bgmEnabled.toggle() }))
         r.append(("원본 BGM 볼륨: " + String(s.bgmVolumePct) + "%", { $0.cycleBgmVolume() }))
         r.append(("효과음·음성(SFX/Voice): " + (s.sfxEnabled ? "켜짐" : "꺼짐"), { $0.sfxEnabled.toggle() }))
         return r
+    }
+
+    // MARK: 글꼴 (Android v1.0.11 CustomFontManager): TTF/OTF 글꼴 파일 선택 / 기본 폰트로 복원
+
+    private var fontSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(LC.rowBorder.opacity(0.35)).frame(height: 1)
+            Text("글꼴 (TTF/OTF)").font(.system(size: 13, weight: .bold)).foregroundColor(LC.gold)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 2)
+            Text("현재: " + (fontName ?? "기본 폰트 (원본 갈무리 / 리마스터 기본)"))
+                .font(.system(size: 14)).foregroundColor(LC.ivory)
+                .padding(.horizontal, 16).padding(.vertical, 6)
+            Button { showFontPicker = true } label: {
+                Text("글꼴 파일 선택…").font(.system(size: 15)).foregroundColor(LC.ivory)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 13)
+            }
+            .buttonStyle(RpgPress())
+            Rectangle().fill(LC.rowBorder.opacity(0.35)).frame(height: 1)
+            Button {
+                CustomFontManager.reset()
+                fontName = nil
+                fontMessage = "기본 폰트로 되돌렸어요."
+            } label: {
+                Text("기본 폰트로 복원").font(.system(size: 15)).foregroundColor(LC.ivory)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 13)
+            }
+            .buttonStyle(RpgPress())
+            if let m = fontMessage {
+                Text(m).font(.system(size: 12)).foregroundColor(LC.muted)
+                    .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 4)
+            }
+            Text("새 글꼴은 다음 장면부터 적용돼요. 원본 모드는 게임을 다시 시작하면 완전히 바뀝니다.")
+                .font(.system(size: 11)).foregroundColor(LC.muted.opacity(0.8))
+                .padding(.horizontal, 16).padding(.top, 2).padding(.bottom, 10)
+        }
     }
 
     private func percent(_ v: Float) -> String { String(Int((v * 100).rounded())) + "%" }
@@ -352,6 +393,7 @@ struct SettingsSheet: View {
                             if i < list.count - 1 { Rectangle().fill(LC.rowBorder.opacity(0.35)).frame(height: 1) }
                         }
                         volumeSection
+                        fontSection
                     }
                 }
                 HStack {
@@ -362,6 +404,16 @@ struct SettingsSheet: View {
             }
             .rpgBox([-14921058, -16047794], radius: 10, stroke: LC.gold, lineWidth: 2)
             .padding(14)
+        }
+        .fileImporter(isPresented: $showFontPicker, allowedContentTypes: [.font, .data], allowsMultipleSelection: false) { res in
+            guard case .success(let urls) = res, let url = urls.first else { return }
+            do {
+                let name = try CustomFontManager.install(from: url)
+                fontName = name
+                fontMessage = "글꼴을 적용했어요: " + name
+            } catch {
+                fontMessage = error.localizedDescription
+            }
         }
     }
 }

@@ -32,6 +32,26 @@ final class LauncherSettingsTests: XCTestCase {
         s.fixedSpeed = 3; XCTAssertEqual(s.fixedSpeedName, "3x 고정")
     }
 
+    /// Android v1.0.11 / v1.0.13: screen-orientation lock and the font-weight option round-trip through the preferences.
+    func testOrientationAndFontBoldPersist() {
+        var s = LauncherSettings()
+        XCTAssertEqual(s.screenOrientationName, "자동 회전 (기본)")
+        XCTAssertFalse(s.fontBold)
+        s.cycleScreenOrientation(); XCTAssertEqual(s.screenOrientationName, "가로 고정 (랜드스케이프)")
+        s.cycleScreenOrientation(); XCTAssertEqual(s.screenOrientationName, "세로 고정")
+        s.cycleScreenOrientation(); XCTAssertEqual(s.screenOrientation, 0)
+        s.screenOrientation = 1
+        s.fontBold = true
+        let p = platform()
+        s.save(p)
+        let loaded = LauncherSettings.load(p)
+        XCTAssertEqual(loaded.screenOrientation, 1)
+        XCTAssertTrue(loaded.fontBold)
+        XCTAssertTrue(FontPrefs.bold)
+        var off = loaded; off.fontBold = false; off.save(p)
+        XCTAssertFalse(FontPrefs.bold)
+    }
+
     func testPadScaleCycle() {
         var s = LauncherSettings()
         var seen: [Float] = []

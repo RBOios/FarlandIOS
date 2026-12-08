@@ -135,7 +135,15 @@ public final class CoreGraphicsCanvas: UiCanvas {
 
     private func font(_ size: Float, _ bold: Bool) -> CTFont {
         let s = CGFloat(max(10, size))
-        let base = CTFontCreateUIFontForLanguage(bold ? .emphasizedSystem : .system, s, nil)
+        // Android v1.0.13: bold requests are only honoured when the "굵게" option is on.
+        let wantBold = bold && FontPrefs.bold
+        if let custom = FontPrefs.customFont {
+            // Android v1.0.11: user-picked TTF/OTF; glyphs it lacks fall back to the system font inside CTLine.
+            let f = CTFontCreateWithGraphicsFont(custom, s, nil, nil)
+            if wantBold, let b = CTFontCreateCopyWithSymbolicTraits(f, s, nil, .traitBold, .traitBold) { return b }
+            return f
+        }
+        let base = CTFontCreateUIFontForLanguage(wantBold ? .emphasizedSystem : .system, s, nil)
         return base ?? CTFontCreateWithName("Helvetica" as CFString, s, nil)
     }
 
