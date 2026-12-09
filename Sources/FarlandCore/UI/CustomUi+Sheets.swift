@@ -508,10 +508,11 @@ extension CustomUi {
         let k = ov.scale * fit                         // screen pixels per map pixel
 
         // current camera window
-        let vx = ox + (Float(eng.camX - ov.cropX) * k)
-        let vy = oy + (Float(eng.camY - ov.cropY) * k)
+        let vx = ox + ((Float(eng.camX) - Float(ov.cropX)) * k)
+        let vy = oy + ((Float(eng.camY) - Float(ov.cropY)) * k)
         let x0 = max(ox, vx), y0 = max(oy, vy)
-        let x1 = min(ox + dw, vx + 640 * k), y1 = min(oy + dh, vy + 480 * k)
+        let x1: Float = min(ox + dw, vx + 640 * k)
+        let y1: Float = min(oy + dh, vy + 480 * k)
         if x1 > x0 && y1 > y0 { c.strokeRoundRect(x0, y0, x1 - x0, y1 - y0, 1, 2, 0xCCFFFFFF) }
 
         let dot = max(dp(5), 9 * k)
