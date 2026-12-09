@@ -73,6 +73,10 @@ public final class Unit {
     public var walkQueue: [[Int]] = []
     public var walkProgress: Float = 0
     public var isWalking = false
+    /// FT1 flyer battle move (FT.EXE 0x449a6a): 1 JUMP1, 2 JUMP2 rising, 3 RUN at altitude, 4 DOWN2 descending, 5 DOWN1; 0 = none.
+    public var flightPhase = 0
+    public var flightLift: Float = 0
+    public var flightElapsedMs: Float = 0
     /// Android v1.0.12: true while a battle move (not an event walk) is under way: it runs at the RUN clip's own tile time.
     public var battleRun = false
     public var dashDir = -1

@@ -419,7 +419,8 @@ extension SoftwareRenderer {
                 time = Int64(Float(clip.totalDurationMs) * progress)
             }
             traceDraw(engine, unit, sheet, clip, time, now, scripted, flipped)
-            sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px + flash, y: py, anim: clip, timeMs: time,
+            // FT1 flyers hover 48 px above the ground while moving (FT.EXE 0x449a6a); the size ring stays on the ground.
+            sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px + flash, y: py - Int(JavaMath.round(unit.flightLift)), anim: clip, timeMs: time,
                                  loop: unit.animLoop, flip: flipped, applyMove: applyMove, alpha: drawAlpha,
                                  eventStep: ft1PaletteStep)
         } else {

@@ -246,6 +246,8 @@ public final class GameEngine {
     public var lastCombatDefender: Unit? = nil
     var lastStickCursorMs: Int64 = 0
     var lastTickMs: Int64 = 0
+    /// Clock of the current update(), for walk steps that start a timed clip (flyer landing).
+    var lastUpdateNowMs: Int64 = 0
     public var moveHighlightTiles: [[Int]]? = nil
     public var palB: Float = 1.0
     public var palG: Float = 1.0

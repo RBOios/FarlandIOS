@@ -345,7 +345,79 @@ extension GameEngine {
             unit.battleRun = true
             unit.animLoop = true
             unit.animStartMs = nowMs
+            if isFt1FlyerRace(unit) {
+                // FT.EXE 0x449a6a: flying race -> JUMP1, JUMP2 (rise 0x30 px), RUN at that height, DOWN2 (descend), DOWN1.
+                unit.flightPhase = 1
+                unit.flightLift = 0
+                unit.flightElapsedMs = 0
+                unit.activeAnimName = "JUMP1"
+                unit.animLoop = false
+            }
             beginNextWalkStep(unit)
+        }
+    }
+
+    static let ft1FlightLiftPx: Float = 48
+
+    func isFt1FlyerRace(_ u: Unit) -> Bool {
+        if isFt2() { return false }
+        return data?.getRace(u.raceId)?.isFlying() ?? false
+    }
+
+    private func flightClipMs(_ u: Unit, _ clip: String, _ fallback: Int) -> Int {
+        if let a = getSpriteForUnit(u, clip)?.findAnim(clip, u.dir), a.totalDurationMs > 0 { return a.totalDurationMs }
+        return fallback
+    }
+
+    private func setFlightPhase(_ u: Unit, _ phase: Int, _ clip: String, _ nowMs: Int64) {
+        u.flightPhase = phase
+        u.flightElapsedMs = 0
+        u.animStartMs = nowMs
+        u.animLoop = clip == "RUN"
+        let has = getSpriteForUnit(u, clip)?.findAnim(clip, u.dir) != nil
+        u.activeAnimName = has ? clip : "RUN"
+    }
+
+    /// Advances takeoff/landing; returns true while the unit must stay on its tile.
+    func updateFlight(_ u: Unit, _ stepMs: Float, _ nowMs: Int64) -> Bool {
+        switch u.flightPhase {
+        case 1:
+            u.flightElapsedMs += stepMs
+            if Int(u.flightElapsedMs) >= flightClipMs(u, "JUMP1", 50) { setFlightPhase(u, 2, "JUMP2", nowMs) }
+            return true
+        case 2:
+            u.flightElapsedMs += stepMs
+            let dur = flightClipMs(u, "JUMP2", 300)
+            u.flightLift = Self.ft1FlightLiftPx * min(1, u.flightElapsedMs / Float(dur))
+            if Int(u.flightElapsedMs) >= dur {
+                u.flightLift = Self.ft1FlightLiftPx
+                setFlightPhase(u, 3, "RUN", nowMs)
+            }
+            return true
+        case 4:
+            u.flightElapsedMs += stepMs
+            let dur = flightClipMs(u, "DOWN2", 300)
+            u.flightLift = Self.ft1FlightLiftPx * max(0, 1 - u.flightElapsedMs / Float(dur))
+            if Int(u.flightElapsedMs) >= dur {
+                u.flightLift = 0
+                setFlightPhase(u, 5, "DOWN1", nowMs)
+            }
+            return true
+        case 5:
+            u.flightElapsedMs += stepMs
+            if Int(u.flightElapsedMs) >= flightClipMs(u, "DOWN1", 100) {
+                u.flightPhase = 0
+                u.flightLift = 0
+                u.isWalking = false
+                u.battleRun = false
+                u.walkProgress = 0
+                u.activeAnimName = "STAND"
+                u.animLoop = true
+                u.animStartMs = nowMs
+            }
+            return true
+        default:
+            return false
         }
     }
 
@@ -365,11 +437,21 @@ extension GameEngine {
     public func battleRunRate() -> Float { (isFt2() && config.ft2CalmRunPace) ? 0.625 : 1.0 }
 
     public static func runsAtGameSpeed(_ u: Unit) -> Bool {
-        u.isWalking && u.battleRun && u.activeAnimName == "RUN"
+        u.isWalking && u.battleRun && (u.activeAnimName == "RUN" || u.flightPhase != 0)
     }
 
     func beginNextWalkStep(_ unit: Unit) {
+        if unit.walkQueue.isEmpty && unit.flightPhase == 3 {
+            // Arrived: land on the destination tile before standing.
+            unit.walkFromX = unit.mapX
+            unit.walkFromY = unit.mapY
+            unit.walkProgress = 0
+            setFlightPhase(unit, 4, "DOWN2", lastUpdateNowMs)
+            return
+        }
         if unit.walkQueue.isEmpty {
+            unit.flightPhase = 0
+            unit.flightLift = 0
             unit.isWalking = false
             unit.battleRun = false
             unit.walkProgress = 0
@@ -403,6 +485,8 @@ extension GameEngine {
         unit.isWalking = false
         unit.battleRun = false
         unit.walkProgress = 0
+        unit.flightPhase = 0
+        unit.flightLift = 0
         unit.activeAnimName = "STAND"
         unit.animLoop = true
     }

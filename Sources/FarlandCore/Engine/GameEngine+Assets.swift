@@ -181,7 +181,7 @@ extension GameEngine {
                 return d
             }
             if let b = raceSheet(unit, "b") { return b }
-        } else if sub == "DOWN1" || sub == "DOWN2" {
+        } else if sub == "DOWN1" || sub == "DOWN2" || sub == "JUMP1" || sub == "JUMP2" {
             if let b = raceSheet(unit, "b"), b.hasExactOrPrefixedAnim(sub) { return b }
         } else if sub.hasPrefix("ATACK") || sub.hasPrefix("ATTACK") || sub.hasPrefix("DASH_ATTACK") {
             if let b = raceSheet(unit, "b") { return b }
