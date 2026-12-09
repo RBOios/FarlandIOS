@@ -207,7 +207,7 @@ extension SoftwareRenderer {
                     if engine.config.originalUi {
                         drawOriginalMoveDiamond(x, y)
                     } else {
-                        drawIsoDiamond(x, y, argb(-12604939), 115, argb(-4658945))
+                        drawIsoDiamond(x, y, argb(-12604939), 150, argb(-4658945))
                     }
                 }
                 if (m & 2) != 0 {

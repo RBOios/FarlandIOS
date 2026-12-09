@@ -244,7 +244,17 @@ public final class SoftwareRenderer {
     // MARK: - Overlays / primitives
 
     public func drawOriginalMoveDiamond(_ x: Int, _ y: Int) {
-        drawOriginalTintDiamond(x, y, 586, 71, 587, 72, 335, 115)
+        // Remaster readability: a stronger blue tint than the original's (586,71 / 587,72 / 335,115, which washes out on light
+        // stone) plus a bright 2px blue outline so reachable tiles stay visible on any floor.
+        drawOriginalTintDiamond(x, y, 480, 20, 560, 70, 420, 150)
+        for dy in -15...15 {
+            let yy = y + dy
+            if yy < 0 || yy >= 480 { continue }
+            let half = (16 - abs(dy)) * 2
+            for ex in [x - half, x - half + 1, x + half - 1, x + half] where ex >= 0 && ex < 640 {
+                blendPixel(yy * 640 + ex, argb(-12604939), 235)
+            }
+        }
     }
 
     public func drawOriginalTintDiamond(_ cx: Int, _ cy: Int, _ rm: Int, _ ra: Int, _ gm: Int, _ ga: Int, _ bm: Int, _ ba: Int) {
