@@ -170,6 +170,7 @@ extension GameEngine {
 
     public func update(_ now: Int64) {
         FtLog.shared.heartbeat()
+        if state == .battlePlayer { restoreCuredAllies() }
         if ftLastLoggedState != state || ftLastLoggedSub != battleSub { logStateChange() }
         pushMixLevelsIfChanged()
         if lastTickMs == 0 { lastTickMs = now }
@@ -219,7 +220,7 @@ extension GameEngine {
             guard let u = u, u.isWalking else { continue }
             // Android v1.0.12: battle moves take one RUN1/RUN2 clip per tile like the original (FT1: 2 frames x 80 ms = 160 ms),
             // so each clip's footstep marker lands on its own tile. Event walks keep 200 ms.
-            let tileMs: Float = (u.battleRun && u.activeAnimName == "RUN") ? Float(battleStepMs(u)) : 200
+            let tileMs: Float = (u.battleRun && u.activeAnimName == "RUN") ? Float(battleStepMs(u)) / battleRunRate() : 200
             u.walkProgress += dt * (1000 / tileMs) * speedF
             while u.isWalking && u.walkProgress >= 1.0 {
                 let carry = u.walkProgress - 1.0

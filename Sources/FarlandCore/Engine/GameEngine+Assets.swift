@@ -68,8 +68,9 @@ extension GameEngine {
                 continue
             }
             var elapsed = nowMs - unit.animStartMs
-            if unit.hasScriptedAnimation() || unit.activeAnimName == "DASH_ATTACK1" {
+            if unit.hasScriptedAnimation() || unit.activeAnimName == "DASH_ATTACK1" || GameEngine.runsAtGameSpeed(unit) {
                 elapsed *= Int64(max(1, getEffectiveSpeed()))
+                if GameEngine.runsAtGameSpeed(unit) { elapsed = Int64(Float(elapsed) * battleRunRate()) }
             }
             if unit.sfxClockStartMs != unit.animStartMs || unit.sfxClockClip !== clip {
                 unit.sfxClockStartMs = unit.animStartMs

@@ -149,6 +149,32 @@ extension CustomUi {
         }
     }
 
+    /// Tight-cropped 320x320 STAND render of the unit's sprite (cached per sprite sheet); nil when it draws nothing.
+    func unitSpritePortrait(_ u: Unit) -> (w: Int, h: Int, px: [UInt32])? {
+        guard let sprite = eng.getSpriteForUnit(u, "STAND") else { return nil }
+        let key = ObjectIdentifier(sprite)
+        if let hit = spritePortraitCache[key] { return hit.portrait }
+        var buf = [UInt32](repeating: 0, count: 320 * 320)
+        sprite.drawAnimAtTime(&buf, dstW: 320, dstH: 320, x: 160, y: 250, anim: sprite.findAnim("STAND", 0),
+                              timeMs: 0, loop: true, flip: false, alpha: 255)
+        var minX = 320, maxX = -1, minY = 320, maxY = -1
+        for yy in 0..<320 {
+            for xx in 0..<320 where (buf[yy * 320 + xx] >> 24) != 0 {
+                if xx < minX { minX = xx }; if xx > maxX { maxX = xx }
+                if yy < minY { minY = yy }; if yy > maxY { maxY = yy }
+            }
+        }
+        var result: (w: Int, h: Int, px: [UInt32])? = nil
+        if maxX >= minX && maxY >= minY {
+            let cw = maxX - minX + 1, ch = maxY - minY + 1
+            var px = [UInt32](repeating: 0, count: cw * ch)
+            for r in 0..<ch { for cc in 0..<cw { px[r * cw + cc] = buf[(minY + r) * 320 + minX + cc] } }
+            result = (cw, ch, px)
+        }
+        spritePortraitCache[key] = (sprite, result)
+        return result
+    }
+
     func renderSheetStatusTab(_ c: UiCanvas, _ u: Unit, _ x: Float, _ y: Float, _ w: Float, _ h: Float) {
         let d = eng.getData()
         let face: BmpImage? = u.team <= 1 ? eng.getFaceCached(u.unitId) : nil
@@ -159,16 +185,32 @@ extension CustomUi {
             let pH = min(dp(146) * scale, w * 0.28)
             let pW = drawProportionalPortrait(c, face, x + dp(18), y + dp(18) * scale, pH)
             tx = x + dp(18) + pW + dp(28)
+        } else if let pt = unitSpritePortrait(u) {
+            // Monsters have no face bitmap: show their cropped STAND sprite in the same framed slot.
+            let slot = min(dp(146) * scale, w * 0.28)
+            let px0 = x + dp(18), py0 = y + dp(18) * scale
+            c.fillGradientRoundRect(px0, py0, slot, slot, dp(5), 0xFF1A468E, 0xFF0A1D42)
+            let k = min(min((slot - dp(12)) / Float(pt.w), (slot - dp(12)) / Float(pt.h)), dp(4))
+            let dw = Float(pt.w) * k, dh = Float(pt.h) * k
+            c.drawBitmap(pt.px, pt.w, pt.h, JavaMath.round(((slot - dw) / 2) + px0), JavaMath.round(((py0 + slot) - dp(6)) - dh),
+                         JavaMath.round(dw), JavaMath.round(dh))
+            c.strokeRoundRect(px0, py0, slot, slot, dp(4), 2.2, argb(UiPal.goldBright))
+            tx = px0 + slot + dp(28)
         }
         let race = d.getRace(u.raceId)
         // Original unit list (FT.EXE capture 17): "랄프", then "권투사 L1"; 경험치 is the raw EXP value.
         // Android v1.0.12: monsters are named after their class — show the class only once.
         let sheetName = u.getDisplayName(d)
         let className = (race != nil && race!.name != sheetName) ? race!.name + " " : ""
-        c.drawText(sheetName + "   " + className + "L\(u.level)", tx, y + dp(46) * scale,
-                   sp(28) * fontScale, argb(UiPal.goldBright), true, 0)
-        c.drawText("경험치 \(u.exp) / \(u.level * 100)   상태: " + u.getStatusText(), tx, y + dp(80) * scale,
-                   sp(21) * fontScale, argb(UiPal.muted), false, 0)
+        let textMaxW = (x + w - tx) - dp(22)
+        let nameLine = sheetName + "   " + className + "L\(u.level)"
+        c.drawText(nameLine, tx, y + dp(46) * scale,
+                   fitTextSize(c, nameLine, sp(28) * fontScale, textMaxW, true), argb(UiPal.goldBright), true, 0)
+        // Android v1.0.16: long status text no longer runs out of the window — shorter wording, then shrink to fit.
+        let expSize = sp(21) * fontScale
+        var expLine = "경험치 \(u.exp) / \(u.level * 100)   상태: " + u.getStatusText()
+        if c.measureText(expLine, expSize, false) > textMaxW { expLine = "경험치 \(u.exp)/\(u.level * 100) · " + u.getStatusText() }
+        c.drawText(expLine, tx, y + dp(80) * scale, fitTextSize(c, expLine, expSize, textMaxW, false), argb(UiPal.muted), false, 0)
 
         let gw = x + w - tx - dp(22)
         drawGauge(c, tx, y + dp(96) * scale, gw, dp(31) * scale, u.curHp, u.maxHp, UiPal.hpGreen, "HP  \(u.curHp) / \(u.maxHp)")
@@ -206,7 +248,9 @@ extension CustomUi {
 
     func drawElemBar(_ c: UiCanvas, _ x: Float, _ y: Float, _ w: Float, _ negLabel: String, _ posLabel: String, _ val: Int,
                      _ negCol: UInt32, _ posCol: UInt32, _ scale: Float) {
-        let labelSize = sp(19) * max(0.73, scale)
+        var labelSize = sp(19) * max(0.73, scale)
+        let labelMax = min(dp(136), w * 0.25) - dp(8)
+        labelSize = min(fitTextSize(c, negLabel, labelSize, labelMax, true), fitTextSize(c, posLabel, labelSize, labelMax, true))
         c.drawText(negLabel, x, y + dp(22) * scale, labelSize, negCol, true, 0)
         c.drawText(posLabel, x + w, y + dp(22) * scale, labelSize, posCol, true, 2)
         let margin = min(dp(136), w * 0.25)
@@ -298,22 +342,34 @@ extension CustomUi {
             c.drawText("보유 중인 도구가 없습니다.", x + w / 2, y + h / 2, sp(23), argb(UiPal.muted), false, 1)
             return
         }
-        sheetRow = min(sheetRow, slots.count - 1)
+        // Android v1.0.16: rows show only "name xN"; the focused item's description sits in its own box below the list.
+        sheetRow = max(0, min(sheetRow, slots.count - 1))
         let rh = dp(56)
-        let vis = max(1, Int((h - dp(64)) / rh))
+        let descH = dp(96)
+        let vis = max(1, Int(((h - dp(64)) - descH) / rh))
         let start = max(0, sheetRow - vis + 1)
         var i = 0
         while i < vis && start + i < slots.count {
             let row = start + i
             let bagIdx = slots[row]
             let it = eng.getData().getItem(eng.bagItemIds[bagIdx])
-            var label = (it != nil ? it!.name : "아이템") + "  x\(eng.bagItemCounts[bagIdx])"
-            if let it = it, !it.desc.isEmpty { label += "  —  " + it.desc }
+            let label = (it != nil ? it!.name : "아이템") + "  x\(eng.bagItemCounts[bagIdx])"
+            let playerUnit = u.isPlayerControlled()
+            // A first tap selects the row (its description appears below); a second tap on the selected row uses it.
             drawMenuRow(c, x + dp(16), y + dp(48) + Float(i) * rh, w - dp(32), rh - dp(6), label,
-                        showsPadFocus && sheetRow == row,
-                        u.isPlayerControlled() ? { [unowned self] in self.activateSheetRow(u, row) } : nil)
+                        sheetRow == row,
+                        { [unowned self] in
+                            if playerUnit && self.sheetRow == row { self.activateSheetRow(u, row) } else { self.sheetRow = row }
+                        })
             i += 1
         }
+        let selIt = eng.getData().getItem(eng.bagItemIds[slots[sheetRow]])
+        let boxY = (y + h) - descH - dp(6)
+        drawSimpleBox(c, x + dp(12), boxY, w - dp(24), descH, -586542558, UiPal.rowBorder)
+        var desc = selIt?.desc ?? ""
+        if desc.isEmpty { desc = "(설명 없음)" }
+        if u.isPlayerControlled() { desc += "   ▶ 한 번 더 누르면(A) " + u.getDisplayName(eng.getData()) + "에게 사용" }
+        drawWrappedText(c, desc, x + dp(24), boxY + sp(26), w - dp(48), descH - dp(12), sp(21), UiPal.ivory)
     }
 
     func activateSheetRow(_ unit: Unit, _ row: Int) {
@@ -430,42 +486,77 @@ extension CustomUi {
             closeAllOverlays()
             return
         }
-        let mw = modalWidth(660, 36)
-        let mh = min(Float(screenH) - dp(28), dp(660))
+        if minimapOverview == nil || minimapOverview!.map !== m {
+            minimapOverview = SoftwareRenderer.buildMapOverview(m, 960, 720)
+        }
+        let ov = minimapOverview
+        let mw = modalWidth(1040, 36)
+        let mh = min(Float(screenH) - dp(28), dp(680))
         let mx = (Float(screenW) - mw) / 2
         let my = (Float(screenH) - mh) / 2
         drawModalFrame(c, mx, my, mw, mh, showsPadFocus ? "전체 지도 · 방향키로 위치 선택" : "전체 지도 · 터치/클릭하여 카메라 이동")
+        guard let ov = ov else { return }
 
-        let mapBox = min(mw - dp(40), mh - dp(104))
-        let ox = mx + (mw - mapBox) / 2
-        let oy = my + dp(78)
-        let cell = mapBox / Float(max(1, m.gridSize))
+        let availW = mw - dp(40)
+        let availH = mh - dp(100)
+        let fit = min(availW / Float(ov.width), availH / Float(ov.height))
+        let dw = Float(ov.width) * fit, dh = Float(ov.height) * fit
+        let ox = mx + ((mw - dw) / 2)
+        let oy = my + dp(76) + ((availH - dh) / 2)
+        c.fillRect(ox, oy, dw, dh, 0xFF050710)
+        c.drawBitmap(ov.argb, ov.width, ov.height, JavaMath.round(ox), JavaMath.round(oy), JavaMath.round(dw), JavaMath.round(dh))
+        let k = ov.scale * fit                         // screen pixels per map pixel
 
-        for gy in 0..<m.gridSize {
-            for gx in 0..<m.gridSize {
-                guard let t = m.getTile(gx, gy), t.blockA == 0 else { continue }
-                let col: UInt32 = t.blockB != 0 ? 0xFF3A4458 : (t.terrain == 7 ? 0xFF285C8A : UInt32(truncatingIfNeeded: 0xFF2E5640 + min(40, t.height * 6)))
-                c.fillRect(ox + Float(gx) * cell, oy + Float(gy) * cell, max(2, cell), max(2, cell), col)
-            }
-        }
+        // current camera window
+        let vx = ox + (Float(eng.camX - ov.cropX) * k)
+        let vy = oy + (Float(eng.camY - ov.cropY) * k)
+        let x0 = max(ox, vx), y0 = max(oy, vy)
+        let x1 = min(ox + dw, vx + 640 * k), y1 = min(oy + dh, vy + 480 * k)
+        if x1 > x0 && y1 > y0 { c.strokeRoundRect(x0, y0, x1 - x0, y1 - y0, 1, 2, 0xCCFFFFFF) }
+
+        let dot = max(dp(5), 9 * k)
         for u in eng.units {
-            guard let u = u, u.isActive(), u.visible, u.isAlive() else { continue }
-            let col: UInt32 = u.isPlayerControlled() ? 0xFF4CA6FF : (u.isEnemy() ? 0xFFFF5252 : 0xFFFFD54F)
-            let preview = eng.getPlayerMovePreview(u)
-            let x = preview?.x ?? u.mapX
-            let y = preview?.y ?? u.mapY
-            c.fillCircle(ox + (Float(x) + 0.5) * cell, oy + (Float(y) + 0.5) * cell, max(5, cell * 0.5), col)
+            guard let u = u, u.isActive(), u.visible, u.isAlive(), u.team != 7 else { continue }
+            let col: UInt32 = u.isPlayerControlled() ? argb(UiPal.mpBlue) : (u.isEnemy() ? 0xFFFF5252 : 0xFFFFD54F)
+            let pv = eng.getPlayerMovePreview(u)
+            let p = m.tileToMapPixel(pv?.x ?? u.mapX, pv?.y ?? u.mapY)
+            let px = (Float(p.x - ov.cropX) * k) + ox
+            let py = (Float(p.y - ov.cropY) * k) + oy
+            c.fillCircle(px, py, dot + 2, 0xFF000000)
+            c.fillCircle(px, py, dot, col)
         }
-
         if showsPadFocus {
-            let mark = max(4, cell)
-            let cx = ox + (Float(minimapX) + 0.5) * cell
-            let cy = oy + (Float(minimapY) + 0.5) * cell
-            c.strokeRoundRect(cx - mark / 2, cy - mark / 2, mark, mark, 1, 2, argb(UiPal.goldBright))
+            let p = m.tileToMapPixel(minimapX, minimapY)
+            let cx = ox + (Float(p.x - ov.cropX) * k)
+            let cy = oy + (Float(p.y - ov.cropY) * k)
+            let hw = max(dp(8), 32 * k), hh = max(dp(4), 16 * k)
+            let gold = argb(UiPal.goldBright)
+            c.drawLine(cx - hw, cy, cx, cy - hh, 2.5, gold)
+            c.drawLine(cx, cy - hh, cx + hw, cy, 2.5, gold)
+            c.drawLine(cx + hw, cy, cx, cy + hh, 2.5, gold)
+            c.drawLine(cx, cy + hh, cx - hw, cy, 2.5, gold)
         }
-        hitBoxes.append(HitBox(ox, oy, mapBox, mapBox, "minimap", { [unowned self] in
-            self.minimapX = self.clampMapCoordinate(Int((self.lastPtrX - ox) / cell))
-            self.minimapY = self.clampMapCoordinate(Int((self.lastPtrY - oy) / cell))
+        hitBoxes.append(HitBox(ox, oy, dw, dh, "minimap", { [unowned self] in
+            let mpx = JavaMath.round((self.lastPtrX - ox) / k) + ov.cropX
+            let mpy = JavaMath.round((self.lastPtrY - oy) / k) + ov.cropY
+            var tile = m.mapPixelToTile(mpx, mpy)
+            if tile == nil {
+                // Off the floor: use the nearest walkable tile (screen y counts double like the tiles' 2:1 iso shape).
+                var best = Int64.max
+                for ty in 0..<m.gridSize {
+                    for tx in 0..<m.gridSize {
+                        guard let t = m.getTile(tx, ty), t.blockA == 0 else { continue }
+                        let q = m.tileToMapPixel(tx, ty)
+                        let dx = Int64(q.x - mpx), dy = Int64(q.y - mpy)
+                        let d = dx * dx + dy * 4 * dy
+                        if d < best { best = d; tile = (tx, ty) }
+                    }
+                }
+            }
+            if let t = tile {
+                self.minimapX = self.clampMapCoordinate(t.x)
+                self.minimapY = self.clampMapCoordinate(t.y)
+            }
             self.confirmMinimapPosition()
         }))
     }

@@ -255,7 +255,22 @@ extension GameEngine {
         return keep
     }
 
+    /// Android v1.0.16: an ally frozen/petrified/etc. at turn start and cured during the turn (heal item/spell) may act again.
+    func restoreCuredAllies() {
+        for i in 0..<10 {
+            guard i < units.count, let u = units[i], u.turnHeldByStatus else { continue }
+            if !u.isActive() || !u.isAlive() || !u.isPlayerControlled() {
+                u.turnHeldByStatus = false
+            } else if !u.isImmobileStatus() {
+                u.turnHeldByStatus = false
+                u.canMove = true
+                u.canAct = true
+            }
+        }
+    }
+
     func offerCompletedPlayerTurn() {
+        restoreCuredAllies()
         if !cheats.infiniteActions && countUnactedAllies() == 0 && hasLivingAllies() && hasLivingEnemies() {
             ui?.confirmCompletedPlayerTurn()
         }

@@ -49,6 +49,8 @@ public final class Unit {
     public var bag = [Int](repeating: 0, count: 4)
     public var magics = [Int](repeating: 0, count: 10)
     public var canMove = true
+    /// Android v1.0.16: ally that started the player turn frozen by a status; cured mid-turn -> gets its move/action back.
+    public var turnHeldByStatus = false
     public var canAct = true
     public var visible = true
     public var hiddenUntilFound = false

@@ -641,7 +641,9 @@ uint32_t Win32Env::create_modeless_dialog(uint16_t dlg_id, uint32_t parent_hwnd,
             cw.text = c.text;
             cw.text_is_utf8 = true;
             cw.visible = (c.style & 0x10000000u) != 0; // WS_VISIBLE (most controls have it; fallback true below if 0)
-            if (!cw.visible) cw.visible = true;
+            // FT2 DLG 162 (경험치 배분) creates all 7 character rows hidden and shows only the party's rows
+            // with ShowWindow(SW_SHOWNA) in WM_INITDIALOG (0x404b57..), so honour WS_VISIBLE there.
+            if (!cw.visible && !(is_ft2 && dlg_id == 162)) cw.visible = true;
             cw.enabled = (c.style & 0x08000000u) == 0; // !WS_DISABLED
             windows[chwnd] = std::move(cw);
         }
@@ -737,6 +739,48 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
             }
         }
         std::sort(child_hwnds.begin(), child_hwnds.end());
+
+        // FT2 DLG 162 (경험치 배분): the per-character values "%5d(+%d)" in STATIC 1114..1120 are written by
+        // SetDlgItemTextA *inside* WM_DRAWITEM of the owner-drawn gauge controls (1104..1107, 1111..1113;
+        // FT2.EXE 0x40480f..0x404a0f). Windows repaints those gauges after 균등배분/밸런스 배분 invalidate the
+        // dialog; replay that paint here so the numbers appear and follow every redistribution.
+        if (is_ft2 && d_id == 162 && d_proc) {
+            for (const auto& ch_pair : child_hwnds) {
+                auto gw = windows.find(ch_pair.second);
+                if (gw == windows.end()) continue;
+                uint16_t gid = gw->second.ctrl_id;
+                bool gauge = (gid >= 1104 && gid <= 1107) || (gid >= 1111 && gid <= 1113);
+                if (!gauge) continue;
+                uint32_t cap_hdc = alloc_handle();
+                GdiDC dc;
+                dc.hdc = cap_hdc;
+                dc.hwnd = d_hwnd;
+                dc.capture_text = true;
+                gdi_dcs[cap_hdc] = std::move(dc);
+                uint32_t dis_va = guest_alloc(64, true);
+                bool is_btn = (gw->second.cls == "BUTTON");
+                cpu.write32(dis_va + 0, is_btn ? 4u : 5u); // ODT_BUTTON / ODT_STATIC
+                cpu.write32(dis_va + 4, gid);
+                cpu.write32(dis_va + 8, 0u);
+                cpu.write32(dis_va + 12, 1u);              // ODA_DRAWENTIRE
+                cpu.write32(dis_va + 16, 0u);
+                cpu.write32(dis_va + 20, ch_pair.second);
+                cpu.write32(dis_va + 24, cap_hdc);
+                cpu.write32(dis_va + 28, 0u);
+                cpu.write32(dis_va + 32, 0u);
+                cpu.write32(dis_va + 36, uint32_t(std::max(1, gw->second.w)));
+                cpu.write32(dis_va + 40, uint32_t(std::max(1, gw->second.h)));
+                cpu.write32(dis_va + 44, 0u);
+                bool prev_cap = capturing_drawitem;
+                capturing_drawitem = true;
+                drawitem_texts.clear();
+                cpu.call_stdcall(d_proc, {d_hwnd, 0x002Bu, uint32_t(gid), dis_va}); // WM_DRAWITEM
+                capturing_drawitem = prev_cap;
+                drawitem_texts.clear();
+                gdi_dcs.erase(cap_hdc);
+                guest_free(dis_va);
+            }
+        }
 
         for (const auto& ch_pair : child_hwnds) {
             uint32_t cw_hwnd = ch_pair.second;
@@ -2433,6 +2477,15 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
             cpu.ret_stdcall(1, 7);
         } else {
             cpu.ret_stdcall(chosen, 7);
+        }
+        // FT2 town (game_mode 9): WM_RBUTTONDOWN (0x424114) clears the hovered spot and arms a flag (0x449EB8)
+        // that swallows the next WM_LBUTTONDOWN. With a mouse that click is the one that dismissed the menu;
+        // on a pad/touch nothing else moves the cursor, so pad A after closing the menu silently did nothing.
+        // Disarm it and re-hover the spot under the cursor so the next A/tap enters the highlighted building.
+        if (is_ft2 && cpu.valid_addr(0x00448484u, 2) && cpu.read16(0x00448484u) == 9u &&
+            cpu.valid_addr(0x00449EB8u, 4)) {
+            cpu.write32(0x00449EB8u, 0u);
+            post_msg(main_hwnd, 0x0200u, 0u, (uint32_t(cursor_y & 0xFFFF) << 16) | uint32_t(cursor_x & 0xFFFF));
         }
         return;
     }

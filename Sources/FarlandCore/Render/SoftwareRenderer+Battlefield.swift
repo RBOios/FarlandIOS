@@ -213,8 +213,12 @@ extension SoftwareRenderer {
                 if (m & 2) != 0 {
                     if !engine.config.originalUi || support {
                         drawIsoDiamond(x, y, actionColor, 125, actionEdge)
-                    } else if let u = engine.findUnitAt(gx, gy), u.isEnemy() {
-                        drawOriginalTintDiamond(x, y, 939, 22, 634, 30, 641, 34)
+                    } else {
+                        // Android v1.0.17: a spell's whole reach stays visible (red tone); only enemy tiles get the attack tone.
+                        if engine.battleSub == .magicTarget { drawOriginalTintDiamond(x, y, 640, 105, 500, 24, 540, 36) }
+                        if let u = engine.findUnitAt(gx, gy), u.isEnemy() {
+                            drawOriginalTintDiamond(x, y, 939, 22, 634, 30, 641, 34)
+                        }
                     }
                 }
                 if (m & 4) != 0 { drawIsoDiamond(x, y, argb(-16121), 145, argb(-2659)) }
@@ -386,6 +390,7 @@ extension SoftwareRenderer {
             var elapsed = now - unit.animStartMs
             if scripted || unit.activeAnimName == "DASH_ATTACK1" || GameEngine.runsAtGameSpeed(unit) {
                 elapsed *= Int64(max(1, engine.getEffectiveSpeed()))
+                if GameEngine.runsAtGameSpeed(unit) { elapsed = Int64(Float(elapsed) * engine.battleRunRate()) }
             }
             var time = elapsed
             if isDashAttacker, let clip = clip {

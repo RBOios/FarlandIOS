@@ -515,7 +515,9 @@ extension CustomUi {
         case .itemTarget:
             hint = "도구를 사용할 아군 선택 (B 취소)"
         case .waitDir:
-            hint = "바라볼 방향 선택 (화살표 선택 · 확인)"
+            // Android v1.0.16: after choosing a facing the unit may still attack / cast (B) — say so, and offer a button.
+            let canStillAct = !eng.waitDirAfterAction && (eng.selectedUnit?.canAct ?? false)
+            hint = canStillAct ? "바라볼 방향 선택 · 확인하면 대기(턴 종료)" : "바라볼 방향 선택 (화살표 선택 · 확인)"
         default:
             hint = nil
         }
@@ -564,6 +566,13 @@ extension CustomUi {
             let y = dp(72)
             drawRpgWindow(c, (sw - w) / 2, y, w, dp(46), UiPal.winHdr, -11820043)
             c.drawText(line, sw / 2, y + dp(31), sp(21), argb(UiPal.ivory), true, 1)
+        }
+
+        if eng.battleSub == .waitDir && !eng.waitDirAfterAction, let su = eng.selectedUnit, su.canAct {
+            let label = "이 방향으로 공격·마법 하기 (B)"
+            let w = c.measureText(label, sp(20), true) + dp(44)
+            let y = dp(72) + (hint != nil ? dp(54) : 0)
+            drawPillButton(c, (sw - w) / 2, y, w, dp(48), label, false, { [unowned self] in self.eng.cancelBattleSub() }, true)
         }
     }
 }

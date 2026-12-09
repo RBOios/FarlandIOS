@@ -345,7 +345,21 @@ extension CustomUi {
         }
     }
 
+    /// Android v1.0.16: confirming with EXP left over asks first (leftover points are lost).
     func commitExpDistribution() {
+        if expPoolRemain > 0 && !expParty.isEmpty {
+            eng.playWav("click", false)
+            let keepFocus = focusIdx
+            openYesNo("경험치 배분", "아직 \(expPoolRemain) EXP가 남아 있습니다.\n배분하지 않은 경험치는 사라집니다.\n이대로 확정할까요?",
+                      { [unowned self] in self.finishExpDistribution() },
+                      { [unowned self] in self.overlay = .expDist; self.focusIdx = keepFocus })
+            focusIdx = 1
+            return
+        }
+        finishExpDistribution()
+    }
+
+    func finishExpDistribution() {
         for i in 0..<expParty.count where expAlloc[i] > 0 {
             _ = eng.combat.awardExpAndLevelUp(eng.getData(), expParty[i], expAlloc[i])
         }
@@ -404,6 +418,7 @@ extension CustomUi {
             "상단 버튼 · 메뉴: " + (cfg.hudMenuButton ? "표시 (빈 칸 터치로도 열림)" : "숨김 (빈 칸 터치로 열림)"),
             "전멸 후: " + (cfg.restartStageOnWipe ? "스테이지 재시작 (편의)" : "타이틀로 (원작)"),
             "이동 후 자동 공격 지정: " + (cfg.autoAttackAfterMove ? "켜짐 (원작처럼 바로 대상 선택)" : "꺼짐 (행동 메뉴부터)"),
+            "FT2 전투 이동 속도: " + (cfg.ft2CalmRunPace ? "FT1과 같게 (편의)" : "원작 그대로"),
         ]
         let vis = max(1, Int((mh - dp(76) - dp(10)) / rowH + 0.0001))
         clampScroll(rows.count, vis)
@@ -478,7 +493,7 @@ extension CustomUi {
     ]
 
     /// Top-level order of the settings screen: a flat index is a plain row, `-n-1` stands for group n.
-    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 5, 27, 28]
+    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 5, 27, 28, 29]
 
     /// Rows currently on screen (a group's members only while it is unfolded).
     func settingVisibleRows() -> [SettingRow] {
@@ -627,6 +642,7 @@ extension CustomUi {
         case 21: cfg.hudMenuButton.toggle()
         case 22: cfg.restartStageOnWipe.toggle()
         case 23: cfg.autoAttackAfterMove.toggle()
+        case 24: cfg.ft2CalmRunPace.toggle()
         default: break
         }
         cfg.save(eng.platform)

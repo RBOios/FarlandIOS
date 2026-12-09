@@ -301,11 +301,18 @@ extension CustomUi {
         let x = (Float(screenW) - w) / 2
         let y = (Float(screenH) - h) / 2
         drawModalFrame(c, x, y, w, h, yesNoTitle, closeAction: noAction)
-        var size = sp(24)
-        let textW = c.measureText(yesNoMessage, size, false)
-        if textW > w - dp(36) { size *= (w - dp(36)) / textW }
+        let lines = yesNoMessage.components(separatedBy: "\n")
+        var size = sp(lines.count > 1 ? 22 : 24)
+        for line in lines {
+            let textW = c.measureText(line, size, false)
+            if textW > w - dp(36) { size *= (w - dp(36)) / textW }
+        }
         let cx = x + (w / 2)
-        c.drawText(yesNoMessage, cx, y + dp(134), size, argb(UiPal.ivory), false, 1)
+        let lineH = size * 1.3
+        let firstY = y + dp(134) - lineH * Float(lines.count - 1) / 2
+        for (i, line) in lines.enumerated() {
+            c.drawText(line, cx, firstY + Float(i) * lineH, size, argb(UiPal.ivory), false, 1)
+        }
         let buttonW = min(dp(220), (w - dp(72)) / 2)
         let buttonY = (y + h) - dp(84)
         if let noText = noLabel {

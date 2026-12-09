@@ -595,7 +595,8 @@ void Win32Env::tick_deferred_commands() {
 void Win32Env::sync_grid_cursor_to_mouse(bool force) {
     const MapAddrs& A = get_addrs(is_ft2);
     uint32_t mb = 0, gp = 0, ot = 0; int dim = 0;
-    if (!map_get_dim(cpu, A, mb, gp, ot, dim)) return;
+    // The town check must run before map_get_dim: the town has no battle map loaded, so returning early there
+    // skipped the entry auto-focus and pad A on an un-hovered town toggled 40035 (장소 표시) instead of entering.
     if (cpu.valid_addr(A.game_mode_va, 2)) {
         uint16_t gm = mem_r16(cpu, A.game_mode_va);
         // FT2 Town Hub (gm == 9): auto-focus first selectable town location on entry if nothing hovered yet!
@@ -629,6 +630,7 @@ void Win32Env::sync_grid_cursor_to_mouse(bool force) {
             return;
         }
     }
+    if (!map_get_dim(cpu, A, mb, gp, ot, dim)) return;
     int32_t cam_x = int32_t(mem_r32(cpu, A.cam_x_va));
     int32_t cam_y = int32_t(mem_r32(cpu, A.cam_y_va));
     int32_t phase = int32_t(mem_r32(cpu, A.phase_va));

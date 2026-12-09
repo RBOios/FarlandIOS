@@ -31,6 +31,7 @@ public final class GameConfig {
     public var hudCheatButton = true
     public var hudMenuButton = true
     public var restartStageOnWipe = false
+    public var ft2CalmRunPace = false
     /// Port addition (0.8.1): after MOVING next to an enemy the game goes straight to choosing the attack target (like the original
     /// game) instead of showing the action menu first. Cancel still opens the menu.
     public var autoAttackAfterMove = true
@@ -77,6 +78,7 @@ public final class GameConfig {
         hudUnitButton = GameConfig.parseBool(p.getPreference("hudUnitButton", "true"))
         restartStageOnWipe = GameConfig.parseBool(p.getPreference("restartStageOnWipe", "false"))
         autoAttackAfterMove = GameConfig.parseBool(p.getPreference("autoAttackAfterMove", "true"))
+        ft2CalmRunPace = GameConfig.parseBool(p.getPreference("ft2CalmRunPace", "false"))
         hudMapButton = GameConfig.parseBool(p.getPreference("hudMapButton", "true"))
         hudSaveButton = GameConfig.parseBool(p.getPreference("hudSaveButton", "true"))
         hudCheatButton = GameConfig.parseBool(p.getPreference("hudCheatButton", "true"))
@@ -113,6 +115,7 @@ public final class GameConfig {
         p.setPreference("hudUnitButton", String(hudUnitButton))
         p.setPreference("restartStageOnWipe", String(restartStageOnWipe))
         p.setPreference("autoAttackAfterMove", String(autoAttackAfterMove))
+        p.setPreference("ft2CalmRunPace", String(ft2CalmRunPace))
         p.setPreference("hudMapButton", String(hudMapButton))
         p.setPreference("hudSaveButton", String(hudSaveButton))
         p.setPreference("hudCheatButton", String(hudCheatButton))

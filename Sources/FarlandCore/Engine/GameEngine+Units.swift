@@ -14,7 +14,7 @@ extension GameEngine {
 
     public func loadMap(_ id: Int) {
         guard let vfs = vfs, let map = Fm2Map.load(vfs, id) else { return }
-        if ft2MapPaletteDimmed { resetPaletteTint(50.0) }
+        if ft2MapPaletteDimmed || isFt2() { resetPaletteTint(50.0) }   // Android v1.0.16: also on every FT2 map load (lamp-scene dimming never lingers)
         ft1EventPaletteDimmed = false
         popups.removeAll()
         clearBattleEffect()
@@ -361,6 +361,9 @@ extension GameEngine {
     }
 
     /// Battle runs play their clip at game speed, so footsteps stay on their tiles under fast-forward.
+    /// Android v1.0.16: FT2 battle runs are faster than FT1's; optional "calm" pace slows them to the FT1 feel (0.625x).
+    public func battleRunRate() -> Float { (isFt2() && config.ft2CalmRunPace) ? 0.625 : 1.0 }
+
     public static func runsAtGameSpeed(_ u: Unit) -> Bool {
         u.isWalking && u.battleRun && u.activeAnimName == "RUN"
     }
@@ -442,6 +445,7 @@ extension GameEngine {
             if let u = u, u.isActive(), u.isAlive() {
                 u.canMove = !u.isImmobileStatus()
                 u.canAct = !u.isImmobileStatus()
+                u.turnHeldByStatus = u.isImmobileStatus() && u.isPlayerControlled()
                 u.dashSteps = 0
                 u.dashDir = -1
                 u.activeAnimName = "SET"
