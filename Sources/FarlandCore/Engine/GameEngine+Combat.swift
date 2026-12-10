@@ -207,12 +207,24 @@ extension GameEngine {
             ? max(Float(0.0), min(Float(1.0), Float(unit.exp - (unit.level - 1) * 100) / Float(100.0)))
             : Float(1.0)
         expWindowStartMs = currentNowMs()
-        expWindowUntilMs = expWindowStartMs + 1200
-        // FT.EXE 0x43cad9..0x43cce2: every gauge step replays METER.WAV, and LEVELUP.WAV plays on the step that crosses the
-        // level line (0x43cb29..0x43cb85). The port fills the gauge over `expFillMs`.
+        // FT.EXE 0x43cad9..0x43cce2: each step adds max(1, rest / 100) EXP and replays METER.WAV; the step that crosses the
+        // level line (0x43cb29..0x43cb85) plays LEVELUP.WAV. A step that would overshoot ends the gauge.
+        var rest = amount, total = 0, steps = 0, levelStep = -1
+        while true {
+            let step = max(1, rest / 100)
+            if rest - step < 0 { break }
+            rest -= step
+            total += step
+            steps += 1
+            if levelStep < 0 && expBefore + total >= levelBefore * 100 { levelStep = steps }
+        }
+        let runMs = Int64(max(1, steps)) * Self.expStepMs
+        let leveled = unit.level > levelBefore
         expMeterNextTickMs = expWindowStartMs
-        expMeterEndMs = expWindowStartMs + Self.expFillMs
-        expLevelUpAtMs = unit.level > levelBefore ? expWindowStartMs + Self.expFillMs : 0
+        expMeterEndMs = expWindowStartMs + runMs
+        expLevelUpAtMs = leveled ? expWindowStartMs + Int64(max(1, levelStep)) * Self.expStepMs : 0
+        expWindowFillMs = leveled ? Int64(max(1, levelStep)) * Self.expStepMs : runMs
+        expWindowUntilMs = expWindowStartMs + runMs + 1500
         if unit.level > levelBefore && !messages.isEmpty {
             messages[0] = ft2 ? unit.getDisplayName(data) + "(은)는 레벨" + String(unit.level) + "(으)로 올랐다!"
                               : "레벨 " + String(unit.level) + "로 올랐다!"

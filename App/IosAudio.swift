@@ -36,6 +36,9 @@ final class IosAudio: AudioBridge {
     private let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
     private var nodes: [AVAudioPlayerNode] = []
     private var loopNode: AVAudioPlayerNode
+    /// Dedicated node for restartable one-shots (the EXP gauge's METER.WAV): replaying rewinds it instead of layering.
+    private let restartNode = AVAudioPlayerNode()
+    private var restartGain: Float = 1
     private var nextNode = 0
     private var buffers: [String: AVAudioPCMBuffer] = [:]
     private var missing = Set<String>()
@@ -50,6 +53,8 @@ final class IosAudio: AudioBridge {
         loopNode = AVAudioPlayerNode()
         engine.attach(loopNode)
         engine.connect(loopNode, to: engine.mainMixerNode, format: format)
+        engine.attach(restartNode)
+        engine.connect(restartNode, to: engine.mainMixerNode, format: format)
         for _ in 0..<12 {
             let n = AVAudioPlayerNode()
             engine.attach(n)
@@ -226,6 +231,7 @@ final class IosAudio: AudioBridge {
             self.voiceGain = max(0, min(1, voice))
             self.applyBgmVolume()
             self.loopNode.volume = 0.9 * self.sfxGain
+            self.restartNode.volume = self.sfxGain * self.restartGain
             for n in self.nodes { n.volume = self.sfxGain }
             self.voicePlayer?.volume = self.voicePlayerIsVoice ? self.voiceGain : self.sfxGain
         }
@@ -242,6 +248,20 @@ final class IosAudio: AudioBridge {
 
     func playSfx(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
         queue.async { [weak self] in self?.playSfxInternal(vfs, name, loop) }
+    }
+
+    /// FT.EXE 0x431840 (GetStatus -> SetCurrentPosition(0) -> Play on one DirectSound buffer): playing again cuts the
+    /// previous play and starts over, at `gain01` of the SFX volume.
+    func playSfxRestart(_ vfs: GameVfs, _ name: String, _ gain01: Float) {
+        queue.async { [weak self] in
+            guard let self = self, self.sfxGain > 0.001, let buf = self.buffer(vfs, name) else { return }
+            self.startEngineIfNeeded()
+            self.restartGain = max(0, min(1, gain01))
+            self.restartNode.stop()
+            self.restartNode.volume = self.sfxGain * self.restartGain
+            self.restartNode.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
+            self.restartNode.play()
+        }
     }
 
     /// Dialogue voices: anything in a sub-folder of WAVE (stageNN/..., open/..., ending/..., final/...) or named "stage"/"voice".
@@ -362,6 +382,7 @@ final class IosAudio: AudioBridge {
         queue.async { [weak self] in
             guard let self = self else { return }
             self.loopNode.stop()
+            self.restartNode.stop()
             for n in self.nodes { n.stop() }
             self.stopVoicePlayer()
         }

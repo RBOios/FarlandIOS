@@ -46,6 +46,12 @@ extension GameEngine {
         platform.audio.playSfx(vfs, path, loop)
     }
 
+    /// playWav for a restartable one-shot at a fraction of the SFX volume (FT.EXE METER buffer).
+    func playWavRestart(_ name: String, _ gain01: Float) {
+        guard let vfs = vfs, config.sfxEnabled, config.sfxLevel > 0, let path = resolveWavPath(name) else { return }
+        platform.audio.playSfxRestart(vfs, path, gain01)
+    }
+
     func prewarmBattleSfx() {
         guard let vfs = vfs, config.sfxEnabled else { return }
         let names = ["magic", "heal", "click", "cancel", "levelup", "myturn",
@@ -117,8 +123,10 @@ extension GameEngine {
     func updateExpWindowSfx(_ nowMs: Int64) {
         if expMeterEndMs > 0 && nowMs >= expMeterNextTickMs {
             if expMeterNextTickMs < expMeterEndMs {
-                playWav("meter", false)
-                expMeterNextTickMs = max(expMeterNextTickMs + Self.expMeterTickMs, nowMs - Self.expMeterTickMs / 2)
+                // Every step rewinds the same METER buffer (0x431840), so only its first click is heard per step:
+                // a ~40 Hz rattle as long as the gauge runs, at SetVolume(-800) = 40 %.
+                playWavRestart("meter", Self.expMeterGain)
+                expMeterNextTickMs += Self.expStepMs * max(1, (nowMs - expMeterNextTickMs) / Self.expStepMs + 1)
             } else {
                 expMeterEndMs = 0
             }

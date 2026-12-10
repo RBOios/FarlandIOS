@@ -216,10 +216,12 @@ public final class GameEngine {
     public var expWindowText = ""
     public var expWindowTo: Float = 0
     public var expWindowUntilMs: Int64 = 0
-    /// Gauge fill time of the EXP window (CustomUi.renderExpWindow animates over the same span).
-    public static let expFillMs: Int64 = 700
-    /// METER.WAV (166 ms) replay interval while the gauge fills.
-    static let expMeterTickMs: Int64 = 90
+    /// One EXP gauge step: FT.EXE 0x43ca19 advances only after 20 ms; in the running game that is every ~25 ms.
+    public static let expStepMs: Int64 = 25
+    /// FT.EXE 0x43cf8b: SetVolume(-800) on the METER buffer = 10^(-800/2000) of full volume.
+    static let expMeterGain: Float = 0.40
+    /// Gauge animation time of the current EXP window (CustomUi.renderExpWindow animates over the same span).
+    public var expWindowFillMs: Int64 = 700
     var expMeterNextTickMs: Int64 = 0, expMeterEndMs: Int64 = 0, expLevelUpAtMs: Int64 = 0
     var effectSfxClip: ApdSprite.Animation? = nil
     var effectSfxStartMs: Int64 = 0, effectSfxLastMs: Int64 = 0

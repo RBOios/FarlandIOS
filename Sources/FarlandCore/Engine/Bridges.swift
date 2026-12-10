@@ -14,12 +14,15 @@ public protocol AudioBridge: AnyObject {
     func stopVoice()
     /// Mix levels 0...1 for BGM music, sound effects and dialogue voices (settings). Applied on top of `setBgmVolume` fades.
     func setMixLevels(bgm: Float, sfx: Float, voice: Float)
+    /// One-shot that rewinds itself when replayed (DirectSound SetCurrentPosition(0) + Play, FT.EXE 0x431840) at `gain01` of the SFX volume.
+    func playSfxRestart(_ vfs: GameVfs, _ name: String, _ gain01: Float)
 }
 
 public extension AudioBridge {
     func preloadSfx(_ vfs: GameVfs, _ name: String) {}
     func stopVoice() {}
     func setMixLevels(bgm: Float, sfx: Float, voice: Float) {}
+    func playSfxRestart(_ vfs: GameVfs, _ name: String, _ gain01: Float) { playSfx(vfs, name, false) }
 }
 
 /// Java `PlatformBridge`. `File` -> `URL`, `int[]` icon -> `[UInt32]` ARGB.
