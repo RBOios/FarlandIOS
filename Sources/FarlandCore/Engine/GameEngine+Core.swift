@@ -947,6 +947,7 @@ extension GameEngine {
         activeForecast = nil
         forecastTarget = nil
         waitDirAfterAction = false
+        waitDirAfterMove = false
     }
 
     public func addGold(_ amount: Int) {

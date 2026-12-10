@@ -419,6 +419,7 @@ extension CustomUi {
             "전멸 후: " + (cfg.restartStageOnWipe ? "스테이지 재시작 (편의)" : "타이틀로 (원작)"),
             "이동 후 자동 공격 지정: " + (cfg.autoAttackAfterMove ? "켜짐 (원작처럼 바로 대상 선택)" : "꺼짐 (행동 메뉴부터)"),
             "FT2 전투 이동 속도: " + (cfg.ft2CalmRunPace ? "FT1과 같게 (편의)" : "원작 그대로"),
+            "저장·불러오기 확인: " + (cfg.confirmSaveLoad ? "항상 묻기 (편의)" : "덮어쓸 때만 (원작)"),
         ]
         let vis = max(1, Int((mh - dp(76) - dp(10)) / rowH + 0.0001))
         clampScroll(rows.count, vis)
@@ -493,7 +494,7 @@ extension CustomUi {
     ]
 
     /// Top-level order of the settings screen: a flat index is a plain row, `-n-1` stands for group n.
-    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 5, 27, 28, 29]
+    private static let settingTopLevel: [Int] = [-1, -2, -3, -4, -5, -6, 5, 27, 28, 29, 30]
 
     /// Rows currently on screen (a group's members only while it is unfolded).
     func settingVisibleRows() -> [SettingRow] {
@@ -643,6 +644,7 @@ extension CustomUi {
         case 22: cfg.restartStageOnWipe.toggle()
         case 23: cfg.autoAttackAfterMove.toggle()
         case 24: cfg.ft2CalmRunPace.toggle()
+        case 25: cfg.confirmSaveLoad.toggle()
         default: break
         }
         cfg.save(eng.platform)

@@ -208,7 +208,11 @@ extension GameEngine {
             : Float(1.0)
         expWindowStartMs = currentNowMs()
         expWindowUntilMs = expWindowStartMs + 1200
-        playWav("meter", false)
+        // FT.EXE 0x43cad9..0x43cce2: every gauge step replays METER.WAV, and LEVELUP.WAV plays on the step that crosses the
+        // level line (0x43cb29..0x43cb85). The port fills the gauge over `expFillMs`.
+        expMeterNextTickMs = expWindowStartMs
+        expMeterEndMs = expWindowStartMs + Self.expFillMs
+        expLevelUpAtMs = unit.level > levelBefore ? expWindowStartMs + Self.expFillMs : 0
         if unit.level > levelBefore && !messages.isEmpty {
             messages[0] = ft2 ? unit.getDisplayName(data) + "(은)는 레벨" + String(unit.level) + "(으)로 올랐다!"
                               : "레벨 " + String(unit.level) + "로 올랐다!"
@@ -421,8 +425,7 @@ extension GameEngine {
             }
         }
         if !levelMessages.isEmpty {
-            playWav("levelup", false)
-            showBanner(levelMessages[0], 2000)
+            showBanner(levelMessages[0], 2000)   // LEVELUP.WAV: updateExpWindowSfx
         }
         afterUnitCombatAction(unit, target, primary.killed, false, !levelMessages.isEmpty)
     }
@@ -578,8 +581,7 @@ extension GameEngine {
             }
         }
         if !levelMessages.isEmpty {
-            playWav("levelup", false)
-            showBanner(levelMessages[0], 2000)
+            showBanner(levelMessages[0], 2000)   // LEVELUP.WAV: updateExpWindowSfx
         }
         afterUnitCombatAction(unit, focus, focusKilled, healing, !levelMessages.isEmpty)
     }

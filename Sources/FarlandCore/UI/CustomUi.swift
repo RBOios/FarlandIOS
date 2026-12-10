@@ -754,7 +754,7 @@ public final class CustomUi: GameUi {
         case .cheatMenu:
             executeCheat(focusIdx)
         case .saveLoad:
-            if saveMode { requestSaveSlot(focusIdx) } else { _ = eng.loadGame(focusIdx) }
+            if saveMode { requestSaveSlot(focusIdx) } else { requestLoadSlot(focusIdx) }
         default:
             break
         }

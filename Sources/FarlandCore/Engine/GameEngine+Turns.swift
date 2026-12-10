@@ -222,6 +222,7 @@ extension GameEngine {
         }
         selectedUnit = nil
         waitDirAfterAction = false
+        waitDirAfterMove = false
         clearHighlights()
         battleSub = .idle
         guard state == .battlePlayer, let u = unit, u.isPlayerControlled() else { return }
@@ -240,6 +241,7 @@ extension GameEngine {
         }
         selectedUnit = nil
         waitDirAfterAction = false
+        waitDirAfterMove = false
         clearHighlights()
         state = .battlePlayer
         battleSub = .idle
@@ -285,6 +287,7 @@ extension GameEngine {
         clearHighlights()
         state = .battlePlayer
         waitDirAfterAction = true
+        waitDirAfterMove = false
         battleSub = .waitDir
     }
 
@@ -299,6 +302,7 @@ extension GameEngine {
         guard let u = selectedUnit else { return }
         playHaptic(.confirm)
         playWav("click", false)
+        if waitDirAfterMove { finishPostMoveFacing(); return }
         finishUnitTurn(u)
     }
 
@@ -352,6 +356,20 @@ extension GameEngine {
         let text = u.bag[0] > 0 ? "보물상자!" : "\(u.bag[1])G!"
         addPopup(u.mapX, u.mapY, text, Self.javaColor(UiColor.gold))
         return true
+    }
+
+    public func isTreasureObject(_ o: Unit?) -> Bool {
+        guard let o = o else { return false }
+        return o.team == 7
+            || (!isFt2() && (o.raceId == 69 || o.raceId == 70 || o.raceId == 68))
+            || (isFt2() && (o.raceId == 8 || o.raceId == 9))
+    }
+
+    /// A treasure still on the map that the player can see (hidden finds stay hidden until discovered).
+    public func isVisibleTreasure(_ o: Unit?) -> Bool {
+        guard let o = o else { return false }
+        return o.isActive() && o.visible && !o.hiddenUntilFound && isTreasureObject(o)
+            && (o.bag[0] > 0 || o.bag[1] > 0 || o.equipWeapon > 0)
     }
 
     public func checkTreasureAt(_ unit: Unit?) {

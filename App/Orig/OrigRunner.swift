@@ -44,6 +44,7 @@ struct OrigDialogControl: Identifiable {
     let items: [String]
     var rangeMin: Int? = nil   // UpDown buddy range (shop quantity etc.)
     var rangeMax: Int? = nil
+    var image: UIImage? = nil  // cls IMAGE: FT1 unit-list portrait / element icon (owner-drawn picture)
 }
 
 struct OrigDialog: Identifiable {
@@ -556,14 +557,43 @@ final class OrigRunner: ObservableObject {
         guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
         return arr.enumerated().map { (i, o) in
             let items = (o["items"] as? [[String: Any]])?.map { jsonText($0) } ?? []
+            var picture: UIImage? = nil
+            if let imgId = o["imgid"] as? String { picture = OrigRunner.dialogImage(id: imgId, o) }
             return OrigDialogControl(id: i, ctrlId: int(o["id"]), owner: int(o["own"]),
                                      x: int(o["x"]), y: int(o["y"]), w: int(o["w"]), h: int(o["h"]),
                                      cls: (o["cls"] as? String ?? "").uppercased(),
                                      enabled: o["en"] == nil ? true : bool(o["en"]), checked: bool(o["ck"]),
                                      selected: o["sel"] == nil ? -1 : int(o["sel"]), text: jsonText(o), items: items,
                                      rangeMin: o["rmin"] == nil ? nil : int(o["rmin"]),
-                                     rangeMax: o["rmax"] == nil ? nil : int(o["rmax"]))
+                                     rangeMax: o["rmax"] == nil ? nil : int(o["rmax"]), image: picture)
         }
+    }
+
+    private static var dialogImages: [String: UIImage] = [:]
+    private static let dialogImagesLock = NSLock()
+
+    /// Decodes an owner-drawn dialog picture (base64 RGB, sent once per distinct image) and caches it by id.
+    private static func dialogImage(id: String, _ o: [String: Any]) -> UIImage? {
+        dialogImagesLock.lock(); defer { dialogImagesLock.unlock() }
+        if let c = dialogImages[id] { return c }
+        guard let b64 = o["img"] as? String, let raw = Data(base64Encoded: b64) else { return nil }
+        let iw = int(o["iw"]), ih = int(o["ih"])
+        guard iw > 0, ih > 0, raw.count >= iw * ih * 3 else { return nil }
+        var rgba = [UInt8](repeating: 255, count: iw * ih * 4)
+        raw.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
+            for k in 0..<(iw * ih) {
+                rgba[k * 4] = p[k * 3]; rgba[k * 4 + 1] = p[k * 3 + 1]; rgba[k * 4 + 2] = p[k * 3 + 2]
+            }
+        }
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let cg = CGImage(width: iw, height: ih, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: iw * 4,
+                               space: CGColorSpaceCreateDeviceRGB(),
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+        else { return nil }
+        let img = UIImage(cgImage: cg)
+        dialogImages[id] = img
+        return img
     }
 }
 

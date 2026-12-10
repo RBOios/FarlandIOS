@@ -494,7 +494,7 @@ extension CustomUi {
         let mh = min(Float(screenH) - dp(28), dp(680))
         let mx = (Float(screenW) - mw) / 2
         let my = (Float(screenH) - mh) / 2
-        drawModalFrame(c, mx, my, mw, mh, showsPadFocus ? "전체 지도 · 방향키로 위치 선택" : "전체 지도 · 터치/클릭하여 카메라 이동")
+        drawModalFrame(c, mx, my, mw, mh, showsPadFocus ? "전체 지도 · 방향키로 위치 선택 · 금색 마름모 = 보물" : "전체 지도 · 터치/클릭하여 카메라 이동 · 금색 마름모 = 보물")
         guard let ov = ov else { return }
 
         let availW = mw - dp(40)
@@ -525,6 +525,24 @@ extension CustomUi {
             let py = (Float(p.y - ov.cropY) * k) + oy
             c.fillCircle(px, py, dot + 2, 0xFF000000)
             c.fillCircle(px, py, dot, col)
+        }
+        // Treasures still lying on the map (gold diamonds; hidden finds are not revealed).
+        for u in eng.units {
+            guard let u = u, eng.isVisibleTreasure(u) else { continue }
+            let p = m.tileToMapPixel(u.mapX, u.mapY)
+            let px = ox + (Float(p.x - ov.cropX) * k)
+            let py = oy + (Float(p.y - ov.cropY) * k)
+            let tr = dot + dp(1)
+            var w = tr + 2
+            while w >= tr {
+                let col: UInt32 = w > tr ? 0xFF000000 : 0xFFFFC107
+                c.drawLine(px - w, py, px, py - w, 3, col)
+                c.drawLine(px, py - w, px + w, py, 3, col)
+                c.drawLine(px + w, py, px, py + w, 3, col)
+                c.drawLine(px, py + w, px - w, py, 3, col)
+                w -= 2
+            }
+            c.fillCircle(px, py, tr * 0.45, 0xFFFFE082)
         }
         if showsPadFocus {
             let p = m.tileToMapPixel(minimapX, minimapY)
@@ -675,7 +693,7 @@ extension CustomUi {
                 if self.saveMode {
                     self.requestSaveSlot(slot)
                 } else if exists {
-                    _ = self.eng.loadGame(slot)
+                    self.requestLoadSlot(slot)
                 }
             })
             if exists {
@@ -699,13 +717,48 @@ extension CustomUi {
             self.saveSlots = self.eng.listSaveSlots()
         }
         guard let existing = info, existing.exists else {
-            save()
+            if !eng.config.confirmSaveLoad { save(); return }
+            openYesNo("저장", "슬롯 \(slot + 1)에 저장하시겠습니까?", save, { [unowned self] in
+                self.overlay = .saveLoad
+                self.focusIdx = slot
+            })
             return
         }
         openYesNo("저장", eng.isFt2() ? "덮어 써도 좋습니까?" : "덮어써도 됩니까？", save, { [unowned self] in
             self.overlay = .saveLoad
             self.focusIdx = slot
         })
+    }
+
+    /// Port convenience (Android v1.0.23): loading asks first, since it drops the current progress.
+    func requestLoadSlot(_ slot: Int) {
+        let info: SaveData.SlotInfo? = (saveSlots != nil && slot >= 0 && slot < saveSlots!.count) ? saveSlots![slot] : nil
+        guard let existing = info, existing.exists else { return }
+        if !eng.config.confirmSaveLoad { _ = eng.loadGame(slot); return }
+        let inGame = eng.state != .title && eng.state != .launcher
+        openYesNo("불러오기", "슬롯 \(slot + 1)을(를) 불러오시겠습니까?" + (inGame ? "\n지금 진행 중인 내용은 사라집니다." : ""),
+                  { [unowned self] in _ = self.eng.loadGame(slot) },
+                  { [unowned self] in
+                      self.overlay = .saveLoad
+                      self.focusIdx = slot
+                  })
+    }
+
+    /// Quick save/load keys (F5 / F9) ask the same way when the confirmation option is on.
+    public func requestQuickSave() {
+        if !eng.config.confirmSaveLoad { _ = eng.saveGame(0); return }
+        let back = overlay
+        openYesNo("빠른 저장", "슬롯 1에 저장하시겠습니까?",
+                  { [unowned self] in self.overlay = back; _ = self.eng.saveGame(0) },
+                  { [unowned self] in self.overlay = back })
+    }
+
+    public func requestQuickLoad() {
+        if !eng.config.confirmSaveLoad { _ = eng.loadGame(0); return }
+        let back = overlay
+        openYesNo("빠른 불러오기", "슬롯 1을 불러오시겠습니까?\n지금 진행 중인 내용은 사라집니다.",
+                  { [unowned self] in _ = self.eng.loadGame(0) },
+                  { [unowned self] in self.overlay = back })
     }
 
     func confirmDeleteSave() {

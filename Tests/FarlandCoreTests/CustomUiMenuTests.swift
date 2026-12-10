@@ -222,7 +222,7 @@ final class CustomUiMenuTests: XCTestCase {
     func testSettingsToggles() {
         let (e, ui) = make()
         ui.openSettings()
-        XCTAssertEqual(ui.overlayItemCount(), 9)                // 6 fold-out groups (collapsed) + 3 plain rows
+        XCTAssertEqual(ui.overlayItemCount(), 10)                // 6 fold-out groups (collapsed) + 4 plain rows
         let before = e.config.hapticStrength
         ui.toggleSetting(4)
         XCTAssertEqual(e.config.hapticStrength, (before + 1) % 4)
@@ -255,26 +255,26 @@ final class CustomUiMenuTests: XCTestCase {
     func testSettingsGroupsFoldOutAndRowsKeepWorking() {
         let (e, ui) = make()
         ui.openSettings()
-        XCTAssertEqual(ui.overlayItemCount(), 9)
+        XCTAssertEqual(ui.overlayItemCount(), 10)
         // visible order: 조작 및 UI/화면, 음성 및 BGM, 연출 생략/투시, 상단 버튼, 컨트롤러, 배속/R2, 대사창, 전멸 후, 자동 공격
         XCTAssertEqual(ui.settingVisibleRows().first, .group(0))
         XCTAssertEqual(ui.settingVisibleRows()[1], .group(1))
         XCTAssertNil(ui.settingFlatIndex(1))                      // a group header is not a setting
         ui.activateSettingRow(1)                                  // unfold 음성 및 BGM, 효과음 (7 rows)
-        XCTAssertEqual(ui.overlayItemCount(), 17)
+        XCTAssertEqual(ui.overlayItemCount(), 18)
         XCTAssertEqual(ui.settingFlatIndex(2), 12)                // 음성 대사 is the first member
         let voice = e.config.voiceMode
         ui.activateSettingRow(2)
         XCTAssertEqual(e.config.voiceMode, !voice)
         ui.activateSettingRow(1)                                  // fold again
-        XCTAssertEqual(ui.overlayItemCount(), 9)
+        XCTAssertEqual(ui.overlayItemCount(), 10)
         ui.activateSettingRow(0)                                  // unfold 조작 및 UI, 화면: 화면 선명도 (flat 0) lives inside it
         XCTAssertEqual(ui.settingVisibleRows().last { if case .setting(0) = $0 { return true } else { return false } }, .setting(0))
         let crisp = e.config.crispPixels
         ui.activateSettingRow(4)                                  // 4th member = flat 0
         XCTAssertEqual(e.config.crispPixels, !crisp)
         for g in 0..<CustomUi.settingGroups.count { ui.settingsOpenGroups.insert(g) }
-        XCTAssertEqual(ui.overlayItemCount(), 35)                 // all 29 settings + 6 headers
+        XCTAssertEqual(ui.overlayItemCount(), 36)                 // all 30 settings + 6 headers
         XCTAssertEqual(Set(CustomUi.settingGroups.flatMap { $0.members }).count, 26)
     }
 

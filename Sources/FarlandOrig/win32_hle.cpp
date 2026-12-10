@@ -196,6 +196,7 @@ bool Win32Env::load_game(const std::string& game_root, const std::string& save_r
         return false;
     }
     is_ft2 = ft2;
+    apply_exe_timing_fixes();
 
     // Build Doogie-compatible command line
     cmd_line = ft2 ? "C:\\FT\\FT2.EXE" : "C:\\FT\\FT.EXE";
@@ -380,6 +381,31 @@ void Win32Env::inject_key(int vk, bool down) {
         post_msg(main_hwnd, 0x0201u, 1u, lp);
         post_msg(main_hwnd, 0x0202u, 0u, lp);
     }
+}
+
+// v1.0.22: FT.EXE Death Fault (#61) per-frame handler 0x413c37 continues only while 0x40aaa5 reports a
+// "dirty" sprite (call 0x40aaa5 / test eax,eax / je 0x413df4), otherwise 0x413f96 ends the spell at once.
+// The setup (0x410960) hides every unit (0x42c4f8(0)); a unit whose idle animation ticked during that
+// slow setup stays dirty for the whole 4000ms because hidden sprites are never redrawn. On a real PC the
+// setup (map redraw + 960 Lock/Unlock row clears) takes real time, so a tick always lands; here it runs
+// in zero virtual time and from the 2nd cast on the split ended after 1 frame (effect "disappears").
+// Skip that one gate so the shear runs to its own 4000ms end (0x413d79 elapsed > 40).
+bool Win32Env::apply_exe_timing_fixes() {
+    if (is_ft2) return false;
+    static const int16_t sig[] = {0xE8,-1,-1,-1,-1, 0x85,0xC0, 0x0F,0x84,-1,-1,-1,-1,
+                                  0x8B,0x45,0x08, 0x2B,0x05,-1,-1,-1,-1, 0xB9,0x64,0x00,0x00,0x00};
+    const size_t n = sizeof(sig) / sizeof(sig[0]);
+    for (uint32_t a = 0x00401000u; a + n < 0x00460000u; ++a) {
+        bool ok = true;
+        for (size_t i = 0; i < n && ok; ++i) ok = sig[i] < 0 || cpu.mem[a + i] == uint8_t(sig[i]);
+        if (!ok) continue;
+        // Only patch a je that lands on the Death Fault frame's own exit (jmp 0x413f96).
+        uint32_t tgt = a + 13u + cpu.read32(a + 9u);
+        if (cpu.mem[tgt] != 0xE9) return false;
+        for (int i = 0; i < 6; ++i) cpu.mem[a + 7u + i] = 0x90;
+        return true;
+    }
+    return false;
 }
 
 void Win32Env::inject_menu_command(uint16_t cmd_id) {
@@ -798,7 +824,51 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                 if (bs == 2 || bs == 3) uc.cls = "CHECKBOX";
                 else if (bs == 4 || bs == 9) uc.cls = "RADIO";
                 else if (bs == 7) uc.cls = "GROUPBOX";
-                else if (bs == 11) continue; // BS_OWNERDRAW portrait/icon box (no text)
+                else if (bs == 11) {
+                    // BS_OWNERDRAW picture box: FT1 DLG 117 portrait (1011) and element icons (1044/1046/1048),
+                    // drawn by StretchBlt from a DirectDraw surface DC in WM_DRAWITEM (FT.EXE 0x42cce0 -> 0x4307d0).
+                    if (!d_proc || cw.w <= 0 || cw.h <= 0 || cw.w > 320 || cw.h > 240) continue;
+                    // Control sizes are dialog units; FT.EXE's pictures are 2 px per unit (portrait 240x176).
+                    const int iw = cw.w * 2, ih = cw.h * 2;
+                    std::vector<uint32_t> img(size_t(iw) * ih, 0u);
+                    uint32_t cap_hdc = alloc_handle();
+                    GdiDC dc;
+                    dc.hdc = cap_hdc;
+                    dc.hwnd = d_hwnd;
+                    dc.capture_text = true;
+                    dc.capture_img = &img;
+                    dc.cap_w = iw; dc.cap_h = ih;
+                    gdi_dcs[cap_hdc] = std::move(dc);
+                    uint32_t dis_va = guest_alloc(64, true);
+                    cpu.write32(dis_va + 0, 4u);            // ODT_BUTTON
+                    cpu.write32(dis_va + 4, cw.ctrl_id);
+                    cpu.write32(dis_va + 8, 0u);
+                    cpu.write32(dis_va + 12, 1u);           // ODA_DRAWENTIRE
+                    cpu.write32(dis_va + 16, 0u);
+                    cpu.write32(dis_va + 20, cw_hwnd);
+                    cpu.write32(dis_va + 24, cap_hdc);
+                    cpu.write32(dis_va + 28, 0u);
+                    cpu.write32(dis_va + 32, 0u);
+                    cpu.write32(dis_va + 36, uint32_t(iw));
+                    cpu.write32(dis_va + 40, uint32_t(ih));
+                    cpu.write32(dis_va + 44, 0u);
+                    bool prev_cap = capturing_drawitem;
+                    capturing_drawitem = true;
+                    drawitem_texts.clear();
+                    cpu.call_stdcall(d_proc, {d_hwnd, 0x002Bu, uint32_t(cw.ctrl_id), dis_va}); // WM_DRAWITEM
+                    capturing_drawitem = prev_cap;
+                    drawitem_texts.clear();
+                    gdi_dcs.erase(cap_hdc);
+                    guest_free(dis_va);
+                    bool any = false;
+                    for (uint32_t px : img) if (px) { any = true; break; }
+                    if (!any) continue;
+                    uc.cls = "IMAGE";
+                    uc.image = std::move(img);
+                    uc.img_w = iw; uc.img_h = ih;
+                    out.push_back(std::move(uc));
+                    continue;
+                }
             } else if (cw.cls == "SysTabControl32") {
                 uc.cls = "TAB";
             }
@@ -1819,6 +1889,7 @@ void Win32Env::dispatch_win32(const ImportEntry& ie) {
                 it->second.visible = false;
                 if (proc) cpu.call_stdcall(proc, {hwnd, 0x0002u, 0, 0}); // WM_DESTROY
             } else {
+                if (hwnd == main_hwnd) windows_before_quit = windows;
                 if (proc) cpu.call_stdcall(proc, {hwnd, 0x0002u, 0, 0}); // WM_DESTROY
                 windows.erase(hwnd);
             }

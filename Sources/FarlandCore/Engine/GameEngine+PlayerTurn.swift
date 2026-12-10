@@ -180,8 +180,12 @@ extension GameEngine {
                     openActionMenuAfterMove()
                 }
             } else if path.count > 1 && unit.canAct {
+                // Original FT1/FT2: after walking, ask for the facing first; the unit can still attack/cast/use items afterwards.
                 plannedPlayerMove = PlayerMovePreview(path)
-                walkPlannedMove(afterWalk)
+                walkPlannedMove { [weak self] in
+                    self?.keepCursorInView()
+                    self?.beginPostMoveFacing()
+                }
             } else if path.count > 1 {
                 plannedPlayerMove = PlayerMovePreview(path)
                 commitPlayerMove(nil) { [weak self] in self?.openSelectedActionMenu() }
@@ -278,6 +282,25 @@ extension GameEngine {
                isTileInList(actionHighlightTiles, cursorX, cursorY) { return }
             clearHighlights()
         }
+        openSelectedActionMenu()
+    }
+
+    /// Android v1.0.21: facing step right after a plain move. Confirm (or B) keeps the facing and opens the command menu;
+    /// the move itself stays undoable from that menu.
+    func beginPostMoveFacing() {
+        guard let unit = selectedUnit else { return }
+        cursorX = unit.mapX
+        cursorY = unit.mapY
+        clearHighlights()
+        waitDirAfterAction = false
+        waitDirAfterMove = true
+        battleSub = .waitDir
+    }
+
+    func finishPostMoveFacing() {
+        waitDirAfterMove = false
+        plannedPlayerMove?.facingChosen = true
+        clearHighlights()
         openSelectedActionMenu()
     }
 
@@ -519,6 +542,15 @@ extension GameEngine {
 
     public func waitSelectedUnit() {
         guard let unit = selectedUnit else { return }
+        if let plan = plannedPlayerMove, plan.facingChosen {
+            // Facing was already set right after the move: 대기 just ends the turn with that facing.
+            let dir = unit.dir
+            commitPlayerMove(nil) { [weak self] in
+                unit.dir = dir
+                self?.finishUnitTurn(unit)
+            }
+            return
+        }
         if hasPlannedPlayerMove() {
             commitPlayerMove(nil) { [weak self] in self?.waitSelectedUnit() }
             return
@@ -528,6 +560,7 @@ extension GameEngine {
         cursorY = unit.mapY
         clearHighlights()
         waitDirAfterAction = false
+        waitDirAfterMove = false
         battleSub = .waitDir
     }
 
@@ -537,6 +570,11 @@ extension GameEngine {
         guard state == .battlePlayer else { return }          // jadx lost this `return`
         if battleSub == .waitDir && waitDirAfterAction {
             confirmWaitFacing()
+            return
+        }
+        if battleSub == .waitDir && waitDirAfterMove {
+            playWav("cancel", false)
+            finishPostMoveFacing()
             return
         }
         playWav("cancel", false)

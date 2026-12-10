@@ -63,11 +63,11 @@ extension GameEngine {
                 return
             }
             if action == .quickSave && isInBattleState() {
-                _ = saveGame(0)
+                ui?.requestQuickSave()
                 return
             }
             if action == .quickLoad {
-                _ = loadGame(0)
+                ui?.requestQuickLoad()
                 return
             }
         }
@@ -75,7 +75,7 @@ extension GameEngine {
         // (otherwise the tap would open the status sheet of the enemy that was just hit).
         if (ui?.isNoOverlay ?? false) && isInBattleState() && isExpWindowVisible(currentNowMs())
             && (action == .confirm || action == .cancel) {
-            expWindowUntilMs = 0
+            dismissExpWindow()
             playHaptic(.confirm)
             return
         }
@@ -247,7 +247,7 @@ extension GameEngine {
         }
         guard state == .battlePlayer, let map = currentMap else { return }
         if isExpWindowVisible(currentNowMs()) {   // a tap only closes the EXP bar (Android 1.0.4)
-            expWindowUntilMs = 0
+            dismissExpWindow()
             playHaptic(.confirm)
             return
         }

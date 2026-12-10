@@ -517,7 +517,8 @@ extension CustomUi {
         case .waitDir:
             // Android v1.0.16: after choosing a facing the unit may still attack / cast (B) — say so, and offer a button.
             let canStillAct = !eng.waitDirAfterAction && (eng.selectedUnit?.canAct ?? false)
-            hint = canStillAct ? "바라볼 방향 선택 · 확인하면 대기(턴 종료)" : "바라볼 방향 선택 (화살표 선택 · 확인)"
+            if eng.waitDirAfterMove { hint = "바라볼 방향 선택 · 확인 후 공격·마법·도구 가능" }
+            else { hint = canStillAct ? "바라볼 방향 선택 · 확인하면 대기(턴 종료)" : "바라볼 방향 선택 (화살표 선택 · 확인)" }
         default:
             hint = nil
         }
@@ -568,7 +569,7 @@ extension CustomUi {
             c.drawText(line, sw / 2, y + dp(31), sp(21), argb(UiPal.ivory), true, 1)
         }
 
-        if eng.battleSub == .waitDir && !eng.waitDirAfterAction, let su = eng.selectedUnit, su.canAct {
+        if eng.battleSub == .waitDir && !eng.waitDirAfterAction && !eng.waitDirAfterMove, let su = eng.selectedUnit, su.canAct {
             let label = "이 방향으로 공격·마법 하기 (B)"
             let w = c.measureText(label, sp(20), true) + dp(44)
             let y = dp(72) + (hint != nil ? dp(54) : 0)

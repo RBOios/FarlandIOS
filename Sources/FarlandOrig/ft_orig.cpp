@@ -12,6 +12,7 @@
 #include <mutex>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 using namespace ftorig;
@@ -106,6 +107,29 @@ void serialize_menu_items(std::ostringstream& oss, const std::vector<UiMenuItem>
     oss << "]";
 }
 
+// Owner-drawn dialog pictures (FT1 unit-list portrait / element icons) are sent once per distinct image; the Swift side
+// keeps the decoded images by id for the life of the process.
+static std::unordered_set<uint64_t> g_sent_dialog_images;
+
+static std::string base64_rgb(const std::vector<uint32_t>& argb) {
+    static const char* B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string raw;
+    raw.reserve(argb.size() * 3);
+    for (uint32_t p : argb) { raw.push_back(char(p >> 16)); raw.push_back(char(p >> 8)); raw.push_back(char(p)); }
+    std::string out;
+    out.reserve((raw.size() + 2) / 3 * 4);
+    for (size_t i = 0; i < raw.size(); i += 3) {
+        uint32_t v = uint32_t(uint8_t(raw[i])) << 16;
+        if (i + 1 < raw.size()) v |= uint32_t(uint8_t(raw[i + 1])) << 8;
+        if (i + 2 < raw.size()) v |= uint32_t(uint8_t(raw[i + 2]));
+        out.push_back(B[(v >> 18) & 63]);
+        out.push_back(B[(v >> 12) & 63]);
+        out.push_back(i + 1 < raw.size() ? B[(v >> 6) & 63] : '=');
+        out.push_back(i + 2 < raw.size() ? B[v & 63] : '=');
+    }
+    return out;
+}
+
 std::string serialize_dialog_controls(const std::vector<UiDialogControl>& ctrls) {
     std::ostringstream oss;
     oss << "[";
@@ -123,6 +147,14 @@ std::string serialize_dialog_controls(const std::vector<UiDialogControl>& ctrls)
         if (c.has_range) oss << ",\"rmin\":" << c.range_min << ",\"rmax\":" << c.range_max;
         if (is_cp949) oss << ",\"hex\":\"" << hex_encode(c.text_utf8.substr(1)) << "\"";
         else oss << ",\"txt\":\"" << json_esc(c.text_utf8) << "\"";
+        if (c.cls == "IMAGE" && c.img_w > 0 && c.img_h > 0 && c.image.size() == size_t(c.img_w) * c.img_h) {
+            uint64_t h = 1469598103934665603ULL ^ (uint64_t(c.img_w) << 32 | uint32_t(c.img_h));
+            for (uint32_t px : c.image) { h ^= px; h *= 1099511628211ULL; }
+            char idbuf[24];
+            std::snprintf(idbuf, sizeof(idbuf), "%016llx", (unsigned long long)h);
+            oss << ",\"imgid\":\"" << idbuf << "\",\"iw\":" << c.img_w << ",\"ih\":" << c.img_h;
+            if (g_sent_dialog_images.insert(h).second) oss << ",\"img\":\"" << base64_rgb(c.image) << "\"";
+        }
         if (!c.list_items_utf8.empty()) {
             oss << ",\"items\":[";
             for (size_t k = 0; k < c.list_items_utf8.size(); ++k) {

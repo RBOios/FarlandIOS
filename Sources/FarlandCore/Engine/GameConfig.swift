@@ -32,6 +32,8 @@ public final class GameConfig {
     public var hudMenuButton = true
     public var restartStageOnWipe = false
     public var ft2CalmRunPace = false
+    /// Port convenience: ask before every save and load (FT.EXE/FT2.EXE ask only when overwriting a used slot).
+    public var confirmSaveLoad = true
     /// Port addition (0.8.1): after MOVING next to an enemy the game goes straight to choosing the attack target (like the original
     /// game) instead of showing the action menu first. Cancel still opens the menu.
     public var autoAttackAfterMove = true
@@ -79,6 +81,7 @@ public final class GameConfig {
         restartStageOnWipe = GameConfig.parseBool(p.getPreference("restartStageOnWipe", "false"))
         autoAttackAfterMove = GameConfig.parseBool(p.getPreference("autoAttackAfterMove", "true"))
         ft2CalmRunPace = GameConfig.parseBool(p.getPreference("ft2CalmRunPace", "false"))
+        confirmSaveLoad = GameConfig.parseBool(p.getPreference("confirmSaveLoad", "true"))
         hudMapButton = GameConfig.parseBool(p.getPreference("hudMapButton", "true"))
         hudSaveButton = GameConfig.parseBool(p.getPreference("hudSaveButton", "true"))
         hudCheatButton = GameConfig.parseBool(p.getPreference("hudCheatButton", "true"))
@@ -116,6 +119,7 @@ public final class GameConfig {
         p.setPreference("restartStageOnWipe", String(restartStageOnWipe))
         p.setPreference("autoAttackAfterMove", String(autoAttackAfterMove))
         p.setPreference("ft2CalmRunPace", String(ft2CalmRunPace))
+        p.setPreference("confirmSaveLoad", String(confirmSaveLoad))
         p.setPreference("hudMapButton", String(hudMapButton))
         p.setPreference("hudSaveButton", String(hudSaveButton))
         p.setPreference("hudCheatButton", String(hudCheatButton))

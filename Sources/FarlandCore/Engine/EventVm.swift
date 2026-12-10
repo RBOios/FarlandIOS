@@ -1121,10 +1121,17 @@ public final class EventVm {
             }
             return false
         case 16, 17:
+            // T.T.'s clone technique (EVENT06 only; FT.EXE 0x41c236 / 0x41c2c9): both ops place the clone object on T.T.
+            // (0x42b5d3(2, 9) -> 0x41fa96 -> 0x409d43). Op 16 then sets its blend level to 8 (invisible) and fades it to 0
+            // (opaque); op 17 fades it back to 8. One level per 200 ms (0x40a631) = 1.6 s per fade. No screen flash.
             let u = resolveUnit(script.readVarInt(&pc))
-            engine.triggerWhiteFlash(0.45, 3.5)
             if let u = u {
-                engine.setUnitAlphaFade(u, sub == 16 ? 1.0 : 0.0, sub != 16 ? 1.0 : 0.0, 3.0)
+                if let tt = engine.findUnitById(9) {
+                    u.mapX = tt.mapX
+                    u.mapY = tt.mapY
+                    u.scriptedScreenPosition = tt.scriptedScreenPosition
+                }
+                engine.setUnitAlphaFade(u, sub == 16 ? 0.0 : -1.0, sub == 16 ? 1.0 : 0.0, 1.0 / 1.6)
             }
             return false
         case 20:

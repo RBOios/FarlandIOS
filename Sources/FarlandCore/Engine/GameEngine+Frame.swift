@@ -179,6 +179,8 @@ extension GameEngine {
         lastTickMs = now
         updateBgmFade(now)
         playUnitAnimationSfx(now)
+        playEffectClipSfx(now)
+        updateExpWindowSfx(now)
         if (abs(stickCamDx) > 0.12 || abs(stickCamDy) > 0.12) && isInBattleState() && !(ui?.hasOverlay() ?? false) {
             panCameraBy(stickCamDx * 360.0 * dt, stickCamDy * 360.0 * dt)
         }

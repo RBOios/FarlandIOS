@@ -568,6 +568,13 @@ struct OrigDialogView: View {
             } else {
                 TextField(clean(c.text), text: $editText).textFieldStyle(.roundedBorder)
             }
+        case "IMAGE":
+            if let img = c.image {
+                // FT1 DLG 117: the portrait (240x176) tops the status tab; the small element icons stay small.
+                Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+                    .frame(width: img.size.width >= 64 ? 160 : img.size.width / 2,
+                           height: img.size.width >= 64 ? 117 : img.size.height / 2)
+            }
         default:   // STATIC and anything else
             let t = clean(c.text)
             if !t.isEmpty { Text(t).font(OrigFont.make(.subheadline)) }

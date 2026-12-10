@@ -191,7 +191,7 @@ extension CustomUi {
         c.strokeRoundRect(x, y, w, h, corner, k * 3, argb(-10864104))
         c.strokeRoundRect(x + k, y + k, w - corner, h - corner, corner, k * 1.6, argb(-3630512))
         c.drawText(eng.expWindowText, x + 34 * k, y + 32 * k, k * 17, argb(-986896), false, 0)
-        let progress = eng.expWindowFrom + ((eng.expWindowTo - eng.expWindowFrom) * min(1, Float(nowMs - eng.expWindowStartMs) / 700))
+        let progress = eng.expWindowFrom + ((eng.expWindowTo - eng.expWindowFrom) * min(1, Float(nowMs - eng.expWindowStartMs) / Float(GameEngine.expFillMs)))
         let bx = Float(vpX) + 182 * k
         let by = Float(vpY) + 365 * k
         let bh = k * 10

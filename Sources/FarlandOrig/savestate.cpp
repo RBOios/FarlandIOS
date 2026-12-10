@@ -9,6 +9,7 @@ namespace ftorig {
 
 static constexpr uint32_t STATE_MAGIC = 0x53544631u; // "1FTS"
 static constexpr uint32_t STATE_VER   = 3u;
+static constexpr uint32_t WND_SECTION_MAGIC = 0x53444E57u; // "WNDS"
 
 struct BinWriter {
     std::vector<uint8_t> buf;
@@ -56,6 +57,42 @@ struct BinReader {
         return s;
     }
 };
+
+static void write_window(BinWriter& w, const WinWindow& v) {
+    w.pod(v.hwnd); w.pod(v.parent); w.pod(v.wndproc); w.pod(v.dlgproc); w.pod(v.style); w.pod(v.ex_style);
+    w.pod(v.x); w.pod(v.y); w.pod(v.w); w.pod(v.h); w.pod(v.hmenu); w.pod(v.user_data);
+    w.pod(v.ctrl_id); w.pod(v.dlg_id); w.pod(v.order_idx);
+    w.str(v.cls); w.str(v.text);
+    w.pod(v.text_is_utf8); w.pod(v.visible); w.pod(v.enabled); w.pod(v.is_dialog); w.pod(v.dlg_ended);
+    w.pod(v.dlg_result); w.pod(v.check_state);
+    uint32_t n = uint32_t(v.list_items.size());
+    w.pod(n);
+    for (uint32_t i = 0; i < n; ++i) {
+        w.str(v.list_items[i]);
+        uint8_t u = (i < v.list_items_utf8.size() && v.list_items_utf8[i]) ? 1 : 0;
+        uint32_t d = i < v.list_item_data.size() ? v.list_item_data[i] : 0;
+        w.pod(u); w.pod(d);
+    }
+    w.pod(v.list_cur_sel); w.pod(v.has_updown); w.pod(v.ud_buddy); w.pod(v.ud_min); w.pod(v.ud_max); w.pod(v.ud_pos);
+}
+
+static void read_window(BinReader& r, WinWindow& v) {
+    r.pod(v.hwnd); r.pod(v.parent); r.pod(v.wndproc); r.pod(v.dlgproc); r.pod(v.style); r.pod(v.ex_style);
+    r.pod(v.x); r.pod(v.y); r.pod(v.w); r.pod(v.h); r.pod(v.hmenu); r.pod(v.user_data);
+    r.pod(v.ctrl_id); r.pod(v.dlg_id); r.pod(v.order_idx);
+    v.cls = r.str(); v.text = r.str();
+    r.pod(v.text_is_utf8); r.pod(v.visible); r.pod(v.enabled); r.pod(v.is_dialog); r.pod(v.dlg_ended);
+    r.pod(v.dlg_result); r.pod(v.check_state);
+    uint32_t n = 0; r.pod(n);
+    for (uint32_t i = 0; r.ok && i < n && i < 65536; ++i) {
+        v.list_items.push_back(r.str());
+        uint8_t u = 0; uint32_t d = 0;
+        r.pod(u); r.pod(d);
+        v.list_items_utf8.push_back(u != 0);
+        v.list_item_data.push_back(d);
+    }
+    r.pod(v.list_cur_sel); r.pod(v.has_updown); r.pod(v.ud_buddy); r.pod(v.ud_min); r.pod(v.ud_max); r.pod(v.ud_pos);
+}
 
 bool Win32Env::save_state(const std::string& path) {
     BinWriter w;
@@ -155,7 +192,27 @@ bool Win32Env::save_state(const std::string& path) {
         w.bytes(kv.second.data.data(), kv.second.data.size());
     }
 
-    // 9. Compress with zlib (fast level 1: 10MB RAM compresses to ~300KB in <30ms!)
+    // 9. Window list (optional trailing section; readers before v1.0.20 stop at the open files and ignore it).
+    //    Without it, loading a state into a game whose window was destroyed (startup data dialog 취소 -> WM_QUIT)
+    //    left no main window, so every click/menu command in the restored town was dropped.
+    w.pod(WND_SECTION_MAGIC);
+    uint32_t nw = uint32_t(windows.size());
+    w.pod(nw);
+    for (const auto& kv : windows) write_window(w, kv.second);
+    uint32_t nmenu = uint32_t(menus.size());
+    w.pod(nmenu);
+    for (const auto& kv : menus) {
+        w.pod(kv.second.hmenu);
+        uint32_t ni = uint32_t(kv.second.items.size());
+        w.pod(ni);
+        for (const auto& it : kv.second.items) {
+            w.pod(it.id); w.pod(it.flags); w.pod(it.submenu);
+            w.str(it.text);
+            w.pod(it.text_is_utf8); w.pod(it.checked); w.pod(it.disabled); w.pod(it.separator);
+        }
+    }
+
+    // 10. Compress with zlib (fast level 1: 10MB RAM compresses to ~300KB in <30ms!)
     uLongf comp_bound = compressBound(uLong(w.buf.size()));
     std::vector<uint8_t> comp(comp_bound + 8);
     uint32_t raw_sz = uint32_t(w.buf.size());
@@ -320,6 +377,46 @@ bool Win32Env::load_state(const std::string& path) {
 
     if (!r.ok) return false;
 
+    // 9. Window list & menus (absent in states written before v1.0.20)
+    bool have_windows = false;
+    if (r.pos + sizeof(uint32_t) <= r.size) {
+        uint32_t wm = 0; r.pod(wm);
+        if (r.ok && wm == WND_SECTION_MAGIC) {
+            std::unordered_map<uint32_t, WinWindow> wins;
+            uint32_t nw = 0; r.pod(nw);
+            for (uint32_t i = 0; r.ok && i < nw && i < 4096; ++i) {
+                WinWindow win;
+                read_window(r, win);
+                wins[win.hwnd] = std::move(win);
+            }
+            std::unordered_map<uint32_t, WinMenu> mens;
+            uint32_t nmenu = 0; r.pod(nmenu);
+            for (uint32_t i = 0; r.ok && i < nmenu && i < 4096; ++i) {
+                WinMenu m;
+                r.pod(m.hmenu);
+                uint32_t ni = 0; r.pod(ni);
+                for (uint32_t k = 0; r.ok && k < ni && k < 4096; ++k) {
+                    WinMenu::Item it;
+                    r.pod(it.id); r.pod(it.flags); r.pod(it.submenu);
+                    it.text = r.str();
+                    r.pod(it.text_is_utf8); r.pod(it.checked); r.pod(it.disabled); r.pod(it.separator);
+                    m.items.push_back(std::move(it));
+                }
+                mens[m.hmenu] = std::move(m);
+            }
+            if (r.ok) {
+                windows = std::move(wins);
+                menus = std::move(mens);
+                have_windows = true;
+            }
+        }
+        r.ok = true; // the section is optional; the core state above was already read completely
+    }
+    if (!have_windows && windows.find(main_hwnd) == windows.end() &&
+        windows_before_quit.find(main_hwnd) != windows_before_quit.end()) {
+        windows = windows_before_quit; // older state loaded after the game closed its window
+    }
+
     // Restore BGM playback and refresh framebuffer immediately!
     if (bgm_playing && current_bgm_track >= 0 && size_t(current_bgm_track) < inmm_tracks.size()) {
         if (host.on_bgm_play) host.on_bgm_play(inmm_tracks[size_t(current_bgm_track)], true);
@@ -328,6 +425,7 @@ bool Win32Env::load_state(const std::string& path) {
         host.on_bgm_stop();
     }
     composite_primary_to_rgba();
+    apply_exe_timing_fixes(); // states saved before v1.0.22 hold the unpatched FT.EXE code bytes
     return true;
 }
 

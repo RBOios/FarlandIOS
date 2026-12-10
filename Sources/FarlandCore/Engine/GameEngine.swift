@@ -81,6 +81,8 @@ public final class GameEngine {
         let path: [[Int]]
         var unit: Unit? = nil
         var walked = false
+        /// Facing already chosen right after the move (Android v1.0.21): 대기 then just ends the turn.
+        var facingChosen = false
         public let x: Int
         public let y: Int
 
@@ -214,6 +216,13 @@ public final class GameEngine {
     public var expWindowText = ""
     public var expWindowTo: Float = 0
     public var expWindowUntilMs: Int64 = 0
+    /// Gauge fill time of the EXP window (CustomUi.renderExpWindow animates over the same span).
+    public static let expFillMs: Int64 = 700
+    /// METER.WAV (166 ms) replay interval while the gauge fills.
+    static let expMeterTickMs: Int64 = 90
+    var expMeterNextTickMs: Int64 = 0, expMeterEndMs: Int64 = 0, expLevelUpAtMs: Int64 = 0
+    var effectSfxClip: ApdSprite.Animation? = nil
+    var effectSfxStartMs: Int64 = 0, effectSfxLastMs: Int64 = 0
     /// Java HashMap allows null values (a failed load is cached as null): `.some(nil)` = cached miss.
     var faceCache: [String: BmpImage?] = [:]
     var fadeAlpha: Float = 0
@@ -296,6 +305,8 @@ public final class GameEngine {
     public var units = [Unit?](repeating: nil, count: 50)
     var vfs: GameVfs? = nil
     public var waitDirAfterAction = false
+    /// Facing step right after a plain move (original "방향을 지정하십시오"); the unit may still act afterwards.
+    public var waitDirAfterMove = false
     public var whiteFlash: Float = 0
     public var whiteFlashSpeed: Float = 3.0
     public var whiteFlashTarget: Float = 0

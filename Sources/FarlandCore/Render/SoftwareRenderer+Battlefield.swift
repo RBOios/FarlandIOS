@@ -441,6 +441,8 @@ extension SoftwareRenderer {
 
     /// Android v1.0.12 — FT.EXE 0x42a3b3..0x42a414: a looping SYSTEM.APD clip over the unit by status —
     /// 1 DEAD (allies only), 2 POISON, 3 SLEEP, 6 MUTE, 7 CHARM; 4 and 5 have none.
+    static let statusOverlayLiftY = 0x38
+
     private func drawFt1StatusOverlay(_ engine: GameEngine, _ unit: Unit, _ sx: Int, _ sy: Int, _ drawAlpha: Int, _ now: Int64) {
         if engine.isFt2() || unit.team == Unit.TEAM_OBJECT || !engine.isInBattleState() { return }
         let clipName: String?
@@ -453,7 +455,8 @@ extension SoftwareRenderer {
         default: clipName = nil
         }
         guard let name = clipName, let system = engine.getSpriteCached("system"), let clip = system.anims[name] else { return }
-        system.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: sx, y: sy, anim: clip, timeMs: now, loop: true, flip: false,
+        // FT.EXE 0x42a4e4: the status clip is positioned at the unit's tile point minus 0x38 (56 px), i.e. over the head.
+        system.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: sx, y: sy - SoftwareRenderer.statusOverlayLiftY, anim: clip, timeMs: now, loop: true, flip: false,
                               applyMove: true, alpha: drawAlpha, eventStep: ft1PaletteStep)
     }
 

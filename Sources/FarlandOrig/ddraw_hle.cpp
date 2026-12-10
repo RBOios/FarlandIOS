@@ -988,8 +988,34 @@ void Win32Env::handle_gdi_stretchblt(uint32_t dst_hdc, int dx, int dy, int dw, i
     auto dcit = gdi_dcs.find(dst_hdc);
     auto scit = gdi_dcs.find(src_hdc);
     if (dcit == gdi_dcs.end() || scit == gdi_dcs.end()) return;
-    uint32_t dp = dcit->second.surface_ptr ? dcit->second.surface_ptr : primary_surface_ptr;
     uint32_t sp = scit->second.surface_ptr ? scit->second.surface_ptr : primary_surface_ptr;
+    if (dcit->second.capture_img) {
+        // WM_DRAWITEM picture capture: resolve the 8-bit source through the screen palette into the ARGB buffer.
+        auto sit = dd_surfaces.find(sp);
+        if (sit == dd_surfaces.end() || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+        const DDrawSurface& src = sit->second;
+        const DDrawPalette* pal = nullptr;
+        auto pit = dd_surfaces.find(primary_surface_ptr);
+        if (pit != dd_surfaces.end() && pit->second.palette_ptr && dd_palettes.count(pit->second.palette_ptr))
+            pal = &dd_palettes[pit->second.palette_ptr];
+        if (!pal && src.palette_ptr && dd_palettes.count(src.palette_ptr)) pal = &dd_palettes[src.palette_ptr];
+        if (!pal && !dd_palettes.empty()) pal = &dd_palettes.begin()->second;
+        if (!pal || !src.pixels_va || src.bpp != 8) return;
+        std::vector<uint32_t>& img = *dcit->second.capture_img;
+        int cw = dcit->second.cap_w, ch = dcit->second.cap_h;
+        const uint8_t* sbase = cpu.mem + src.pixels_va;
+        for (int row = 0; row < dh; ++row) {
+            int ty = dy + row, ry = sy + (row * sh) / dh;
+            if (ty < 0 || ty >= ch || ry < 0 || ry >= src.height) continue;
+            for (int col = 0; col < dw; ++col) {
+                int tx = dx + col, rx = sx + (col * sw) / dw;
+                if (tx < 0 || tx >= cw || rx < 0 || rx >= src.width) continue;
+                img[size_t(ty) * cw + tx] = 0xFF000000u | (pal->entries[sbase[ry * src.pitch + rx]] & 0x00FFFFFFu);
+            }
+        }
+        return;
+    }
+    uint32_t dp = dcit->second.surface_ptr ? dcit->second.surface_ptr : primary_surface_ptr;
     auto dit = dd_surfaces.find(dp);
     auto sit = dd_surfaces.find(sp);
     if (dit == dd_surfaces.end() || sit == dd_surfaces.end() || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;

@@ -29,6 +29,9 @@ public protocol GameUi: AnyObject {
     func openUnitSheet()
     func openShop(_ items: [Int])
     func openSettings()
+    /// Quick save / load keys ask first when `confirmSaveLoad` is on (Android v1.0.23).
+    func requestQuickSave()
+    func requestQuickLoad()
     func openMinimap()
     func openExpDistribution(_ exp: Int)
 
@@ -58,4 +61,10 @@ public extension GameUi {
     func cancelPointer() {}
     /// v1.0.75: modal notice (e.g. after the ending credits). Default no-op.
     func showNotice(_ message: String) {}
+}
+
+extension GameUi {
+    /// Defaults so test/stub UIs need not implement the save/load confirmation (Android v1.0.23).
+    public func requestQuickSave() {}
+    public func requestQuickLoad() {}
 }

@@ -104,6 +104,58 @@ extension GameEngine {
         }
     }
 
+    /// Closing the EXP window early stops the gauge ticks but keeps a pending level-up fanfare.
+    func dismissExpWindow() {
+        expWindowUntilMs = 0
+        expMeterEndMs = 0
+        if expLevelUpAtMs > 0 {
+            expLevelUpAtMs = 0
+            playWav("levelup", false)
+        }
+    }
+
+    func updateExpWindowSfx(_ nowMs: Int64) {
+        if expMeterEndMs > 0 && nowMs >= expMeterNextTickMs {
+            if expMeterNextTickMs < expMeterEndMs {
+                playWav("meter", false)
+                expMeterNextTickMs = max(expMeterNextTickMs + Self.expMeterTickMs, nowMs - Self.expMeterTickMs / 2)
+            } else {
+                expMeterEndMs = 0
+            }
+        }
+        if expLevelUpAtMs > 0 && nowMs >= expLevelUpAtMs {
+            expLevelUpAtMs = 0
+            playWav("levelup", false)
+        }
+    }
+
+    /// FT.EXE 0x4446c6 / 0x445049 play the battleNN marker of every sprite frame on screen, effect sprites included:
+    /// HITMARK.APD carries (18), so each landed blow sounds BATTLE18.WAV even when the attacker's own clip has no marker.
+    func playEffectClipSfx(_ nowMs: Int64) {
+        guard let clip = activeEffectApd == nil ? nil : activeEffectClip, clip.hasStepSfx,
+              activeSpellSequence == nil, nowMs < activeEffectEndMs, config.sfxEnabled else {
+            effectSfxClip = nil
+            return
+        }
+        if effectSfxClip !== clip || effectSfxStartMs != activeEffectStartMs {
+            effectSfxClip = clip
+            effectSfxStartMs = activeEffectStartMs
+            effectSfxLastMs = -1
+        }
+        var elapsed = (nowMs - activeEffectStartMs) * Int64(max(1, activeEffectSpeed)) - Int64(activeEffectOpeningDelayMs)
+        if elapsed <= effectSfxLastMs { return }
+        elapsed = min(elapsed, Int64(clip.totalDurationMs))
+        var acc: Int64 = 0
+        for step in clip.steps {
+            if step.sfxId > 0 && acc > effectSfxLastMs && acc <= elapsed {
+                let name = String(format: "battle%02ld", step.sfxId)
+                if resolveWavPath(name) != nil { playWav(name, false) }
+            }
+            acc += Int64(max(16, step.durationMs))
+        }
+        effectSfxLastMs = elapsed
+    }
+
     // MARK: - sprites
 
     public func getSpriteCached(_ name: String) -> ApdSprite? {

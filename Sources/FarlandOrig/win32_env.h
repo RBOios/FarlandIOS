@@ -103,6 +103,9 @@ struct GdiDC {
     int bk_mode = 1; // 1=TRANSPARENT, 2=OPAQUE
     bool capture_text = false;
     std::vector<std::pair<int, std::string>> captured_texts;
+    // Owner-drawn picture capture (FT1 DLG 117 portrait / element icons): StretchBlt into this ARGB buffer.
+    std::vector<uint32_t>* capture_img = nullptr;
+    int cap_w = 0, cap_h = 0;
 };
 
 // ---- Window / Dialog / Menu HLE Structures ----
@@ -197,6 +200,8 @@ struct UiDialogControl {
     int range_min = 0;
     int range_max = 0;
     std::vector<std::string> list_items_utf8;
+    std::vector<uint32_t> image; // ARGB, cls == "IMAGE" (owner-drawn BS_OWNERDRAW picture box)
+    int img_w = 0, img_h = 0;
 };
 
 struct UiDialogAction {
@@ -316,6 +321,9 @@ public:
     std::unordered_map<uint32_t, GdiDC> gdi_dcs;
     std::unordered_map<std::string, uint32_t> wnd_classes; // class_lower -> wndproc
     std::unordered_map<uint32_t, WinWindow> windows;
+    // Copy of the window list taken right before the main window is destroyed (startup 취소 / 게임종료), so an older
+    // savestate without a window section can still be loaded into a game that already closed its window.
+    std::unordered_map<uint32_t, WinWindow> windows_before_quit;
     std::unordered_map<uint32_t, WinMenu> menus;
     std::unordered_map<uint32_t, std::vector<AccelEntry>> accel_tables;
     std::map<std::string, std::vector<uint8_t>> registry_kv;
@@ -439,6 +447,7 @@ public:
 
     // Cheats & Gamepad tile bridge
     void apply_cheats_tick();
+    bool apply_exe_timing_fixes(); // v1.0.22: FT.EXE Death Fault gate (see win32_hle.cpp)
     void cheat_add_gold(int amount);
     void cheat_heal_all();
     void cheat_level_up_all();
