@@ -26,12 +26,19 @@ extension CustomUi {
         drawModalFrame(c, mx, my, mw, mh, (eng.isFt2() ? "물품목록" : "상점") + "   |   소지금: \(eng.gold) Gold",
                        closeAction: { [unowned self] in self.requestCloseShop() })
 
-        drawPillButton(c, mx + dp(20), my + dp(74), dp(190), dp(48), "사기 (Buy)", !shopSellTab, { [unowned self] in
+        // Android v1.0.29: three header tabs; on narrow screens they share the width equally.
+        let tabGap = dp(14)
+        let tabW = min(dp(190), (mw - dp(40) - tabGap * 2) / 3)
+        let tabFit = tabW < dp(170)
+        drawPillButton(c, mx + dp(20), my + dp(74), tabW, dp(48), "사기 (Buy)", !shopSellTab, { [unowned self] in
             self.shopSellTab = false; self.shopSelectedRow = 0; self.scrollOffset = 0; self.shopQty = 1
-        }, false, .navigate)
-        drawPillButton(c, mx + dp(224), my + dp(74), dp(190), dp(48), "팔기 (Sell)", shopSellTab, { [unowned self] in
+        }, tabFit, .navigate)
+        drawPillButton(c, mx + dp(20) + tabW + tabGap, my + dp(74), tabW, dp(48), "팔기 (Sell)", shopSellTab, { [unowned self] in
             self.shopSellTab = true; self.shopSelectedRow = 0; self.scrollOffset = 0; self.shopQty = 1
-        }, false, .navigate)
+        }, tabFit, .navigate)
+        let equipW = max(tabW, min(dp(210), mw - dp(40) - (tabW + tabGap) * 2))
+        drawPillButton(c, mx + mw - dp(20) - equipW, my + dp(74), equipW, dp(48), "유닛 · 장비", false,
+                       { [unowned self] in self.openUnitSheetFromShop() }, equipW < dp(180), .navigate)
 
         let listY = my + dp(134)
         let listW = mw * 0.54
@@ -163,6 +170,10 @@ extension CustomUi {
     }
 
     func handleShopAction(_ action: InputAction) {
+        if action == .unitList {
+            openUnitSheetFromShop()
+            return
+        }
         if action == .minimap {
             shopSellTab.toggle()
             shopSelectedRow = 0
@@ -283,8 +294,7 @@ extension CustomUi {
             let gap = dp(5)
             let bw = (mx + mw - dp(18) - bx - gap * 4) / 5
             let textSize = min(sp(20), rh * 0.32)
-            c.drawText(u.getDisplayName(eng.getData()) + " Lv.\(u.level)", mx + dp(24), ry + rh * 0.38, textSize, argb(UiPal.ivory), true, 0)
-            c.drawText("+\(expAlloc[idx]) EXP", mx + dp(24), ry + rh * 0.75, textSize, argb(UiPal.goldBright), true, 0)
+            drawExpRow(c, u, expAlloc[idx], mx + dp(24), ry, bx - gap * 2 - (mx + dp(24)), rh, textSize)
             for j in 0..<labels.count {
                 drawPillButton(c, bx + Float(j) * (bw + gap), ry + dp(3), bw, min(dp(48), rh - dp(6)), labels[j],
                                focused && expColumn == j, { [unowned self] in self.applyExpAction(idx, j) }, true)
@@ -302,6 +312,37 @@ extension CustomUi {
             drawPillButton(c, center - navWidth - dp(2), by, navWidth, dp(54), "▲", false, { [unowned self] in self.handleExpAction(.up) })
             drawPillButton(c, center + dp(2), by, navWidth, dp(54), "▼", false, { [unowned self] in self.handleExpAction(.down) })
         }
+    }
+
+    /// Level reached after adding `gain`; same threshold as CombatEngine.awardExpAndLevelUp (exp >= level*100).
+    static func previewLevel(_ level: Int, _ exp: Int, _ gain: Int) -> Int {
+        var lv = level
+        let e = Int64(exp) + Int64(max(0, gain))
+        while lv < 99 && e >= Int64(lv) * 100 { lv += 1 }
+        return lv
+    }
+
+    /// Per-character EXP readout for the guild reward split (Android v1.0.28): the bar carries
+    /// "current / next (+allotted)" and the name line previews the level the allotment reaches.
+    func drawExpRow(_ c: UiCanvas, _ u: Unit, _ alloc: Int, _ x: Float, _ ry: Float, _ w: Float, _ rh: Float, _ textSize: Float) {
+        let after = Self.previewLevel(u.level, u.exp, alloc)
+        let head = u.getDisplayName(eng.getData()) + "  Lv.\(u.level)" + (after > u.level ? " → \(after)" : "")
+        c.drawText(head, x, ry + rh * 0.36, textSize, argb(after > u.level ? UiPal.goldBright : UiPal.ivory), true, 0)
+
+        let lo = max(0, (u.level - 1) * 100)
+        let hi = max(lo + 1, u.level * 100)
+        let bw = max(dp(60), w)
+        let bh = max(dp(14), min(dp(24), rh * 0.34))
+        let by = ry + rh * 0.50
+        let cur = max(0, min(1, Float(u.exp - lo) / Float(hi - lo)))
+        let add = max(0, min(1, Float(u.exp + alloc - lo) / Float(hi - lo)))
+        c.fillRoundRect(x, by, bw, bh, bh / 2, 0xC008_1A3C)
+        if add > cur { c.fillRoundRect(x, by, max(bh, bw * add), bh, bh / 2, 0xFF3F_D27A) }
+        if cur > 0 { c.fillRoundRect(x, by, max(bh, bw * cur), bh, bh / 2, argb(UiPal.goldMid)) }
+        c.strokeRoundRect(x, by, bw, bh, bh / 2, dp(1.2), argb(UiPal.rowBorder))
+        let nums = "\(u.exp) / \(hi)" + (alloc > 0 ? "  (+\(alloc))" : "")
+        let ts = min(textSize * 0.86, bh * 0.82)
+        c.drawText(nums, x + bw / 2, by + bh / 2 + ts * 0.36, ts, argb(UiPal.ivory), true, 1)
     }
 
     func handleExpAction(_ action: InputAction) {

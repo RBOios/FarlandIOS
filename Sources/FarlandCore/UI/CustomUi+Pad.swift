@@ -26,7 +26,7 @@ extension CustomUi {
         let l1Sub = launcher ? "폴더" : (unitSheet ? "이전 유닛" : (fieldPad ? "이전" : ""))
         let aRole = overlay == .minimap ? "이동" : ((overlay == .none && (story || event)) ? "계속" : "확인")
         let bRole = overlay == .expDist ? "배분 확정" : (overlay != .none ? "뒤로" : "취소")
-        let xRole = unitSheet ? "닫기" : (fieldPad ? "유닛" : "")
+        let xRole = unitSheet ? (sheetFromShop ? "상점" : "닫기") : ((fieldPad || overlay == .shop) ? "유닛" : "")
         let yRole: String
         switch overlay {
         case .minimap: yRole = "닫기"

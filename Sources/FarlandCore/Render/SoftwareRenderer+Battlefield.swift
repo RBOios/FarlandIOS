@@ -75,7 +75,8 @@ extension SoftwareRenderer {
         var list: [Unit] = []
         for case let u? in engine.units
         where u.isActive() && u.visible
-            && (u.isAlive() || u.dyingUntilMs > nowMs || u.team == 7 || u.customApdName != nil || SoftwareRenderer.isKnockedOutAlly(u)) {
+            && (u.isAlive() || u.dyingUntilMs > nowMs || u.team == 7 || u.customApdName != nil || SoftwareRenderer.isKnockedOutAlly(u)
+                || SoftwareRenderer.isEventPosedFallen(engine, u)) {
             list.append(u)
         }
         list.sort { unitDepthDiag(engine, $0) * 100 + $0.slotIndex < unitDepthDiag(engine, $1) * 100 + $1.slotIndex }
@@ -234,6 +235,11 @@ extension SoftwareRenderer {
         u.team == 0 && u.status == 1 && u.unitId >= 1 && u.unitId <= 9
     }
 
+    /// Android v1.0.28: FT1 EVENT08 'complete' poses a knocked-out T.T.; keep fallen script-directed units drawn outside battle.
+    static func isEventPosedFallen(_ engine: GameEngine, _ u: Unit) -> Bool {
+        u.eventPosed && u.status == Unit.STATUS_DEAD && !engine.isInBattleState()
+    }
+
     private func unitDepthDiag(_ engine: GameEngine, _ u: Unit) -> Int {
         if let p = engine.getPlayerMovePreview(u) { return p.x + p.y }
         if u.isWalking { return max(u.mapX + u.mapY, u.walkFromX + u.walkFromY) }
@@ -343,6 +349,13 @@ extension SoftwareRenderer {
         if unit.spriteAlpha < 0.99 && baseAlpha == 255 {
             alpha = max(0, min(255, Int(Float(baseAlpha) * unit.spriteAlpha)))
             if alpha <= 3 { return }
+        }
+
+        if SoftwareRenderer.isEventPosedFallen(engine, unit) && !unit.hasScriptedAnimation()
+            && unit.activeAnimName != "DOWN_DAMAGE" {
+            unit.activeAnimName = "DOWN_DAMAGE"
+            unit.animLoop = false
+            unit.animStartMs = now - 60000
         }
 
         let knocked = SoftwareRenderer.isKnockedOutAlly(unit)

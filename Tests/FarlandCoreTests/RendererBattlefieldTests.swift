@@ -34,6 +34,29 @@ final class RendererBattlefieldTests: XCTestCase {
         XCTAssertFalse(SoftwareRenderer.isKnockedOutAlly(u))
     }
 
+    func testEventPosedFallenPredicate() {
+        // Android v1.0.28: FT1 chapter 8 T.T. is knocked out but script-posed, so it stays drawn outside battle.
+        let e = make()
+        let u = FarlandCore.Unit()
+        u.team = 2; u.unitId = 9; u.status = FarlandCore.Unit.STATUS_DEAD
+        e.state = .event
+        XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u), "not posed by a script yet")
+        u.startScriptedAnimation("DOWN_DAMAGE", false, 1000, false, false)
+        XCTAssertTrue(u.eventPosed)
+        XCTAssertTrue(SoftwareRenderer.isEventPosedFallen(e, u))
+        for battle in [GameEngine.MasterState.battlePlayer, .battleAnim, .battleEnemy] {
+            e.state = battle
+            XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u), "battle corpses still vanish")
+        }
+        e.state = .event
+        u.status = 0
+        XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u))
+        u.status = FarlandCore.Unit.STATUS_DEAD
+        e.startUnitDeathFade(u, 2000, false)                     // a fresh battle death clears the latch
+        XCTAssertFalse(u.eventPosed)
+        XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u))
+    }
+
     func testFullyFadedFrameIsBlackAfterNoMapRender() {
         let e = make()
         e.fadeAlpha = 1

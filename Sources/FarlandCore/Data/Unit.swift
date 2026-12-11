@@ -39,6 +39,8 @@ public final class Unit {
     private var scriptedAnimName: String? = nil
     private var scriptedAnimStartMs: Int64 = 0
     public var scriptedScreenPosition: [Int]? = nil
+    /// Android v1.0.28: set once an event script poses this unit; a fallen unit the script is still directing stays on screen.
+    public var eventPosed = false
     public var sfxClockClip: ApdSprite.Animation? = nil   // transient in Java (Object); only compared by identity
     public var slotIndex = 0
     public var status = 0
@@ -85,6 +87,7 @@ public final class Unit {
     public init() {}
 
     public func startScriptedAnimation(_ name: String, _ loop: Bool, _ startMs: Int64, _ flipped: Bool, _ displacement: Bool) {
+        eventPosed = true
         scriptedAnimName = name
         activeAnimName = name
         scriptedAnimStartMs = startMs

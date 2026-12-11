@@ -103,7 +103,8 @@ extension CustomUi {
         let mh = min(Float(screenH) - dp(24), dp(680))
         let mx = (Float(screenW) - mw) / 2
         let my = (Float(screenH) - mh) / 2
-        drawModalFrame(c, mx, my, mw, mh, "유니트 일람 · 스테이터스 / 장비 / 도구 / 마법")
+        drawModalFrame(c, mx, my, mw, mh, "유니트 일람 · 스테이터스 / 장비 / 도구 / 마법",
+                       closeAction: { [unowned self] in self.closeUnitSheet() })
 
         let listW = min(dp(330), mw * 0.29)
         drawSimpleBox(c, mx + dp(16), my + dp(74), listW, mh - dp(90), i32(0xDD0C1426), UiPal.rowBorder)

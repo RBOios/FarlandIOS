@@ -219,6 +219,77 @@ final class CustomUiMenuTests: XCTestCase {
         XCTAssertTrue(ui.isMenuConfirmation(.cancel))
     }
 
+    func testPreviewLevel() {
+        // Android v1.0.28 EXP distribution readout.
+        XCTAssertEqual(CustomUi.previewLevel(16, 1518, 120), 17)
+        XCTAssertEqual(CustomUi.previewLevel(16, 1518, 0), 16)
+        XCTAssertEqual(CustomUi.previewLevel(1, 0, 99), 1)
+        XCTAssertEqual(CustomUi.previewLevel(1, 0, 100), 2)
+        XCTAssertEqual(CustomUi.previewLevel(1, 0, 350), 4)
+        XCTAssertEqual(CustomUi.previewLevel(98, 9700, 100000), 99)
+        XCTAssertEqual(CustomUi.previewLevel(16, 1518, -50), 16)
+    }
+
+    func testShopUnitListOpensPartyEquipSheetAndReturns() {
+        // Android v1.0.29: X in the shop opens the party sheet on the equip tab; B/X returns to the shop.
+        let (e, ui) = make()
+        e.units[0] = hero(0, id: 1)
+        let hidden = hero(1, id: 2); hidden.visible = false
+        e.units[1] = hidden
+        let obj = hero(2, id: 4); obj.team = 7
+        e.units[2] = obj
+        ui.openShop([1, 2, 3])
+        ui.shopSellTab = true
+        ui.shopSelectedRow = 2
+        ui.scrollOffset = 3
+        ui.shopQty = 5
+        ui.shopRecipientIdx = 1
+        XCTAssertTrue(ui.onActionDown(.unitList))
+        XCTAssertEqual(ui.overlay, .unitSheet)
+        XCTAssertTrue(ui.sheetFromShop)
+        XCTAssertEqual(ui.sheetTab, 1)
+        XCTAssertEqual(ui.sheetRow, 0)
+        XCTAssertEqual(ui.sheetUnits.count, 2)                   // party only, hidden member included
+        XCTAssertEqual(ui.sheetUnitIdx, 1)                       // shop recipient preselected
+        XCTAssertTrue(ui.onActionDown(.cancel))
+        XCTAssertEqual(ui.overlay, .shop)
+        XCTAssertFalse(ui.sheetFromShop)
+        XCTAssertEqual(ui.scrollOffset, 3)
+        XCTAssertEqual(ui.shopSelectedRow, 2)
+        XCTAssertTrue(ui.shopSellTab)
+        XCTAssertEqual(ui.shopQty, 1)
+        XCTAssertTrue(ui.onActionDown(.unitList))                // reopen, close with X this time
+        XCTAssertEqual(ui.overlay, .unitSheet)
+        XCTAssertTrue(ui.onActionDown(.unitList))
+        XCTAssertEqual(ui.overlay, .shop)
+        ui.openUnitSheet()                                       // non-shop entry still closes fully
+        XCTAssertFalse(ui.sheetFromShop)
+        XCTAssertTrue(ui.onActionDown(.cancel))
+        XCTAssertEqual(ui.overlay, .none)
+    }
+
+    func testUnequippedGearAppearsInShopSellList() {
+        let (e, ui) = make()
+        let u = hero(0)
+        u.equipWeapon = 9
+        e.units[0] = u
+        e.gold = 0
+        ui.openShop([1])
+        ui.shopSellTab = true
+        XCTAssertFalse(ui.getShopSellEntries().contains(1000))   // equipped gear is not for sale
+        _ = ui.onActionDown(.unitList)
+        ui.activateSheetRow(u, 0)                                // unequip weapon
+        XCTAssertEqual(u.equipWeapon, 0)
+        XCTAssertEqual(u.bag[0], 9)
+        XCTAssertEqual(ui.sheetRow, 4)
+        _ = ui.onActionDown(.cancel)
+        XCTAssertEqual(ui.overlay, .shop)
+        XCTAssertTrue(ui.getShopSellEntries().contains(1000))    // now sellable
+        ui.sellShopItem(1000, item(9, price: 100))
+        XCTAssertEqual(u.bag[0], 0)
+        XCTAssertEqual(e.gold, 50)
+    }
+
     func testSettingsToggles() {
         let (e, ui) = make()
         ui.openSettings()

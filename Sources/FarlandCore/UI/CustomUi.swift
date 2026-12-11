@@ -108,6 +108,9 @@ public final class CustomUi: GameUi {
     var shopListLeft: Float = 0, shopListTop: Float = 0, shopListRight: Float = 0, shopListBottom: Float = 0
     var shopDragY: Float = 0
     var draggingShopList = false
+    /// Android v1.0.29: unit sheet opened from the shop returns to the shop (scroll restored) instead of closing.
+    var sheetFromShop = false
+    var shopScrollBeforeSheet = 0
 
     // FT2 exp distribution
     var expPoolTotal = 0
@@ -185,6 +188,7 @@ public final class CustomUi: GameUi {
     public func openUnitSheetFor(_ unit: Unit) { openUnitSheetFor(Optional(unit)) }
 
     public func openUnitSheetFor(_ target: Unit?) {
+        sheetFromShop = false
         sheetUnits.removeAll()
         // In town the scene maps of spot events hide the party, so the list is every player unit there, shown or not.
         let town = eng.state == .town
@@ -199,6 +203,29 @@ public final class CustomUi: GameUi {
         overlay = .unitSheet
         focusIdx = 0
         scrollOffset = 0
+    }
+
+    /// Android v1.0.29: from the shop, "유닛 · 장비" (or pad X) opens the party sheet on the equip tab;
+    /// unequipped gear lands in the bag and shows up in the shop's sell list on return.
+    func openUnitSheetFromShop() {
+        shopScrollBeforeSheet = scrollOffset
+        openUnitSheetFor(nil)
+        sheetUnits = getPartyHeroes()
+        sheetUnitIdx = max(0, min(sheetUnits.count - 1, shopRecipientIdx))
+        sheetTab = 1
+        sheetFromShop = true
+    }
+
+    func closeUnitSheet() {
+        if sheetFromShop {
+            sheetFromShop = false
+            overlay = .shop
+            focusIdx = 0
+            scrollOffset = shopScrollBeforeSheet
+            shopQty = 1
+            return
+        }
+        closeAllOverlays()
     }
 
     public func openMinimap() {
@@ -651,6 +678,8 @@ public final class CustomUi: GameUi {
                 || (overlay == .settings && a == .settings) || (overlay == .cheatMenu && a == .cheatMenu) {
                 if overlay == .shop {
                     requestCloseShop()
+                } else if overlay == .unitSheet {
+                    closeUnitSheet()
                 } else if overlay == .expDist {
                     commitExpDistribution()
                 } else if overlay == .yesNo, let cancel = choiceCancel {

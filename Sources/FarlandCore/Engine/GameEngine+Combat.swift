@@ -185,6 +185,7 @@ extension GameEngine {
     func startUnitDeathFade(_ unit: Unit?, _ nowMs: Int64, _ skipAnim: Bool) {
         guard let unit = unit else { return }
         let speed = max(1, getEffectiveSpeed())
+        unit.eventPosed = false
         unit.activeAnimName = "DAMAGE"
         unit.animLoop = false
         unit.animStartMs = nowMs
