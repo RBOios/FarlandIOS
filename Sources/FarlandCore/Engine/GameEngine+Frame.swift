@@ -265,7 +265,12 @@ extension GameEngine {
             renderer.renderTitle(titleBmp, fade: fadeAlpha)
         } else if state == .town {
             let tod = max(0, min(2, townTimeOfDay))
-            renderer.renderTown(townBaseBmps[tod], townOverlayBmps[tod], isTownSpotAvailable(townHoverSpot) ? townHoverSpot : -1, fade: fadeAlpha)
+            var shown = 0
+            if config.townShowPlaces {
+                for i in 0..<GameData.FT2_TOWN_SPOTS.count where isTownSpotAvailable(i) { shown |= 1 << i }
+            }
+            renderer.renderTown(townBaseBmps[tod], townOverlayBmps[tod], isTownSpotAvailable(townHoverSpot) ? townHoverSpot : -1,
+                                shownSpots: shown, fade: fadeAlpha)
         } else if state == .event && !eventVm.activeCgLayers.isEmpty {
             renderer.renderCgLayers(eventVm.activeCgLayers, palR, palG, palB, whiteFlash, fadeAlpha)
         } else if state == .event && (eventVm.activeCgBg != nil || eventVm.activeCg != nil) {

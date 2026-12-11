@@ -172,6 +172,10 @@ struct LauncherView: View {
                 tab("원본 디버그: " + (s.debugMode ? "ON" : "OFF"), s.debugMode) { host.mutate { $0.debugMode.toggle() } }
                 tab("공통 설정 ⚙", true) { showSettings = true }
             }
+            Spacer().frame(height: 7)
+            HStack(spacing: 6) {
+                tab("적 상세정보 도트 확대: " + (s.unitSpriteZoom ? "ON" : "OFF(원본)"), s.unitSpriteZoom) { host.mutate { $0.unitSpriteZoom.toggle() } }
+            }
             footer.padding(.top, 14)
         }
     }

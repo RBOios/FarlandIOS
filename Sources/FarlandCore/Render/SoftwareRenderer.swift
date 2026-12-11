@@ -55,16 +55,17 @@ public final class SoftwareRenderer {
         applyFadeOverlay(fade)
     }
 
-    public func renderTown(_ bmp: BmpImage?, _ labels: [BmpImage?]?, _ townIndex: Int, fade: Float) {
+    public func renderTown(_ bmp: BmpImage?, _ labels: [BmpImage?]?, _ townIndex: Int, shownSpots: Int = 0, fade: Float) {
         clear(argb(-16052197))
         if let b = bmp {
             b.blit(&fb, dstW: 640, dstH: 480, dx: 0, dy: 0, sx: 0, sy: 0, w: b.width, h: b.height,
                    keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255)
         }
         let table = SoftwareRenderer.townLabels
-        if townIndex >= 0 && townIndex < table.count {
-            let l = table[townIndex]
-            if let img = labels?.first ?? nil {
+        // The original label sheet holds every place: draw the hovered bubble and, with the place display on, every reachable one.
+        if let img = labels?.first ?? nil {
+            for i in 0..<table.count where i == townIndex || (shownSpots & (1 << i)) != 0 {
+                let l = table[i]
                 img.blit(&fb, dstW: 640, dstH: 480, dx: l[0], dy: l[1], sx: l[0], sy: l[1], w: l[2], h: 32,
                          keyIndex: -1, flipH: false, useTopLeft: true, alpha: 255)
             }

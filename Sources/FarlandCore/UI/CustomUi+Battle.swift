@@ -136,13 +136,21 @@ extension CustomUi {
         c.drawText(text, dp(31), dp(41), sp(21), argb(UiPal.goldBright), true, 0)
 
         let by = isPortrait ? dp(64) : dp(10)
-        let menuX = (Float(screenW) - dp(10)) - dp(104)
-        drawPillButton(c, menuX, by, dp(98), dp(46), "메뉴", false, { [unowned self] in self.openSystemMenu() })
-        let cheatX = menuX - dp(100)
-        drawPillButton(c, cheatX, by, dp(94), dp(46), "치트", false, { [unowned self] in self.toggleCheatMenu() })
-        let partyX = cheatX - dp(126)
-        drawPillButton(c, partyX, by, dp(120), dp(46), "파티정보", false, { [unowned self] in self.openUnitSheet() })
-        drawPillButton(c, partyX - dp(132), by, dp(126), dp(46), "장소 목록", true, { [unowned self] in self.openTownMenu() })
+        // Portrait: five buttons share the width so none runs off the left edge.
+        let fit = min(1, (Float(screenW) - dp(20)) / dp(98 + 94 + 120 + 126 + 126 + 30))
+        let bh = dp(46)
+        let f = fit < 1
+        var rx = Float(screenW) - dp(10)
+        rx -= dp(104) * fit; drawPillButton(c, rx, by, dp(98) * fit, bh, "메뉴", false, { [unowned self] in self.openSystemMenu() }, f)
+        rx -= dp(100) * fit; drawPillButton(c, rx, by, dp(94) * fit, bh, "치트", false, { [unowned self] in self.toggleCheatMenu() }, f)
+        rx -= dp(126) * fit; drawPillButton(c, rx, by, dp(120) * fit, bh, "파티정보", false, { [unowned self] in self.openUnitSheet() }, f)
+        rx -= dp(132) * fit; drawPillButton(c, rx, by, dp(126) * fit, bh, "장소 목록", true, { [unowned self] in self.openTownMenu() }, f)
+        // FT2.EXE town menu "갈 수 있는 장소 표시".
+        rx -= dp(132) * fit
+        drawPillButton(c, rx, by, dp(126) * fit, bh, "장소 표시", eng.config.townShowPlaces, { [unowned self] in
+            self.eng.config.townShowPlaces.toggle()
+            self.eng.config.save(self.eng.platform)
+        }, f)
 
         if eng.isTownSpotAvailable(eng.townHoverSpot) && eng.townOverlayBmps[timeIdx][0] == nil {
             let name = GameData.FT2_TOWN_SPOTS[eng.townHoverSpot].koreanName

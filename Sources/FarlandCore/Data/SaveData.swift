@@ -14,6 +14,9 @@ public final class SaveData {
 
     public var hasCheckpoint = false
     public var townCheckpoint = false
+    /// FT2 header +0x26 (the battle turn, FT2.EXE 0x44aa4c) is -1 outside battle: 0x421d88 reads it and 0x421dde then resumes
+    /// through EVENT00 "Restart" (town) instead of the stage's battle "Restart".
+    public var ft2TownSave = false
     public var stageId = 1
     public var mapId = -1
     public var turn = 1
@@ -147,7 +150,8 @@ public final class SaveData {
         if ft2 {
             let bytes = TextCodec.encode(episodeComment, as: TextCodec.cp949)
             for k in 0..<min(30, bytes.count) { b[6 + k] = bytes[k] }
-            SaveData.put16(&b, 38, max(0, turn - 1))
+            // A town save stores -1 (FT2.EXE 0x403050 sets 0x44aa4c to -1 when the battle ends).
+            SaveData.put16(&b, 38, townCheckpoint ? 0xFFFF : max(0, turn - 1))
             for i in 0..<25 { SaveData.put16(&b, i * 2 + 40, flags[i]) }
         } else {
             SaveData.put16(&b, 6, max(0, turn - 1))
@@ -278,6 +282,9 @@ public final class SaveData {
         if legacy {
             sd.mapId = turnRaw
             sd.turn = max(1, bgm)
+        } else if ft2 && turnRaw == 0xFFFF {
+            sd.ft2TownSave = true
+            sd.turn = 1
         } else {
             sd.turn = turnRaw + 1
         }

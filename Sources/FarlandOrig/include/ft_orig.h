@@ -71,6 +71,8 @@ void ft_orig_pan_camera(int dx, int dy);
 void ft_orig_tactical_info(int32_t* out16);
 int  ft_orig_save_state(const char* path);
 int  ft_orig_load_state(const char* path);
+/// Port option: draw face-less units in the unit detail picture from their own sprite pixels (call before ft_orig_load_game).
+void ft_orig_set_unit_sprite_zoom(int on);
 void ft_orig_set_cheats(int god, int one_hit_kill, int infinite_actions, int exp_5x);
 void ft_orig_cheat_action(int action);
 // Returns 1 and fills msg when the guest CPU faulted.

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "pe_loader.h"
 #include "vfs.h"
 #include "x86_cpu.h"
@@ -12,6 +13,8 @@
 #include <vector>
 
 namespace ftorig {
+// Port option: draw face-less units in the unit detail picture from their own sprite pixels (ddraw_hle.cpp).
+extern std::atomic<bool> g_unit_sprite_zoom;
 
 static constexpr int SCREEN_W = 640;
 static constexpr int SCREEN_H = 480;

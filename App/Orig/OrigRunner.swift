@@ -160,6 +160,7 @@ final class OrigRunner: ObservableObject {
         var err = [CChar](repeating: 0, count: 512)
         let ft2: Int32 = version == .ft2 ? 1 : 0
         let hardOrNew: Int32 = (version == .ft2 ? settings.newDataFt2 : settings.hardModeFt1) ? 1 : 0
+        ft_orig_set_unit_sprite_zoom(settings.unitSpriteZoom ? 1 : 0)
         let ok = ft_orig_load_game(root.path, fm.path, ft2, settings.voiceMode ? 1 : 0, hardOrNew,
                                    settings.debugMode ? 1 : 0, &err, Int32(err.count))
         if ok == 0 {

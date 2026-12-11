@@ -186,8 +186,11 @@ public final class CustomUi: GameUi {
 
     public func openUnitSheetFor(_ target: Unit?) {
         sheetUnits.removeAll()
+        // In town the scene maps of spot events hide the party, so the list is every player unit there, shown or not.
+        let town = eng.state == .town
         for u in eng.units {
-            if let u = u, u.isActive(), u.visible, u.team != 7, u.raceId != 0x44, u.raceId != 69 { sheetUnits.append(u) }
+            guard let u = u, u.isActive(), u.team != 7, u.raceId != 0x44, u.raceId != 69 else { continue }
+            if town ? u.team == 0 : u.visible { sheetUnits.append(u) }
         }
         sheetUnitIdx = 0
         if let t = target, let idx = sheetUnits.firstIndex(where: { $0 === t }) { sheetUnitIdx = idx }

@@ -35,6 +35,7 @@ public struct LauncherSettings: Equatable {
     public var hardModeFt1 = false
     public var newDataFt2 = false
     public var debugMode = false               // original binary only
+    public var unitSpriteZoom = true           // original binary only: face-less units in the detail picture as crisp 2x sprites (port convenience)
     /// Android v1.0.11: 0 auto-rotate, 1 landscape lock, 2 portrait lock.
     public var screenOrientation = 0
     /// Android v1.0.13: false = every bold text request is drawn regular (default), true = bold honoured.
@@ -180,6 +181,7 @@ public struct LauncherSettings: Equatable {
         s.mouseSensitivity = float(p, o + "mouseSensitivity") ?? 1.0
         s.bgmVolumePct = int(p, o + "bgmVolumePct") ?? 80
         s.debugMode = bool(p, o + "debugMode", false)
+        s.unitSpriteZoom = bool(p, o + "unitSpriteZoom", true)
         s.screenOrientation = max(0, min(2, int(p, "screenOrientation") ?? 0))
         s.fontBold = bool(p, "fontBold", false)
         FontPrefs.bold = s.fontBold
@@ -199,6 +201,7 @@ public struct LauncherSettings: Equatable {
         p.setPreference(o + "mouseSensitivity", "\(mouseSensitivity)")
         p.setPreference(o + "bgmVolumePct", String(bgmVolumePct))
         p.setPreference(o + "debugMode", String(debugMode))
+        p.setPreference(o + "unitSpriteZoom", String(unitSpriteZoom))
         p.setPreference("screenOrientation", String(screenOrientation))
         p.setPreference("fontBold", String(fontBold))
         FontPrefs.bold = fontBold

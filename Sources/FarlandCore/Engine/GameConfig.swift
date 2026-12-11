@@ -34,6 +34,8 @@ public final class GameConfig {
     public var ft2CalmRunPace = false
     /// Port convenience: ask before every save and load (FT.EXE/FT2.EXE ask only when overwriting a used slot).
     public var confirmSaveLoad = true
+    /// FT2.EXE town menu "갈 수 있는 장소 표시": show the sign of every reachable place (town HUD button).
+    public var townShowPlaces = true
     /// Port addition (0.8.1): after MOVING next to an enemy the game goes straight to choosing the attack target (like the original
     /// game) instead of showing the action menu first. Cancel still opens the menu.
     public var autoAttackAfterMove = true
@@ -82,6 +84,7 @@ public final class GameConfig {
         autoAttackAfterMove = GameConfig.parseBool(p.getPreference("autoAttackAfterMove", "true"))
         ft2CalmRunPace = GameConfig.parseBool(p.getPreference("ft2CalmRunPace", "false"))
         confirmSaveLoad = GameConfig.parseBool(p.getPreference("confirmSaveLoad", "true"))
+        townShowPlaces = GameConfig.parseBool(p.getPreference("townShowPlaces", "true"))
         hudMapButton = GameConfig.parseBool(p.getPreference("hudMapButton", "true"))
         hudSaveButton = GameConfig.parseBool(p.getPreference("hudSaveButton", "true"))
         hudCheatButton = GameConfig.parseBool(p.getPreference("hudCheatButton", "true"))
@@ -120,6 +123,7 @@ public final class GameConfig {
         p.setPreference("autoAttackAfterMove", String(autoAttackAfterMove))
         p.setPreference("ft2CalmRunPace", String(ft2CalmRunPace))
         p.setPreference("confirmSaveLoad", String(confirmSaveLoad))
+        p.setPreference("townShowPlaces", String(townShowPlaces))
         p.setPreference("hudMapButton", String(hudMapButton))
         p.setPreference("hudSaveButton", String(hudSaveButton))
         p.setPreference("hudCheatButton", String(hudCheatButton))

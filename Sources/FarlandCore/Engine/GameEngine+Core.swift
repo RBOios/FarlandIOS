@@ -685,7 +685,10 @@ extension GameEngine {
             bgm = restart[1]
         }
         if bgm < 0 { stopBgm() } else { playBgm(bgm) }
-        if sd.hasCheckpoint && sd.townCheckpoint {
+        // Original FT2 town save (+0x26 = -1): FT2.EXE resumes through EVENT00 "Restart" -> town, not a battle on the stage map.
+        let ft2Town = isFt2() && !sd.hasCheckpoint && sd.ft2TownSave
+        if ft2Town { currentMap = nil; currentTurn = 1 }
+        if (sd.hasCheckpoint && sd.townCheckpoint) || ft2Town {
             enterTownMode()
         } else if loadedMap == nil && isFt2() && (currentStage == 0 || (!hasLivingEnemies() && mapId < 0)) {
             enterTownMode()

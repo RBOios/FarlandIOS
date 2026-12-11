@@ -1,3 +1,5 @@
+#include <atomic>
+#include <algorithm>
 #include "win32_env.h"
 #include <algorithm>
 #include <cmath>
@@ -983,6 +985,8 @@ void Win32Env::handle_gdi_textout(uint32_t hdc, int x, int y, const uint8_t* str
     if (surf.is_primary) composite_primary_to_rgba();
 }
 
+std::atomic<bool> g_unit_sprite_zoom{true};
+
 void Win32Env::handle_gdi_stretchblt(uint32_t dst_hdc, int dx, int dy, int dw, int dh,
                                      uint32_t src_hdc, int sx, int sy, int sw, int sh) {
     auto dcit = gdi_dcs.find(dst_hdc);
@@ -1004,6 +1008,50 @@ void Win32Env::handle_gdi_stretchblt(uint32_t dst_hdc, int dx, int dy, int dw, i
         std::vector<uint32_t>& img = *dcit->second.capture_img;
         int cw = dcit->second.cap_w, ch = dcit->second.cap_h;
         const uint8_t* sbase = cpu.mem + src.pixels_va;
+        if (g_unit_sprite_zoom.load() && sw >= dw * 2 && sh >= dh * 2 && cw > 0 && ch > 0) {
+            // Port display option (유니트 상세 정보): FT2 shrinks its whole 640x480 work surface into the 70x100 picture,
+            // so a unit without a face (enemies, monsters) becomes a smudge of a few pixels. When the source holds only
+            // a small sprite on a plain background, copy that sprite's own pixels, scaled by a whole number, instead.
+            int cnt[256] = {0};
+            for (int row = 0; row < sh; ++row) {
+                int ry = sy + row;
+                if (ry < 0 || ry >= src.height) continue;
+                for (int col = 0; col < sw; ++col) {
+                    int rx = sx + col;
+                    if (rx >= 0 && rx < src.width) ++cnt[sbase[ry * src.pitch + rx]];
+                }
+            }
+            int bg = 0;
+            for (int i = 1; i < 256; ++i) if (cnt[i] > cnt[bg]) bg = i;
+            int x0 = sw, y0 = sh, x1 = -1, y1 = -1;
+            for (int row = 0; row < sh; ++row) {
+                int ry = sy + row;
+                if (ry < 0 || ry >= src.height) continue;
+                for (int col = 0; col < sw; ++col) {
+                    int rx = sx + col;
+                    if (rx < 0 || rx >= src.width || sbase[ry * src.pitch + rx] == bg) continue;
+                    x0 = std::min(x0, col); x1 = std::max(x1, col);
+                    y0 = std::min(y0, row); y1 = std::max(y1, row);
+                }
+            }
+            int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+            if (x1 >= 0 && cnt[bg] * 10 >= sw * sh * 6 && bw <= cw && bh <= ch) {
+                int k = std::max(1, std::min(cw / bw, ch / bh));
+                uint32_t bgc = 0xFF000000u | (pal->entries[bg] & 0x00FFFFFFu);
+                std::fill(img.begin(), img.end(), bgc);
+                int ox = (cw - bw * k) / 2, oy = (ch - bh * k) / 2;
+                for (int y = 0; y < bh * k; ++y) {
+                    int ry = sy + y0 + y / k;
+                    for (int x = 0; x < bw * k; ++x) {
+                        int rx = sx + x0 + x / k;
+                        uint8_t v = sbase[ry * src.pitch + rx];
+                        if (v == bg) continue;
+                        img[size_t(oy + y) * cw + size_t(ox + x)] = 0xFF000000u | (pal->entries[v] & 0x00FFFFFFu);
+                    }
+                }
+                return;
+            }
+        }
         for (int row = 0; row < dh; ++row) {
             int ty = dy + row, ry = sy + (row * sh) / dh;
             if (ty < 0 || ty >= ch || ry < 0 || ry >= src.height) continue;

@@ -525,6 +525,10 @@ int ft_orig_load_state(const char* path) {
     return ok ? 1 : 0;
 }
 
+void ft_orig_set_unit_sprite_zoom(int on) {
+    g_unit_sprite_zoom.store(on != 0);
+}
+
 void ft_orig_set_cheats(int god, int one_hit_kill, int infinite_actions, int exp_5x) {
     std::lock_guard<std::mutex> lk(g_input_mutex);
     g_pending_inputs.push_back(PendingInput{5, god ? 1 : 0, one_hit_kill ? 1 : 0, infinite_actions ? 1 : 0, exp_5x ? 1 : 0});
