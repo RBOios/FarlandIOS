@@ -79,6 +79,7 @@ extension SoftwareRenderer {
                 || SoftwareRenderer.isEventPosedFallen(engine, u)) {
             list.append(u)
         }
+        depthNowMs = nowMs
         list.sort { unitDepthDiag(engine, $0) * 100 + $0.slotIndex < unitDepthDiag(engine, $1) * 100 + $1.slotIndex }
 
         var next = 0
@@ -240,7 +241,22 @@ extension SoftwareRenderer {
         u.eventPosed && u.status == Unit.STATUS_DEAD && !engine.isInBattleState()
     }
 
+    /// Depth diagonal for painter ordering. A scripted clip with displacement (FT1 "shadowN"/"damageN" of T.T.'s
+    /// CHAR_16G clones) can carry a sprite 64 px forward of its tile; ordering it by the tile let the nearer tiles
+    /// paint over its body, leaving a floating head (Android v1.0.30, FT1 06 complete). Forward moves deepen the order.
     private func unitDepthDiag(_ engine: GameEngine, _ u: Unit) -> Int {
+        var base = unitTileDepthDiag(engine, u)
+        if u.scriptedAnimDisplacement && u.hasScriptedAnimation() {
+            if let anim = engine.getSpriteForUnit(u)?.findAnim(u.activeAnimName, u.dir) {
+                let elapsed = (depthNowMs - u.animStartMs) * Int64(max(1, engine.getEffectiveSpeed()))
+                let dy = ApdSprite.moveYAt(anim, elapsed, u.animLoop)
+                if dy > 0 { base += dy / 16 }
+            }
+        }
+        return base
+    }
+
+    private func unitTileDepthDiag(_ engine: GameEngine, _ u: Unit) -> Int {
         if let p = engine.getPlayerMovePreview(u) { return p.x + p.y }
         if u.isWalking { return max(u.mapX + u.mapY, u.walkFromX + u.walkFromY) }
         return u.mapX + u.mapY

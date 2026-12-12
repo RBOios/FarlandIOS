@@ -20,6 +20,8 @@ public final class SoftwareRenderer {
     var mapWaterMs = 0
     /// Dash presentation of the current frame (Java field `dash`, set at the top of renderBattlefield).
     var dash: GameEngine.DashPresentation? = nil
+    /// Frame time for depth ordering of displacement script clips (Android v1.0.30 `depthNowMs`).
+    var depthNowMs: Int64 = 0
     /// Per-tile highlight bits for the current frame: 1 move, 2 action, 4 AoE preview, 8 cursor (Java `highlightMask`).
     var highlightMask = [UInt8]()
     public var worldLeft: Float = 0

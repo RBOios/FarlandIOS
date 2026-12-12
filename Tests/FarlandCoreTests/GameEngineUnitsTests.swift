@@ -119,6 +119,22 @@ final class GameEngineUnitsTests: XCTestCase {
         XCTAssertEqual(a.activeAnimName, "SET")
     }
 
+    func testRefreshSkipsEventProps() {
+        // Android v1.0.30: op 0x23 refresh must not turn Karin's BURST.APD prop into a looping SET.
+        let e = make()
+        let burst = unit(e, slot: 20, id: 4000, team: 7, x: 11, y: 24)
+        burst.customApdName = "burst"
+        burst.startScriptedAnimation("f.effect", false, 1000, false, true)
+        burst.visible = true
+        let hero = unit(e, slot: 0, id: 1)
+        hero.activeAnimName = "WALK"
+        e.refreshAllUnitsForTurn()
+        XCTAssertEqual(burst.activeAnimName, "f.effect")
+        XCTAssertFalse(burst.animLoop)
+        XCTAssertEqual(hero.activeAnimName, "SET")              // ordinary units still refresh
+        XCTAssertTrue(hero.animLoop)
+    }
+
     func testLivingChecksAndFocus() {
         let e = make()
         XCTAssertFalse(e.hasLivingAllies())

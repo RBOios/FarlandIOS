@@ -57,6 +57,22 @@ final class RendererBattlefieldTests: XCTestCase {
         XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u))
     }
 
+    func testMoveYAtInterpolatesDisplacement() {
+        // Android v1.0.30: T.T. clone depth follows the scripted clip's forward displacement.
+        let anim = ApdSprite.Animation(name: "SHADOW1", steps: [
+            ApdSprite.AnimStep(0, 100, 0, 0),
+            ApdSprite.AnimStep(1, 100, 0, 64),
+            ApdSprite.AnimStep(2, 100, 0, 64),
+        ], triggerSfxId: -1)
+        XCTAssertEqual(ApdSprite.moveYAt(nil, 50, false), 0)
+        XCTAssertEqual(ApdSprite.moveYAt(anim, 0, false), 0)
+        XCTAssertEqual(ApdSprite.moveYAt(anim, 50, false), 0)
+        XCTAssertEqual(ApdSprite.moveYAt(anim, 150, false), 32)
+        XCTAssertEqual(ApdSprite.moveYAt(anim, 200, false), 64)
+        XCTAssertEqual(ApdSprite.moveYAt(anim, 10000, false), 64)   // holds the last step
+        XCTAssertEqual(ApdSprite.moveYAt(anim, 450, true), 32)      // loops over totalDurationMs
+    }
+
     func testFullyFadedFrameIsBlackAfterNoMapRender() {
         let e = make()
         e.fadeAlpha = 1

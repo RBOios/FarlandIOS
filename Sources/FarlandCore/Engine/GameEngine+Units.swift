@@ -526,6 +526,9 @@ extension GameEngine {
 
     public func refreshAllUnitsForTurn() {
         for u in units {
+            // Android v1.0.30: event props (effect APDs like FT1 EVENT06's BURST.APD uid 4000, T.T.'s CHAR_16G
+            // shadows) take no turns. Resetting them to a looping SET replayed Karin's flame burst forever.
+            if let u = u, u.team == Unit.TEAM_OBJECT, u.customApdName != nil { continue }
             if let u = u, u.isActive(), u.isAlive() {
                 u.canMove = !u.isImmobileStatus()
                 u.canAct = !u.isImmobileStatus()

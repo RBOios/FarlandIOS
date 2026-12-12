@@ -531,4 +531,25 @@ public final class ApdSprite {
         drawFrame(&dst, dstW: dstW, dstH: dstH, x: x, y: y, frame: step.frameIndex,
                   offX: applyMove ? mx : 0, offY: applyMove ? my : 0, flip: flip, alpha: alpha, eventStep: eventStep)
     }
+
+    /// Interpolated displacement Y of `anim` at `elapsedMs`, matching drawAnimAtTime's step walk (Android v1.0.30).
+    public static func moveYAt(_ anim: Animation?, _ elapsedMs: Int64, _ loop: Bool) -> Int {
+        guard let anim = anim, !anim.steps.isEmpty else { return 0 }
+        var t = elapsedMs
+        if loop {
+            let m = Int64(max(1, anim.totalDurationMs))
+            t = ((t % m) + m) % m
+        }
+        var previousY = 0
+        var acc: Int64 = 0
+        for s in anim.steps {
+            let dur = Int64(max(16, s.durationMs))
+            if t < acc + dur {
+                return previousY + Int((Int64(s.moveY - previousY) * max(Int64(0), t - acc)) / dur)
+            }
+            acc += dur
+            previousY = s.moveY
+        }
+        return anim.steps[anim.steps.count - 1].moveY
+    }
 }
