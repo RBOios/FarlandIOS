@@ -102,7 +102,7 @@ extension GameEngine {
             unit.activeAnimName = "CAST1A"
             unit.animLoop = false
             unit.animStartMs = j
-            playWav(magic.wavName.isEmpty ? "magic" : magic.wavName, false)
+            playMagicCastWav(magic)
             if !SpellEffectSequence.usesBattleRandom(isFt2(), magic.id) {
                 startSpellEffect(magic, unit, decision.magicTargetX, decision.magicTargetY, j, skip ? 180 : GameEngine.effectNoLimit)
             }

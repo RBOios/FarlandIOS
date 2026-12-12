@@ -475,6 +475,13 @@ extension GameEngine {
 
     // MARK: - magic cast
 
+    /// Android v1.0.31: FT2 MAGIC.DAT +0x2e holds the cast sound number; 0 (라라바이, 오더 등) plays nothing.
+    /// The generic "magic" fallback is MAGIC01, Frame Burst's sound, so a slime's 라라바이 sounded like Frame Burst.
+    func playMagicCastWav(_ magic: GameData.MagicDef) {
+        if !magic.wavName.isEmpty { playWav(magic.wavName, false) }
+        else if !isFt2() { playWav("magic", false) }
+    }
+
     func executePlayerMagicCast(_ unit: Unit, _ magic: GameData.MagicDef, _ x: Int, _ y: Int) {
         actionInProgressUnit = unit
         clearHighlights()
@@ -484,7 +491,7 @@ extension GameEngine {
         unit.activeAnimName = "CAST1A"
         unit.animLoop = false
         unit.animStartMs = now
-        playWav(magic.wavName.isEmpty ? "magic" : magic.wavName, false)
+        playMagicCastWav(magic)
         let usesBattleRandom = SpellEffectSequence.usesBattleRandom(isFt2(), magic.id)
         let skip = config.skipAllyBattleAnim
         if !usesBattleRandom {

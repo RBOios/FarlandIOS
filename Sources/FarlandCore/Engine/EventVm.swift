@@ -680,7 +680,14 @@ public final class EventVm {
             let id = script.readVarInt(&pc)
             let x = script.readVarInt(&pc)
             let y = script.readVarInt(&pc)
+            let before = engine.isFt2() ? engine.findUnitById(id) : nil
             engine.spawnEventProp(id, lastEventApd, x, y)
+            // Android v1.0.31: FT2.EXE builds the unit with team 1 (cutscene), which a later subop deletes. The port
+            // reuses an existing uid instead; give it that team so it leaves with the others. EVENT03's lost child
+            // (STAGE051 team 7) otherwise stayed beside Al while the girls went to the spring.
+            if let before = before, before.slotIndex >= 10, before.team != Unit.TEAM_PLAYER {
+                before.team = Unit.TEAM_NPC_ALLY
+            }
             return false
         case 21:
             engine.removeUnitById(script.readVarInt(&pc))

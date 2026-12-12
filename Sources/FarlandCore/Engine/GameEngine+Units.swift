@@ -132,7 +132,15 @@ extension GameEngine {
                 if u.exp < minExp { u.exp = minExp }
                 u.canMove = true
                 u.canAct = true
-                u.visible = isFt2() || state != hiddenPlacementStatus()
+                // Android v1.0.31: FT2 uses status 9 (불가시) the same way as FT1 hidden placement: every such hero
+                // record sits at (0,0), e.g. Karin and Alice in STAGE026 while Al duels Sara. Forcing them visible
+                // left two off-map heroes selected and unacted, so the duel stalled on Karin.
+                let absent = state == hiddenPlacementStatus()
+                u.visible = !absent
+                if absent && isFt2() {
+                    u.canMove = false
+                    u.canAct = false
+                }
                 u.customApdName = nil
                 u.activeAnimName = "SET"
                 u.animLoop = true

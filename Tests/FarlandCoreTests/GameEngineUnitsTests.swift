@@ -185,6 +185,19 @@ final class GameEngineUnitsTests: XCTestCase {
         XCTAssertFalse(e.units[10]!.isActive())
     }
 
+    func testFt2Stage26HiddenHeroesStayOutOfDuel() throws {
+        // Android v1.0.31: STAGE026 Karin (status 9 at 0,0) must stay out of Al's duel,
+        // and FT2 라라바이 (magic 24) has no cast sound while magic 1 is magic01.
+        let e = try launch("FT2_ZIP", .ft2)
+        e.loadStageUnits(26)
+        let karin = try XCTUnwrap(e.findUnitById(1))
+        XCTAssertFalse(karin.visible)
+        XCTAssertFalse(karin.canMove)
+        XCTAssertFalse(karin.canAct)
+        XCTAssertEqual(e.getData().getMagic(24)?.wavName, "")
+        XCTAssertEqual(e.getData().getMagic(1)?.wavName, "magic01")
+    }
+
     func testFt1Stage1PlacesPartyAndEnemiesInsideTheMap() throws {
         let e = try launch("FT1_ZIP", .ft1)
         e.loadMap(1)

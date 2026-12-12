@@ -266,6 +266,21 @@ final class EventVmTests: XCTestCase {
         XCTAssertEqual(host.log.filter { $0.hasPrefix("spawn") }, ["spawn 5 char_x 1 2", "spawn 6 char_x 3 4"])
     }
 
+    func testFt2SpawnReusedUnitBecomesCutsceneTeam() throws {
+        // Android v1.0.31: EVENT03's lost child must leave with the cutscene units.
+        let host = try makeHost(ft2: true, events: [1: buildEvent([("begin", cat(
+            ins(20, vi(77), vi(3), vi(4)), ins(36)))])])
+        let child = FarlandCore.Unit()
+        child.slotIndex = 15; child.unitId = 77; child.team = 7
+        host.units[15] = child
+        let hero = FarlandCore.Unit()
+        hero.slotIndex = 0; hero.unitId = 1; hero.team = 0
+        host.units[0] = hero
+        let vm = run(host); vm.update(0)
+        XCTAssertEqual(child.team, FarlandCore.Unit.TEAM_NPC_ALLY)
+        XCTAssertEqual(hero.team, 0)
+    }
+
     func testDialogueThenClickWait() throws {
         let host = try makeHost(events: [1: buildEvent([("begin", cat(
             ins(4, vi(3), [0, 0]), ins(6, cs("[ab]Hello")), ins(24, vi(0)), ins(41, cs("a"), vi(1)), ins(36)))])])
