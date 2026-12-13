@@ -309,6 +309,13 @@ public final class GameEngine {
     public var waitDirAfterAction = false
     /// Facing step right after a plain move (original "방향을 지정하십시오"); the unit may still act afterwards.
     public var waitDirAfterMove = false
+    /// Android v1.0.31: true when MOVE_SELECT was entered from the action menu's "이동"
+    /// (tapping the unit's own tile then enters in-place facing; cancel returns to the menu).
+    /// Direct selection from IDLE leaves this false (own tile opens the menu, cancel deselects).
+    public var moveOpenedFromMenu = false
+    /// Android v1.0.31: WAIT_DIR entered for in-place facing (menu -> 이동 -> own tile, or the
+    /// [방향] quick button). Confirming consumes canMove only; canAct is kept for later in the turn.
+    public var waitDirInPlaceMove = false
     public var whiteFlash: Float = 0
     public var whiteFlashSpeed: Float = 3.0
     public var whiteFlashTarget: Float = 0

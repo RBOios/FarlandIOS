@@ -6,7 +6,8 @@
 //  * The `$SwitchMap` case numbers jadx prints (and mislabels as Unit.STATUS_* constants) are, from AnonymousClass1:
 //      1 IDLE, 2 MOVE_SELECT, 3 ATTACK_SELECT, 4 MAGIC_TARGET, 5 ITEM_TARGET, 6 MAGIC_PICK, 7 ITEM_PICK, 8 WAIT_DIR, 9 ACTION_MENU.
 //    So in `cancelBattleSub` the "undo planned move / deselect" branch (case 9) belongs to ACTION_MENU, and
-//    MOVE/ATTACK_SELECT, MAGIC_PICK, ITEM_PICK, WAIT_DIR all go back to the action menu.
+//    ATTACK_SELECT, MAGIC_PICK, ITEM_PICK, WAIT_DIR go back to the action menu. (Android v1.0.31 later
+//    split MOVE_SELECT cancel: menu-opened returns to the menu, directly-selected deselects.)
 //  * `beginMagicPick` compares the status with literal 6 = SILENCE (swapped with CONFUSE in v1.0.57).
 //  * `updateAoePreviewForCursor`'s `case Unit.STATUS_PETRIFY /* 5 */` is simply aoeType 5.
 //
@@ -81,7 +82,12 @@ extension GameEngine {
     public func updateForecastForCursor() {
         activeForecast = nil
         forecastTarget = nil
-        guard state == .battlePlayer, battleSub == .attackSelect, let unit = selectedUnit,
+        // Android v1.0.31: the forecast also shows in MOVE_SELECT while hovering an enemy that is
+        // already in weapon range from the current tile (the red direct-attack tiles).
+        guard state == .battlePlayer,
+              battleSub == .attackSelect || (battleSub == .moveSelect && (selectedUnit?.canAct ?? false)
+                                             && actionHighlightTiles != nil),
+              let unit = selectedUnit,
               let target = findUnitAt(cursorX, cursorY), target.isEnemy(),
               isTileInList(actionHighlightTiles, cursorX, cursorY), let gd = data else { return }
         forecastTarget = target
@@ -142,9 +148,15 @@ extension GameEngine {
             if let u = u, u.isPlayerControlled(), u.canMove || u.canAct, !u.isImmobileStatus() {
                 selectedUnit = u
                 discardPlannedMove()
-                battleSub = .actionMenu
-                ui?.openActionMenu(u)
                 playWav("click", false)
+                // Android v1.0.31 streamlined selection: a unit that can still move goes straight to
+                // MOVE_SELECT (blue move tiles + red directly-attackable enemies); only a unit whose
+                // move is spent opens the command menu. (beginMoveSelectInternal fails without game
+                // data, e.g. in unit tests — then fall back to the menu as before.)
+                if !u.canMove || !beginMoveSelectInternal(false) {
+                    battleSub = .actionMenu
+                    ui?.openActionMenu(u)
+                }
             } else if let u = u, u.team == 7 {
                 // chests / loot objects: show the gold amount or the item name
                 playWav("click", false)
@@ -163,7 +175,17 @@ extension GameEngine {
             }
 
         case .moveSelect:
-            guard let unit = selectedUnit, let moveMap = currentMoveMap, moveMap.canReach(cursorX, cursorY) else { return }
+            guard let unit = selectedUnit else { return }
+            // Android v1.0.31: tapping an enemy already within weapon range from the current tile
+            // attacks immediately (2-tap combat). Acting in place keeps canMove (keepsMoveAfterAction).
+            if unit.canAct, !hasPlannedPlayerMove(), let gd = data,
+               let directEnemy = findUnitAt(cursorX, cursorY), directEnemy.isEnemy(),
+               CombatEngine.isPhysicalTargetInRange(currentMap, gd, unit, unit.mapX, unit.mapY, directEnemy) {
+                playHaptic(.confirm)
+                startPlayerPhysicalAttack(unit, directEnemy, nil)
+                return
+            }
+            guard let moveMap = currentMoveMap, moveMap.canReach(cursorX, cursorY) else { return }
             playHaptic(.confirm)
             let path = moveMap.getPath(cursorX, cursorY)
             clearHighlights()
@@ -190,9 +212,14 @@ extension GameEngine {
                 plannedPlayerMove = PlayerMovePreview(path)
                 commitPlayerMove(nil) { [weak self] in self?.openSelectedActionMenu() }
             } else {
-                // v1.0.33: confirming the unit's own tile stays in place and picks the facing (ends the turn);
-                // cancel from the facing choice returns to the action menu.
-                waitSelectedUnit()
+                // Android v1.0.31 own-tile tap in MOVE_SELECT: from the menu's "이동" (or with the
+                // action already spent) it enters in-place facing, which consumes canMove only;
+                // from direct selection with the action still available it opens the command menu.
+                if moveOpenedFromMenu || !unit.canAct {
+                    beginInPlaceFacing()
+                } else {
+                    openSelectedActionMenu()
+                }
             }
             playWav("click", false)
 
@@ -214,8 +241,13 @@ extension GameEngine {
             }
 
         case .magicTarget:
-            guard let unit = selectedUnit, let magic = selectedMagic,
-                  isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+            guard let unit = selectedUnit, let magic = selectedMagic else { return }
+            // Android v1.0.31: a caster-centered ring (aoeType == 3) may be confirmed on the
+            // caster's own tile even though that tile is outside the ring highlights; the cast
+            // keeps the caster's facing (see executePlayerMagicCast / CombatEngine.executeMagic).
+            let selfCenterRing = magic.aoeType == 3 && magic.maxRange > 0
+                && cursorX == unit.mapX && cursorY == unit.mapY
+            guard selfCenterRing || isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
             playHaptic(.confirm)
             let x = cursorX, y = cursorY
             ui?.confirmMagicCast { [weak self] in
@@ -287,8 +319,10 @@ extension GameEngine {
         openSelectedActionMenu()
     }
 
-    /// Android v1.0.21: facing step right after a plain move. Confirm (or B) keeps the facing and opens the command menu;
-    /// the move itself stays undoable from that menu.
+    /// Android v1.0.21 facing step right after a plain move, with the v1.0.31 confirm/cancel split:
+    /// confirming commits the move with the chosen facing and returns to IDLE (canAct is kept, so the
+    /// unit can be re-selected later in the turn to attack / cast / use an item); B keeps the facing
+    /// and opens the command menu instead, where the move stays undoable.
     func beginPostMoveFacing() {
         guard let unit = selectedUnit else { return }
         cursorX = unit.mapX
@@ -296,14 +330,42 @@ extension GameEngine {
         clearHighlights()
         waitDirAfterAction = false
         waitDirAfterMove = true
+        waitDirInPlaceMove = false
         battleSub = .waitDir
     }
 
-    func finishPostMoveFacing() {
+    /// B in the post-move facing step: keep the facing, open the command menu (move still undoable).
+    func finishPostMoveFacingToMenu() {
         waitDirAfterMove = false
         plannedPlayerMove?.facingChosen = true
         clearHighlights()
         openSelectedActionMenu()
+    }
+
+    /// Confirm in the post-move facing step: commit the move with the chosen facing and return to
+    /// IDLE; the unit keeps canAct for later in the turn (Android v1.0.31 commitPostMoveFacingToIdle).
+    func commitPostMoveFacingToIdle() {
+        guard let actor = selectedUnit else { return }
+        let dir = actor.dir
+        waitDirAfterMove = false
+        if hasPlannedPlayerMove() {
+            commitPlayerMove(nil) { [weak self] in
+                guard let self = self else { return }
+                actor.dir = dir
+                self.selectedUnit = nil
+                self.clearHighlights()
+                self.state = .battlePlayer
+                self.battleSub = .idle
+                self.offerCompletedPlayerTurn()
+            }
+        } else {
+            if !cheats.infiniteActions { actor.canMove = false }
+            selectedUnit = nil
+            clearHighlights()
+            state = .battlePlayer
+            battleSub = .idle
+            offerCompletedPlayerTurn()
+        }
     }
 
     func openSelectedActionMenu() {
@@ -411,13 +473,69 @@ extension GameEngine {
     // MARK: - begin* (menu entries)
 
     public func beginMoveSelect() {
-        guard let unit = selectedUnit, unit.canMove, !hasPlannedPlayerMove(), let gd = data else { return }
+        _ = beginMoveSelectInternal(true)
+    }
+
+    /// Android v1.0.31: the action menu's "이동" entry (own-tile tap then means in-place facing).
+    public func beginMoveSelectFromMenu() {
+        _ = beginMoveSelectInternal(true)
+    }
+
+    /// Enters MOVE_SELECT; `fromMenu` distinguishes menu entry from direct IDLE selection
+    /// (own-tile tap and cancel behave differently, see selectTileAtCursor / cancelBattleSub).
+    /// Returns false when the move range cannot be computed (no game data), leaving state untouched.
+    @discardableResult
+    func beginMoveSelectInternal(_ fromMenu: Bool) -> Bool {
+        guard let unit = selectedUnit, unit.canMove, !hasPlannedPlayerMove(), let gd = data else { return false }
+        moveOpenedFromMenu = fromMenu
         let moveMap = Pathfinder.computeMoveRange(currentMap, gd, unit, units)
         currentMoveMap = moveMap
         moveHighlightTiles = moveMap.reachableTiles
-        actionHighlightTiles = nil
+        actionHighlightSupport = false
+        // Android v1.0.31: enemies already in weapon range from the current tile glow red next to
+        // the blue move tiles and can be tapped for an immediate physical attack.
+        if unit.canAct {
+            var enemiesInRange: [[Int]] = []
+            for slot in units {
+                if let target = slot, target.visible, target.isAlive(), target.isEnemy(),
+                   CombatEngine.isPhysicalTargetInRange(currentMap, gd, unit, unit.mapX, unit.mapY, target) {
+                    enemiesInRange.append([target.mapX, target.mapY])
+                }
+            }
+            actionHighlightTiles = enemiesInRange.isEmpty ? nil : enemiesInRange
+        } else {
+            actionHighlightTiles = nil
+        }
         aoePreviewTiles = nil
         battleSub = .moveSelect
+        updateForecastForCursor()
+        return true
+    }
+
+    /// Android v1.0.31 [메뉴] quick button: from MOVE_SELECT / ATTACK_SELECT back to the command menu.
+    public func openActionMenuFromSub() {
+        guard selectedUnit != nil else { return }
+        clearHighlights()
+        playWav("click", false)
+        openSelectedActionMenu()
+    }
+
+    /// Android v1.0.31: 4-direction facing selector in place (menu -> 이동 -> own tile, or the
+    /// [방향] quick button). Confirming consumes canMove only; canAct is kept.
+    public func beginInPlaceFacing() {
+        guard let unit = selectedUnit else { return }
+        if hasPlannedPlayerMove() {
+            beginPostMoveFacing()
+            return
+        }
+        centerCameraOnTile(unit.mapX, unit.mapY)
+        cursorX = unit.mapX
+        cursorY = unit.mapY
+        clearHighlights()
+        waitDirAfterAction = false
+        waitDirAfterMove = false
+        waitDirInPlaceMove = true
+        battleSub = .waitDir
     }
 
     public func beginAttackSelect() {
@@ -496,19 +614,33 @@ extension GameEngine {
                 }
             }
         } else if !magic.isSelfChargeSkill() && magic.aoeType != 4 {
+            // Android v1.0.31 cursor snap: first a preferred target (enemy, or ally for support),
+            // never the caster; both-sides spells (targetSide == 2: 오더 #31 등) then snap to any
+            // living unit in range — allies included — so they stay castable with no enemy near;
+            // finally any in-range tile, so the cursor never starts outside the highlights.
+            var snapped = false
             for t in actionHighlightTiles ?? [] {
-                guard let u = findUnitAt(t[0], t[1]) else { continue }
-                if !actionHighlightSupport {
-                    if u.isEnemy() {
-                        cursorX = t[0]
-                        cursorY = t[1]
-                        break
-                    }
-                } else if u.isPlayerControlled() {
+                guard let u = findUnitAt(t[0], t[1]), u !== unit else { continue }
+                if (actionHighlightSupport ? u.isPlayerControlled() : u.isEnemy()) {
                     cursorX = t[0]
                     cursorY = t[1]
+                    snapped = true
                     break
                 }
+            }
+            if !snapped && magic.targetSide == 2 {
+                for t in actionHighlightTiles ?? [] {
+                    guard let u = findUnitAt(t[0], t[1]), u !== unit, u.isAlive() else { continue }
+                    cursorX = t[0]
+                    cursorY = t[1]
+                    snapped = true
+                    break
+                }
+            }
+            if !snapped && !isTileInList(actionHighlightTiles, cursorX, cursorY),
+               let first = actionHighlightTiles?.first {
+                cursorX = first[0]
+                cursorY = first[1]
             }
         }
         updateAoePreviewForCursor()
@@ -563,6 +695,7 @@ extension GameEngine {
         clearHighlights()
         waitDirAfterAction = false
         waitDirAfterMove = false
+        waitDirInPlaceMove = false
         battleSub = .waitDir
     }
 
@@ -575,15 +708,40 @@ extension GameEngine {
             return
         }
         if battleSub == .waitDir && waitDirAfterMove {
+            // B after a plain move: keep the facing and open the command menu (마법·도구·공격).
             playWav("cancel", false)
-            finishPostMoveFacing()
+            finishPostMoveFacingToMenu()
+            return
+        }
+        if battleSub == .waitDir && waitDirInPlaceMove {
+            // B in in-place facing: back to where MOVE_SELECT was opened from, nothing consumed.
+            playWav("cancel", false)
+            waitDirInPlaceMove = false
+            if moveOpenedFromMenu {
+                clearHighlights()
+                battleSub = .actionMenu
+                if let unit = selectedUnit { ui?.openActionMenu(unit) }
+            } else {
+                beginMoveSelectInternal(false)
+            }
             return
         }
         playWav("cancel", false)
         switch battleSub {
         case .idle:
             ui?.openSystemMenu()
-        case .moveSelect, .attackSelect, .magicPick, .itemPick, .waitDir:
+        case .moveSelect:
+            // Android v1.0.31: cancel from a directly-selected unit deselects it; from the menu's
+            // "이동" it returns to the command menu.
+            clearHighlights()
+            if moveOpenedFromMenu {
+                battleSub = .actionMenu
+                if let unit = selectedUnit { ui?.openActionMenu(unit) }
+            } else {
+                selectedUnit = nil
+                battleSub = .idle
+            }
+        case .attackSelect, .magicPick, .itemPick, .waitDir:
             clearHighlights()
             if let plan = plannedPlayerMove {
                 cursorX = plan.x

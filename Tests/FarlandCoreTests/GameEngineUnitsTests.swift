@@ -135,6 +135,27 @@ final class GameEngineUnitsTests: XCTestCase {
         XCTAssertTrue(hero.animLoop)
     }
 
+    func testRefreshKeepsHiddenHeroOutOfTheTurn() {
+        // Android v1.0.31: FT2 STAGE026 Karin/Alice (status 9 불가시) stay hidden and unacted through a
+        // turn refresh / OP 0x23, so Al's duel with Sara does not stall on an off-map hero.
+        let e = make()
+        let karin = unit(e, slot: 0, id: 1)
+        karin.status = 9; karin.visible = false
+        karin.canMove = true; karin.canAct = true; karin.turnHeldByStatus = true
+        karin.activeAnimName = "WALK"; karin.dashSteps = 3
+        let al = unit(e, slot: 1, id: 2)
+        al.canMove = false; al.canAct = false
+        e.refreshAllUnitsForTurn()
+        XCTAssertFalse(karin.visible)
+        XCTAssertFalse(karin.canMove)
+        XCTAssertFalse(karin.canAct)
+        XCTAssertFalse(karin.turnHeldByStatus)
+        XCTAssertEqual(karin.activeAnimName, "WALK")             // skipped entirely, no SET reset
+        XCTAssertEqual(karin.dashSteps, 3)
+        XCTAssertTrue(al.canMove && al.canAct)                   // visible heroes refresh as before
+        XCTAssertEqual(e.countUnactedAllies(), 1)                // Al alone
+    }
+
     func testLivingChecksAndFocus() {
         let e = make()
         XCTAssertFalse(e.hasLivingAllies())
@@ -191,6 +212,10 @@ final class GameEngineUnitsTests: XCTestCase {
         let e = try launch("FT2_ZIP", .ft2)
         e.loadStageUnits(26)
         let karin = try XCTUnwrap(e.findUnitById(1))
+        XCTAssertFalse(karin.visible)
+        XCTAssertFalse(karin.canMove)
+        XCTAssertFalse(karin.canAct)
+        e.refreshAllUnitsForTurn()                               // OP 0x23 / next turn must not revive her
         XCTAssertFalse(karin.visible)
         XCTAssertFalse(karin.canMove)
         XCTAssertFalse(karin.canAct)

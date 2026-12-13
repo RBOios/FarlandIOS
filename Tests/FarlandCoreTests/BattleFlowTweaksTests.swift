@@ -71,8 +71,9 @@ final class BattleFlowTweaksTests: XCTestCase {
         XCTAssertFalse(e.isMapConfirmBlocked(e.currentNowMs()))
     }
 
-    func testOwnTileInMoveSelectPicksFacingAndEndsTurn() {
-        // v1.0.33: "이동" -> own tile -> facing choice -> turn ends (replaces the "대기" menu entry).
+    func testOwnTileInMoveSelectPicksFacingAndConsumesMoveOnly() {
+        // Android v1.0.31: menu "이동" -> own tile -> in-place facing; confirming consumes
+        // canMove only and keeps canAct (the unit can be re-selected later in the turn).
         let (e, _, _) = make()
         let h = hero(); h.mapX = 2; h.mapY = 2; h.canMove = true; h.canAct = true
         e.units[0] = h
@@ -85,16 +86,18 @@ final class BattleFlowTweaksTests: XCTestCase {
         moveMap.cost[2 * 6 + 2] = 0
         e.currentMoveMap = moveMap
         e.battleSub = .moveSelect
+        e.moveOpenedFromMenu = true
         e.cursorX = 2; e.cursorY = 2
         e.selectTileAtCursor()
         XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertTrue(e.waitDirInPlaceMove)
         XCTAssertFalse(e.waitDirAfterMove)
         XCTAssertFalse(e.waitDirAfterAction)
         e.selectWaitDirection(1)
         e.confirmWaitFacing()
         XCTAssertEqual(h.dir, 1)
         XCTAssertFalse(h.canMove)
-        XCTAssertFalse(h.canAct)
+        XCTAssertTrue(h.canAct)                                 // action kept, unlike the old 대기
         XCTAssertEqual(e.battleSub, .idle)
         XCTAssertNil(e.selectedUnit)
     }
@@ -131,5 +134,256 @@ final class BattleFlowTweaksTests: XCTestCase {
         h.canAct = true
         e.openActionMenuAfterMove()
         XCTAssertEqual(e.battleSub, .actionMenu)
+    }
+}
+
+/// Android v1.0.31 stage 3 (report items 9 / 12): monster sprite on the unit card, high-contrast
+/// move tiles, direct MOVE_SELECT entry, direct attack on in-range enemies, quick buttons, and
+/// facing that consumes canMove only.
+final class AndroidV1031Stage3Tests: XCTestCase {
+    final class Canvas: UiCanvas {
+        var width = 1280
+        var height = 720
+        var texts: [String] = []
+        var bitmaps: [(w: Int, h: Int)] = []
+        func drawBitmap(_ pixels: [UInt32], _ w: Int, _ h: Int, _ dx: Int, _ dy: Int, _ dw: Int, _ dh: Int) {
+            bitmaps.append((w, h))
+        }
+        func drawFramebuffer(_ pixels: [UInt32], _ w: Int, _ h: Int, _ dx: Int, _ dy: Int, _ dw: Int, _ dh: Int) {}
+        func drawLine(_ x1: Float, _ y1: Float, _ x2: Float, _ y2: Float, _ strokeWidth: Float, _ color: UInt32) {}
+        func drawText(_ text: String, _ x: Float, _ y: Float, _ size: Float, _ color: UInt32, _ bold: Bool, _ align: Int) { texts.append(text) }
+        func fillCircle(_ cx: Float, _ cy: Float, _ r: Float, _ color: UInt32) {}
+        func fillGradientRoundRect(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ r: Float, _ top: UInt32, _ bottom: UInt32) {}
+        func fillRect(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ color: UInt32) {}
+        func fillRoundRect(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ r: Float, _ color: UInt32) {}
+        func measureText(_ text: String, _ size: Float, _ bold: Bool) -> Float { Float(text.count) * size * 0.6 }
+        func setCrispPixels(_ crisp: Bool) {}
+        func strokeCircle(_ cx: Float, _ cy: Float, _ r: Float, _ strokeWidth: Float, _ color: UInt32) {}
+        func strokeRoundRect(_ x: Float, _ y: Float, _ w: Float, _ h: Float, _ r: Float, _ strokeWidth: Float, _ color: UInt32) {}
+    }
+
+    /// Synthetic FT1 GameData: two races, walkable terrain 1 (cost 5), sky impassable (not flying).
+    private func makeData() throws -> GameData {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ft-stage3-\(UUID().uuidString)")
+        let dataDir = root.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try Data([0]).write(to: dataDir.appendingPathComponent("event01.dat"))
+        func put16(_ b: inout [UInt8], _ off: Int, _ v: Int) {
+            b[off] = UInt8(truncatingIfNeeded: v)
+            b[off + 1] = UInt8(truncatingIfNeeded: v >> 8)
+        }
+        var race = [UInt8](repeating: 0, count: 86 * 2)
+        for i in 0..<2 {
+            let o = i * 86
+            put16(&race, o + 22, 50)    // baseHp
+            put16(&race, o + 26, 20)    // baseMp
+            put16(&race, o + 30, 10)    // baseAtk
+            put16(&race, o + 38, 10)    // baseInt
+            put16(&race, o + 62, 99)    // terrain 0 (sky): impassable, not a flyer
+            for k in 1..<8 { put16(&race, o + 62 + k * 2, 5) }
+        }
+        try Data(race).write(to: dataDir.appendingPathComponent("race.dat"))
+        try Data([UInt8](repeating: 0, count: 54)).write(to: dataDir.appendingPathComponent("magic.dat"))
+        return GameData.load(try GameVfs(source: root, cacheDir: nil), hard: false, newData: false)
+    }
+
+    private func mk(_ id: Int, _ team: Int, _ x: Int, _ y: Int) -> FarlandCore.Unit {
+        let u = FarlandCore.Unit()
+        u.unitId = id; u.team = team; u.raceId = 1; u.level = 5
+        u.maxHp = 30; u.curHp = 30; u.maxMp = 20; u.curMp = 20
+        u.baseAtk = 10; u.baseDef = 5; u.baseInt = 10; u.baseMdef = 5; u.baseAgi = 10
+        u.mapX = x; u.mapY = y
+        u.canMove = true; u.canAct = true
+        return u
+    }
+
+    private func battle() throws -> (GameEngine, CustomUi, FarlandCore.Unit, FarlandCore.Unit) {
+        let e = GameEngine(platform: GameEngineTests.MockPlatform(), restoreSources: false)
+        let ui = CustomUi(e)
+        e.ui = ui
+        e.data = try makeData()
+        e.state = .battlePlayer
+        e.currentMap = Fm2Map.synthetic(grid: 7) { _, _ in
+            Fm2Map.Tile(height: 0, blockA: 0, blockB: 0, terrain: 1, parts: [])
+        }
+        let hero = mk(1, 0, 3, 3)
+        let enemy = mk(30, 2, 4, 3)                             // adjacent: in weapon range
+        e.units[0] = hero
+        e.units[10] = enemy
+        e.cursorX = 3; e.cursorY = 3
+        return (e, ui, hero, enemy)
+    }
+
+    func testDirectSelectionEntersMoveSelectWithRedEnemyAndCancelDeselects() throws {
+        let (e, ui, hero, enemy) = try battle()
+        e.selectTileAtCursor()                                  // tap the ally in IDLE
+        XCTAssertEqual(e.battleSub, .moveSelect)                // straight to moving, no menu first
+        XCTAssertFalse(e.moveOpenedFromMenu)
+        XCTAssertTrue(GameEngine.isTileInList(e.moveHighlightTiles, 3, 3))
+        XCTAssertTrue(GameEngine.isTileInList(e.moveHighlightTiles, 2, 3))
+        XCTAssertTrue(GameEngine.isTileInList(e.actionHighlightTiles, enemy.mapX, enemy.mapY),
+                      "enemy in weapon range is highlighted red in MOVE_SELECT")
+
+        e.cancelBattleSub()                                     // direct selection: cancel deselects
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertNil(e.selectedUnit)
+
+        e.selectTileAtCursor()                                  // re-select, then tap own tile
+        XCTAssertEqual(e.battleSub, .moveSelect)
+        e.selectTileAtCursor()                                  // cursor is on the hero
+        XCTAssertEqual(e.battleSub, .actionMenu)                // own tile opens the command menu
+
+        ui.executeBattleAction(0)                               // menu "이동"
+        XCTAssertEqual(e.battleSub, .moveSelect)
+        XCTAssertTrue(e.moveOpenedFromMenu)
+        e.cancelBattleSub()                                     // menu-opened: cancel returns to the menu
+        XCTAssertEqual(e.battleSub, .actionMenu)
+        XCTAssertTrue(e.selectedUnit === hero)
+
+        ui.executeBattleAction(0)
+        e.selectTileAtCursor()                                  // own tile from the menu: in-place facing
+        XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertTrue(e.waitDirInPlaceMove)
+        e.cancelBattleSub()                                     // B: back to the menu, nothing consumed
+        XCTAssertEqual(e.battleSub, .actionMenu)
+        XCTAssertTrue(hero.canMove && hero.canAct)
+
+        ui.executeBattleAction(0)
+        e.selectTileAtCursor()
+        e.confirmWaitFacing()                                   // confirm: canMove only is consumed
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertNil(e.selectedUnit)
+        XCTAssertFalse(hero.canMove)
+        XCTAssertTrue(hero.canAct)
+    }
+
+    func testSelectionWithMoveSpentOpensMenuAndDirectAttackFromMoveSelect() throws {
+        let (e, _, hero, enemy) = try battle()
+        hero.canMove = false
+        e.selectTileAtCursor()
+        XCTAssertEqual(e.battleSub, .actionMenu)                // only the action remains: menu
+
+        hero.canMove = true
+        e.selectedUnit = nil
+        e.battleSub = .idle
+        e.cursorX = hero.mapX; e.cursorY = hero.mapY
+        e.selectTileAtCursor()
+        XCTAssertEqual(e.battleSub, .moveSelect)
+        e.cursorX = enemy.mapX; e.cursorY = enemy.mapY
+        e.updateForecastForCursor()                             // forecast already in MOVE_SELECT
+        XCTAssertTrue(e.forecastTarget === enemy)
+        XCTAssertNotNil(e.activeForecast)
+        e.selectTileAtCursor()                                  // tap the red enemy: immediate 평타
+        XCTAssertEqual(e.state, .battleAnim)
+        XCTAssertTrue(e.actionInProgressUnit === hero)
+        XCTAssertTrue(e.lastCombatDefender === enemy)
+    }
+
+    func testPostMoveFacingConfirmCommitsToIdleAndBKeepsMenu() throws {
+        let (e, _, hero, _) = try battle()
+        hero.mapX = 3; hero.mapY = 3
+        let preview = GameEngine.PlayerMovePreview([[2, 3], [3, 3]])
+        preview.walked = true
+        preview.unit = hero
+        preview.originX = 2; preview.originY = 3
+        e.selectedUnit = hero
+        e.plannedPlayerMove = preview
+        e.beginPostMoveFacing()
+        XCTAssertTrue(e.waitDirAfterMove)
+        hero.dir = 1
+        e.confirmWaitFacing()                                   // confirm: move committed, back to IDLE
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertNil(e.selectedUnit)
+        XCTAssertFalse(e.hasPlannedPlayerMove())
+        XCTAssertEqual([hero.mapX, hero.mapY, hero.dir], [3, 3, 1])
+        XCTAssertFalse(hero.canMove)
+        XCTAssertTrue(hero.canAct)                              // may still act later this turn
+
+        // B instead: facing kept, command menu opens, move stays undoable.
+        hero.canMove = true
+        let preview2 = GameEngine.PlayerMovePreview([[3, 3], [3, 4]])
+        preview2.walked = true
+        preview2.unit = hero
+        preview2.originX = 3; preview2.originY = 3
+        hero.mapY = 4
+        e.selectedUnit = hero
+        e.plannedPlayerMove = preview2
+        e.beginInPlaceFacing()                                  // planned move: post-move facing
+        XCTAssertTrue(e.waitDirAfterMove)
+        XCTAssertFalse(e.waitDirInPlaceMove)
+        e.cancelBattleSub()
+        XCTAssertEqual(e.battleSub, .actionMenu)
+        XCTAssertTrue(preview2.facingChosen)
+        XCTAssertTrue(e.hasPlannedPlayerMove())
+    }
+
+    func testInPlaceFacingWithActionSpentEndsTurn() throws {
+        let (e, _, hero, _) = try battle()
+        hero.canAct = false                                     // acted first, move still left
+        e.selectedUnit = hero
+        e.battleSub = .moveSelect
+        e.beginInPlaceFacing()
+        XCTAssertTrue(e.waitDirInPlaceMove)
+        e.confirmWaitFacing()
+        XCTAssertFalse(hero.canMove)
+        XCTAssertFalse(hero.canAct)
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertNil(e.selectedUnit)
+    }
+
+    func testQuickButtonsInMoveAndAttackSelect() throws {
+        let (e, ui, hero, _) = try battle()
+        e.selectedUnit = hero
+        e.battleSub = .moveSelect
+        var canvas = Canvas()
+        ui.render(canvas, 0)
+        for label in ["마법", "도구", "방향", "메뉴", "취소"] {
+            XCTAssertTrue(canvas.texts.contains(label), label)
+        }
+        // The quick row is drawn last: [마법][도구][방향][메뉴][취소]. Tap 방향.
+        let pills = ui.hitBoxes.filter { $0.id.hasPrefix("pill_") }
+        XCTAssertGreaterThanOrEqual(pills.count, 5)
+        let facing = pills[pills.count - 3]
+        ui.onPointerDown(facing.x + facing.w / 2, facing.y + facing.h / 2)
+        ui.onPointerUp(facing.x + facing.w / 2, facing.y + facing.h / 2)
+        XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertTrue(e.waitDirInPlaceMove)
+
+        e.battleSub = .attackSelect                             // no 방향 while choosing a target
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("마법"))
+        XCTAssertFalse(canvas.texts.contains("방향"))
+
+        hero.status = FarlandCore.Unit.STATUS_SILENCE           // silenced: no 마법 pill
+        e.battleSub = .moveSelect
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertFalse(canvas.texts.contains("마법"))
+        XCTAssertTrue(canvas.texts.contains("도구"))
+    }
+
+    func testUnitCardShowsMonsterSprite() throws {
+        let (e, ui, _, enemy) = try battle()
+        let stand = ApdSprite.Animation(name: "F.STAND",
+                                        steps: [ApdSprite.AnimStep(0, 100, 0, 0)],
+                                        triggerSfxId: -1)
+        let sheet = ApdSprite(name: "char_01a", bmps: [], cells: [],
+                              frames: [ApdSprite.Frame(anchorX: 0, anchorY: 0, cellIndices: [])],
+                              anims: ["F.STAND": stand], firstAnim: stand)
+        e.spriteCache["char_01a"] = .some(sheet)
+        e.selectedUnit = nil
+        e.cursorX = enemy.mapX; e.cursorY = enemy.mapY          // monster (unitId 30): no face
+        var canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.bitmaps.contains { $0.w == 96 && $0.h == 100 },
+                      "monster card draws the 96x100 STAND sprite, got \(canvas.bitmaps)")
+
+        enemy.unitId = 10                                       // FT1 generic placeholder id: no face either
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.bitmaps.contains { $0.w == 96 && $0.h == 100 })
     }
 }

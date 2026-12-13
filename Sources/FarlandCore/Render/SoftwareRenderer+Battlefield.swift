@@ -206,21 +206,23 @@ extension SoftwareRenderer {
                 let x = p.x - camX
                 let y = p.y - camY
                 if (m & 1) != 0 {
-                    if engine.config.originalUi {
-                        drawOriginalMoveDiamond(x, y)
-                    } else {
-                        drawIsoDiamond(x, y, argb(-12604939), 150, argb(-4658945))
-                    }
+                    // Android v1.0.31: high-contrast vivid blue with a bright edge on every terrain,
+                    // originalUi or not (the original faint tint was barely visible on phones).
+                    drawIsoDiamond(x, y, 0xFF1E_88FF, 155, 0xFFE6_F7FF)
                 }
                 if (m & 2) != 0 {
-                    if !engine.config.originalUi || support {
-                        drawIsoDiamond(x, y, actionColor, 125, actionEdge)
-                    } else {
-                        // Android v1.0.17: a spell's whole reach stays visible (red tone); only enemy tiles get the attack tone.
-                        if engine.battleSub == .magicTarget { drawOriginalTintDiamond(x, y, 640, 105, 500, 24, 540, 36) }
+                    if engine.battleSub == .moveSelect {
+                        // Enemies directly attackable from the current tile glow vivid red
+                        // alongside the blue move tiles (Android v1.0.31).
+                        drawIsoDiamond(x, y, 0xFFFF_3333, 175, 0xFFFF_E5E5)
+                    } else if !support && engine.battleSub == .attackSelect {
                         if let u = engine.findUnitAt(gx, gy), u.isEnemy() {
-                            drawOriginalTintDiamond(x, y, 939, 22, 634, 30, 641, 34)
+                            drawIsoDiamond(x, y, 0xFFFF_3333, 175, 0xFFFF_E5E5)
+                        } else {
+                            drawIsoDiamond(x, y, 0xFFFF_5252, 110, 0xFFFF_CCCC)
                         }
+                    } else {
+                        drawIsoDiamond(x, y, actionColor, 145, actionEdge)
                     }
                 }
                 if (m & 4) != 0 { drawIsoDiamond(x, y, argb(-16121), 145, argb(-2659)) }

@@ -46,9 +46,11 @@ extension CustomUi {
         eng.playWav("click", false)
         switch index {
         case 0:
-            // Move spent (or already planned): "이동" stays in place and picks the facing, ending the turn.
+            // Android v1.0.31: menu "이동" enters MOVE_SELECT as menu-opened (own tile = in-place
+            // facing, cancel = back to this menu). Move spent (or already planned): iOS keeps
+            // "이동" as the in-place end-turn facing choice (Android disables the entry then).
             if let u = eng.selectedUnit, u.canMove, !eng.hasPlannedPlayerMove() {
-                eng.beginMoveSelect()
+                eng.beginMoveSelectFromMenu()
             } else {
                 eng.waitSelectedUnit()
             }
@@ -323,10 +325,35 @@ extension CustomUi {
                            cardX + dp(20), cardY + dp(39), sp(21), argb(UiPal.ivory), true, 0)
             }
         } else if let u = hovered, let gd = eng.data {
-            let face: BmpImage? = (u.team > 1 || u.unitId < 1 || u.unitId > 29) ? nil : eng.getFaceCached(u.unitId)
+            // Android v1.0.31 unified card: named units (unitId 1..<30, except the generic
+            // placeholder id) show their face portrait — enemies/NPCs included; everyone else
+            // (monsters) shows the STAND map sprite in the same framed slot.
+            let genericId = eng.isFt2() ? 8 : 10
+            let face: BmpImage? = (u.unitId >= 1 && u.unitId < 30 && u.unitId != genericId)
+                ? eng.getFaceCached(u.unitId) : nil
             var textX = cardX + dp(16)
             if let face = face {
                 textX = cardX + dp(12) + drawProportionalPortrait(c, face, cardX + dp(12), cardY + dp(12), cardH - dp(24)) + dp(18)
+            } else if let apd = eng.getSpriteForUnitPose(u, "STAND") {
+                let key = ObjectIdentifier(apd)
+                let buf: [UInt32]
+                if let hit = unitWindowSprites[key] {
+                    buf = hit.buf
+                } else {
+                    var fresh = [UInt32](repeating: 0, count: 96 * 100)
+                    apd.drawAnimAtTime(&fresh, dstW: 96, dstH: 100, x: 48, y: 92,
+                                       anim: apd.findAnim("STAND", 0), timeMs: 0, loop: false,
+                                       flip: false, alpha: 255)
+                    unitWindowSprites[key] = (apd, fresh)
+                    buf = fresh
+                }
+                let pH = cardH - dp(24)
+                let pW = pH * 0.96
+                c.fillRoundRect(cardX + dp(12), cardY + dp(12), pW, pH, dp(8), 0x8814_2038)
+                c.strokeRoundRect(cardX + dp(12), cardY + dp(12), pW, pH, dp(8), 1.5, argb(UiPal.goldBright))
+                c.drawBitmap(buf, 96, 100, JavaMath.round(cardX + dp(12)), JavaMath.round(cardY + dp(12)),
+                             JavaMath.round(pW), JavaMath.round(pH))
+                textX = cardX + dp(12) + pW + dp(18)
             }
             let nameColor: Int32 = u.isPlayerControlled() ? -8732161 : (u.isEnemy() ? -30070 : UiPal.goldBright)
             var line = "\(u.getDisplayName(gd))  Lv.\(u.level)"
@@ -480,22 +507,35 @@ extension CustomUi {
                        dp(18) + x, y + dp(192), sp(21), argb(remaining <= 0 ? -10929 : UiPal.hpGreen), true, 0)
         }
 
-        // hint line for the current targeting mode
+        // Hint line for the current targeting mode (Android v1.0.31 wording: blue = move,
+        // red = attack now, own tile = menu or in-place facing depending on how MOVE_SELECT opened).
         var hint: String?
         switch eng.battleSub {
         case .moveSelect:
-            hint = "이동할 파란 타일 선택 · 제자리 선택 시 방향 지정 (B 취소)"
+            let hasDirectAttack = !(eng.actionHighlightTiles?.isEmpty ?? true)
+            if eng.moveOpenedFromMenu || !(eng.selectedUnit?.canAct ?? true) {
+                hint = "이동(파랑) · 제자리 탭: 방향 지정 (B 취소)"
+            } else if hasDirectAttack {
+                hint = "이동(파랑) · 바로 공격(빨강) · 제자리: 메뉴"
+            } else {
+                hint = "이동할 파란 타일 선택 · 제자리 탭: 메뉴 (B 취소)"
+            }
         case .attackSelect:
-            hint = eng.hasPlannedPlayerMove() ? "이동 후 공격할 적을 선택하세요 (B 취소)" : "공격할 적을 선택하세요 (B 취소)"
+            hint = eng.hasPlannedPlayerMove() ? "공격할 빨간 적 선택 · 자신 탭: 메뉴 (B 취소)" : "공격할 적을 선택하세요 (B 취소)"
         case .magicTarget:
             hint = eng.selectedMagic.map { "[\($0.name)] 대상 선택 (B 취소)" }
         case .itemTarget:
             hint = "도구를 사용할 아군 선택 (B 취소)"
         case .waitDir:
-            // Android v1.0.16: after choosing a facing the unit may still attack / cast (B) — say so, and offer a button.
-            let canStillAct = !eng.waitDirAfterAction && (eng.selectedUnit?.canAct ?? false)
-            if eng.waitDirAfterMove { hint = "바라볼 방향 선택 · 확인 후 공격·마법·도구 가능" }
-            else { hint = canStillAct ? "바라볼 방향 선택 · 확인하면 턴 종료" : "바라볼 방향 선택 (화살표 선택 · 확인)" }
+            if eng.waitDirAfterMove {
+                hint = "방향 지정 (확인: 이동 완료 · B: 마법·도구 메뉴)"
+            } else if eng.waitDirInPlaceMove {
+                hint = "제자리 방향 지정 (확인: 완료 · B: 취소)"
+            } else if eng.waitDirAfterAction || !(eng.selectedUnit?.canAct ?? false) {
+                hint = "바라볼 방향 선택 (화살표 선택 · 확인)"
+            } else {
+                hint = "바라볼 방향 선택 (확인: 완료 · B: 메뉴)"
+            }
         default:
             hint = nil
         }
@@ -506,7 +546,14 @@ extension CustomUi {
             var original: String?
             switch eng.battleSub {
             case .moveSelect:
-                original = ft2 ? "이동할 곳(을)를 클릭해 주십시오." : "이동지의 블럭을 클릭 하십시오"
+                // Android v1.0.31: with a directly-attackable enemy highlighted, the original
+                // prompt names both choices ("이동할 곳또는공격할 상대…").
+                let directAttack = !(eng.actionHighlightTiles?.isEmpty ?? true)
+                if ft2 {
+                    original = directAttack ? "이동할 곳또는공격할 상대(을)를 클릭해 주십시오." : "이동할 곳(을)를 클릭해 주십시오."
+                } else {
+                    original = directAttack ? "이동지또는공격하는 상대의 블럭을 클릭 하십시오" : "이동지의 블럭을 클릭 하십시오"
+                }
             case .attackSelect:
                 if ft2 {
                     original = planned ? "이동할 곳또는공격할 상대(을)를 클릭해 주십시오." : "공격할 상대(을)를 클릭해 주십시오."
@@ -546,8 +593,48 @@ extension CustomUi {
             c.drawText(line, sw / 2, y + dp(31), sp(21), argb(UiPal.ivory), true, 1)
         }
 
-        if eng.battleSub == .waitDir && !eng.waitDirAfterAction && !eng.waitDirAfterMove, let su = eng.selectedUnit, su.canAct {
-            let label = "이 방향으로 공격·마법 하기 (B)"
+        // Android v1.0.31 quick-access pills during MOVE_SELECT / ATTACK_SELECT:
+        // [마법][도구][방향][메뉴][취소] (방향 only while choosing a move; 마법 hidden when silenced).
+        if eng.battleSub == .moveSelect || eng.battleSub == .attackSelect, let u = eng.selectedUnit {
+            var labels: [String] = []
+            var actions: [() -> Void] = []
+            if u.canAct && u.status != Unit.STATUS_SILENCE {
+                labels.append("마법"); actions.append { [unowned self] in self.eng.beginMagicPick() }
+            }
+            if u.canAct {
+                labels.append("도구"); actions.append { [unowned self] in self.eng.beginItemPick() }
+            }
+            if eng.battleSub == .moveSelect {
+                labels.append("방향"); actions.append { [unowned self] in self.eng.beginInPlaceFacing() }
+            }
+            labels.append("메뉴"); actions.append { [unowned self] in self.eng.openActionMenuFromSub() }
+            labels.append("취소"); actions.append { [unowned self] in self.eng.cancelBattleSub() }
+
+            let btnH = dp(44)
+            var gap = dp(8)
+            var widths = labels.map { max(dp(74), c.measureText($0, sp(18), true) + dp(28)) }
+            var totalW = widths.reduce(0, +) + gap * Float(max(0, labels.count - 1))
+            // iOS portrait phones can be narrower than Android's row: shrink to fit instead of
+            // running off both edges (labels stay tappable; text is fitted by drawPillButton).
+            var fitText = false
+            if totalW > sw - dp(16) {
+                let k = (sw - dp(16)) / totalW
+                widths = widths.map { $0 * k }
+                gap *= k
+                totalW = sw - dp(16)
+                fitText = true
+            }
+            let qy = portrait ? dp(126) : (hint != nil ? dp(126) : dp(72))
+            var qx = (sw - totalW) / 2
+            for i in labels.indices {
+                drawPillButton(c, qx, qy, widths[i], btnH, labels[i], i == 0 && u.canAct, actions[i], fitText)
+                qx += widths[i] + gap
+            }
+        }
+
+        if eng.battleSub == .waitDir && !eng.waitDirAfterAction, let su = eng.selectedUnit, su.canAct {
+            // B keeps the chosen facing and goes back to a state where the unit can still act.
+            let label = eng.waitDirAfterMove ? "마법·도구 메뉴 열기 (B)" : "이 방향으로 공격·마법 하기 (B)"
             let w = c.measureText(label, sp(20), true) + dp(44)
             let y = dp(72) + (hint != nil ? dp(54) : 0)
             drawPillButton(c, (sw - w) / 2, y, w, dp(48), label, false, { [unowned self] in self.eng.cancelBattleSub() }, true)

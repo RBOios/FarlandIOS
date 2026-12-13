@@ -223,6 +223,7 @@ extension GameEngine {
         selectedUnit = nil
         waitDirAfterAction = false
         waitDirAfterMove = false
+        waitDirInPlaceMove = false
         clearHighlights()
         battleSub = .idle
         guard state == .battlePlayer, let u = unit, u.isPlayerControlled() else { return }
@@ -242,6 +243,7 @@ extension GameEngine {
         selectedUnit = nil
         waitDirAfterAction = false
         waitDirAfterMove = false
+        waitDirInPlaceMove = false
         clearHighlights()
         state = .battlePlayer
         battleSub = .idle
@@ -260,15 +262,16 @@ extension GameEngine {
     }
 
     /// Android v1.0.16: an ally frozen/petrified/etc. at turn start and cured during the turn (heal item/spell) may act again.
+    /// Android v1.0.31: the restore itself is Unit.onStatusCured (also called at cure time by
+    /// CombatEngine, so this sweep now mainly covers cures outside CombatEngine, e.g. a physical
+    /// hit waking a sleeping ally).
     func restoreCuredAllies() {
         for i in 0..<10 {
             guard i < units.count, let u = units[i], u.turnHeldByStatus else { continue }
             if !u.isActive() || !u.isAlive() || !u.isPlayerControlled() {
                 u.turnHeldByStatus = false
             } else if !u.isImmobileStatus() {
-                u.turnHeldByStatus = false
-                u.canMove = true
-                u.canAct = true
+                u.onStatusCured(true)
             }
         }
     }
@@ -290,6 +293,7 @@ extension GameEngine {
         state = .battlePlayer
         waitDirAfterAction = true
         waitDirAfterMove = false
+        waitDirInPlaceMove = false
         battleSub = .waitDir
     }
 
@@ -304,7 +308,24 @@ extension GameEngine {
         guard let u = selectedUnit else { return }
         playHaptic(.confirm)
         playWav("click", false)
-        if waitDirAfterMove { finishPostMoveFacing(); return }
+        // Android v1.0.31: confirming a facing never spends the action by itself. After a plain
+        // move it commits the move and returns to IDLE with canAct kept; in place it consumes
+        // canMove only (canAct kept, or the turn ends when the action was already spent).
+        if waitDirAfterMove { commitPostMoveFacingToIdle(); return }
+        if waitDirInPlaceMove {
+            waitDirInPlaceMove = false
+            if !cheats.infiniteActions { u.canMove = false }
+            if !u.canAct {
+                finishUnitTurn(u)
+            } else {
+                selectedUnit = nil
+                clearHighlights()
+                state = .battlePlayer
+                battleSub = .idle
+                offerCompletedPlayerTurn()
+            }
+            return
+        }
         finishUnitTurn(u)
     }
 

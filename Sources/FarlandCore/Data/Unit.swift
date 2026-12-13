@@ -145,13 +145,37 @@ public final class Unit {
         status == 1 || status == 3 || status == 4 || status == 5 || status == 8
     }
 
+    /// Android v1.0.31: when a living player unit is cured from an incapacitating status
+    /// (sleep/paralyze/petrify/freeze), restore its turn flags immediately — even across save/load
+    /// where the transient `turnHeldByStatus` was lost. Boundary (Android `Unit.onStatusCured`):
+    /// a unit that already spent only one of move/action this turn (e.g. acted in place, so
+    /// canMove is still true) and was not held by status gets no extra turn; only a unit with
+    /// both flags spent (indistinguishable from status-held after a load) or `turnHeldByStatus`
+    /// set is restored. Non-player, dead, or still-immobile units are never restored.
+    public func onStatusCured(_ wasImmobile: Bool) {
+        if wasImmobile && status != Unit.STATUS_DEAD && !isImmobileStatus() {
+            if isPlayerControlled() && isAlive() && ((!canMove && !canAct) || turnHeldByStatus) {
+                canMove = true
+                canAct = true
+            }
+            turnHeldByStatus = false
+            if !isWalking {
+                activeAnimName = "STAND"
+                animLoop = true
+            }
+        }
+    }
+
     public func isIncapacitatedForDefeat(_ includeCharm: Bool) -> Bool {
         isImmobileStatus() || (includeCharm && status == 9)
     }
 
     public func getDisplayName(_ gd: GameData) -> String {
-        // Named enemies (e.g. FT1 건트, unitId 15) show their character name, not their race name (타이탄).
-        if (team <= 1 || isBossOrNamed(gd)) && unitId >= 1 && unitId < 30 {
+        // Android v1.0.31 (FT.EXE 0x42ad13 / FT2.EXE 0x41d1b0): a named unit (unitId != the generic-enemy id,
+        // FT1 10 / FT2 8) below 30 shows its character name regardless of team — e.g. FT1 건트 (15, enemy team)
+        // instead of his race name 타이탄, FT2 사라 (4). Generic monsters keep the race name.
+        let genericId = gd.version == .ft2 ? 8 : 10
+        if unitId >= 1 && unitId < 30 && unitId != genericId {
             let n = gd.getCharName(unitId)
             if !n.hasPrefix("유닛 #") { return n }
         }
@@ -228,6 +252,49 @@ public final class Unit {
         return gd.getRace(raceId)?.isFlying() ?? false
     }
 
+    /// Android v1.0.31 (FT.EXE 0x42bca5): FT1 Lian before promotion (raceId == 12, 소녀) cannot
+    /// learn spells by level yet. Enemies/NPCs never learn by level either.
+    public func canLearnLevelMagics(_ gd: GameData) -> Bool {
+        if !isPlayerControlled() { return false }
+        if gd.version != .ft2 && raceId == 12 { return false }
+        return true
+    }
+
+    /// Android v1.0.31: populate a player hero's magics[] slots from MAGIC.DAT learnLevel/learnMask
+    /// (FT.EXE 0x42bc9c / FT2.EXE 0x41dcf5). Never copies RACE.DAT defaultMagics — those are
+    /// enemy/Doppelganger AI slots (e.g. FT2 Karin's Lv.12 Explosion showing up at Lv.2).
+    public func syncPlayerLearnedMagics(_ gd: GameData, _ clearExisting: Bool) {
+        if !isPlayerControlled() { return }
+        if clearExisting { magics = [Int](repeating: 0, count: magics.count) }
+        if !canLearnLevelMagics(gd) { return }
+        for m in gd.magics where m.canUnitLearn(unitId, level) {
+            var already = false
+            var freeSlot = -1
+            for i in 0..<magics.count {
+                if magics[i] == m.id { already = true; break }
+                if magics[i] == 0 && freeSlot < 0 { freeSlot = i }
+            }
+            if !already && freeSlot >= 0 { magics[freeSlot] = m.id }
+        }
+    }
+
+    /// Android v1.0.31 `GameEngine.loadGame`: strip premature RACE.DAT defaultMagics leaked into
+    /// slots 0..3 by pre-v1.0.31 saves (e.g. FT2 Lv.2 Karin holding Lv.12 Explosion), while
+    /// keeping explicit imported slots (e.g. slot 9) and defaults already learnable at this level.
+    public func stripPrematureDefaultMagics(_ gd: GameData) {
+        guard let race = gd.getRace(raceId) else { return }
+        var k = 0
+        while k < 4 && k < race.defaultMagics.count && k < magics.count {
+            let mid = magics[k]
+            if mid > 0 && mid == race.defaultMagics[k],
+               let md = gd.getMagic(mid),
+               md.canUnitLearn(unitId, 99) && level < md.learnLevel {
+                magics[k] = 0
+            }
+            k += 1
+        }
+    }
+
     public func getKnownMagics(_ gd: GameData) -> [GameData.MagicDef] {
         var list: [GameData.MagicDef] = []
         func contains(_ m: GameData.MagicDef) -> Bool { list.contains { $0 === m } }
@@ -235,7 +302,7 @@ public final class Unit {
             let m: GameData.MagicDef? = id > 0 ? gd.getMagic(id) : nil
             if let m = m, !m.name.isEmpty, m.name != "결번", !contains(m) { list.append(m) }
         }
-        if isPlayerControlled() {
+        if canLearnLevelMagics(gd) {
             for m in gd.magics where m.canUnitLearn(unitId, level) && !contains(m) {
                 list.append(m)
             }

@@ -141,6 +141,38 @@ final class GameDataDefTests: XCTestCase {
         XCTAssertEqual(gant.getDisplayName(gd), "건트")
         let mob = FarlandCore.Unit(); mob.unitId = 10; mob.team = 2; mob.raceId = 1; mob.curHp = 10
         XCTAssertEqual(mob.getDisplayName(gd), "TITAN")          // generic monsters keep the race name
+        // Android v1.0.31: the rule is unitId != genericId && unitId < 30, team does not matter — a named
+        // NPC on the object team or with a cutscene sheet still shows the character name, and a generic-id
+        // unit on an ally team still shows the race name.
+        let npc = FarlandCore.Unit(); npc.unitId = 22; npc.team = 7; npc.raceId = 1; npc.curHp = 10
+        XCTAssertEqual(npc.getDisplayName(gd), "요크 국왕")
+        let posed = FarlandCore.Unit(); posed.unitId = 15; posed.team = 2; posed.raceId = 1; posed.curHp = 10
+        posed.customApdName = "char_55v"
+        XCTAssertEqual(posed.getDisplayName(gd), "건트")
+        let allyMob = FarlandCore.Unit(); allyMob.unitId = 10; allyMob.team = 1; allyMob.raceId = 1; allyMob.curHp = 10
+        XCTAssertEqual(allyMob.getDisplayName(gd), "TITAN")
+        let oph = FarlandCore.Unit(); oph.unitId = 8; oph.team = 2; oph.raceId = 1; oph.curHp = 10
+        XCTAssertEqual(oph.getDisplayName(gd), "오필리아")       // 8 is only the generic id in FT2, named in FT1
+    }
+
+    func testNamedDisplayNameFt2GenericId() throws {
+        // FT2's generic-enemy id is 8 (FT2.EXE 0x41d1b0): 사라 (4) is named on any team, uid 8 is a mob.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ft2-name-\(UUID().uuidString)")
+        let dataDir = root.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try Data([1, 2, 3]).write(to: dataDir.appendingPathComponent("vsllst.dat"))
+        var race = [UInt8](repeating: 0, count: 86 * 2)
+        race.replaceSubrange(86..<(86 + 5), with: Array("TITAN".utf8))
+        try Data(race).write(to: dataDir.appendingPathComponent("race.dat"))
+        let gd = GameData.load(try GameVfs(source: root, cacheDir: nil), hard: false, newData: false)
+        XCTAssertEqual(gd.version, .ft2)
+        let sara = FarlandCore.Unit(); sara.unitId = 4; sara.team = 2; sara.raceId = 1; sara.curHp = 10
+        XCTAssertEqual(sara.getDisplayName(gd), "사라")
+        let mob = FarlandCore.Unit(); mob.unitId = 8; mob.team = 0; mob.raceId = 1; mob.curHp = 10
+        XCTAssertEqual(mob.getDisplayName(gd), "TITAN")
+        let tt = FarlandCore.Unit(); tt.unitId = 10; tt.team = 2; tt.raceId = 1; tt.curHp = 10
+        XCTAssertEqual(tt.getDisplayName(gd), "Ｔ.Ｔ.")          // 10 is only the generic id in FT1
     }
 
     func testStringTableSizes() {

@@ -166,7 +166,8 @@ final class CustomUiBattleTests: XCTestCase {
         e.config.originalUi = false
         let canvas = Canvas()
         ui.render(canvas, 0)
-        XCTAssertTrue(canvas.texts.contains("이동할 파란 타일 선택 · 제자리 선택 시 방향 지정 (B 취소)"))
+        // Direct selection (not menu-opened), no enemy in range: own tile opens the menu.
+        XCTAssertTrue(canvas.texts.contains("이동할 파란 타일 선택 · 제자리 탭: 메뉴 (B 취소)"))
     }
 
     func testOriginalStyleHintReplacesPlainBannerInLandscape() {
@@ -175,7 +176,7 @@ final class CustomUiBattleTests: XCTestCase {
         let canvas = Canvas()
         ui.render(canvas, 0)
         XCTAssertTrue(canvas.texts.contains("이동지의 블럭을 클릭 하십시오"))        // FT1 wording (no data => FT1)
-        XCTAssertFalse(canvas.texts.contains("이동할 파란 타일 선택 · 제자리 선택 시 방향 지정 (B 취소)"))
+        XCTAssertFalse(canvas.texts.contains("이동할 파란 타일 선택 · 제자리 탭: 메뉴 (B 취소)"))
     }
 
     func testForecastCardTexts() {

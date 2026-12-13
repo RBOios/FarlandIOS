@@ -640,10 +640,33 @@ extension GameEngine {
             units[i] = u
             u.slotIndex = i
             u.ft2Unit = isFt2()
-            // Android v1.0.5: repair broken EXP of older saves (hero exp below the level's floor).
-            if u.isActive() && u.isPlayerControlled() && u.level > 1 {
-                let minExp = (u.level - 1) * 100
-                if u.exp < minExp { u.exp = minExp }
+            if u.isActive() && u.isPlayerControlled() {
+                // Android v1.0.5: repair broken EXP of older saves (hero exp below the level's floor).
+                if u.level > 1 {
+                    let minExp = (u.level - 1) * 100
+                    if u.exp < minExp { u.exp = minExp }
+                }
+                // Android v1.0.31: a hero saved with the hidden-placement status (FT2 status 9 불가시, e.g.
+                // Karin/Alice during Al's STAGE026 duel) loads hidden and unable to act; the save file's
+                // canMove/canAct bits and readUnit's visible=true must not revive her.
+                if u.status == hiddenPlacementStatus() {
+                    u.visible = false
+                    u.canMove = false
+                    u.canAct = false
+                }
+                // Android v1.0.31: rebuild the status-held turn flag on load (SaveData.readUnit
+                // already does this; kept here to match Android's loadGame and stay idempotent),
+                // so curing after a mid-turn load restores that turn's move/action.
+                if u.isImmobileStatus() && !u.canMove && !u.canAct {
+                    u.turnHeldByStatus = true
+                }
+                // Android v1.0.31: strip premature RACE.DAT defaultMagics leaked into slots 0..3
+                // by pre-v1.0.31 saves (e.g. FT2 Lv.2 Karin holding Lv.12 Explosion), while keeping
+                // explicit imported slots (e.g. slot 9), then sync level-learned spells.
+                if let gd = data {
+                    u.stripPrematureDefaultMagics(gd)
+                    u.syncPlayerLearnedMagics(gd, false)
+                }
             }
         }
         triggeredEvents.removeAll()
@@ -951,6 +974,7 @@ extension GameEngine {
         forecastTarget = nil
         waitDirAfterAction = false
         waitDirAfterMove = false
+        waitDirInPlaceMove = false
     }
 
     public func addGold(_ amount: Int) {

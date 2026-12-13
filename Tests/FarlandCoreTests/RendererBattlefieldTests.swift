@@ -75,6 +75,42 @@ final class RendererBattlefieldTests: XCTestCase {
         XCTAssertEqual(ApdSprite.moveYAt(anim, 450, true), 32)      // loops over totalDurationMs
     }
 
+    func testMoveAndDirectAttackHighlightsAreHighContrast() {
+        // Android v1.0.31: vivid blue move tiles (0xFF1E88FF @155) and vivid red directly-
+        // attackable enemies (0xFFFF3333 @175) in MOVE_SELECT, originalUi or not; in
+        // ATTACK_SELECT enemy tiles stay vivid red and empty reach tiles are lighter red.
+        let e = make()
+        let map = Fm2Map.synthetic(grid: 7) { _, _ in
+            Fm2Map.Tile(height: 0, blockA: 0, blockB: 0, terrain: 1, parts: [])
+        }
+        e.currentMap = map
+        e.state = .battlePlayer
+        e.config.originalUi = true
+        let p = map.tileToMapPixel(2, 2)
+        e.camX = Float(p.x - 320)
+        e.camY = Float(p.y - 240)
+        e.cursorX = 6; e.cursorY = 6
+        e.moveHighlightTiles = [[2, 2]]
+        e.actionHighlightTiles = [[3, 2]]
+        e.battleSub = .moveSelect
+        let r = SoftwareRenderer()
+        r.renderBattlefield(e, 0)
+        // Blended over the background 0xFF0A0F1A by drawIsoDiamond's alpha formula.
+        XCTAssertEqual(r.fb[240 * 640 + 320], 0xFF16_58A4)     // blue move tile centre
+        XCTAssertEqual(r.fb[256 * 640 + 352], 0xFFB1_272A)     // red enemy tile centre (+32, +16)
+
+        let enemy = FarlandCore.Unit()
+        enemy.unitId = 30; enemy.team = 2; enemy.curHp = 10; enemy.maxHp = 10
+        enemy.mapX = 3; enemy.mapY = 2
+        e.units[10] = enemy
+        e.moveHighlightTiles = nil
+        e.actionHighlightTiles = [[3, 2], [4, 2]]
+        e.battleSub = .attackSelect
+        r.renderBattlefield(e, 0)
+        XCTAssertEqual(r.fb[256 * 640 + 352], 0xFFB1_272A)     // enemy tile: vivid red
+        XCTAssertEqual(r.fb[272 * 640 + 384], 0xFF73_2B31)     // empty reach tile: 0xFFFF5252 @110
+    }
+
     func testFullyFadedFrameIsBlackAfterNoMapRender() {
         let e = make()
         e.fadeAlpha = 1

@@ -85,6 +85,9 @@ public final class CustomUi: GameUi {
     var minimapOverview: MapOverview? = nil
     /// Android v1.0.16: tight-cropped STAND picture of monsters (they have no face bitmap) for the unit list.
     var spritePortraitCache: [ObjectIdentifier: (sprite: ApdSprite, portrait: (w: Int, h: Int, px: [UInt32])?)] = [:]
+    /// Android v1.0.31: 96x100 STAND render per sprite sheet for the battle unit card (monsters
+    /// without a face bitmap). One buffer per sheet: a shared buffer kept showing the first unit.
+    var unitWindowSprites: [ObjectIdentifier: (sprite: ApdSprite, buf: [UInt32])] = [:]
 
     // unit sheet / minimap (5b-3)
     var sheetUnits: [Unit] = []

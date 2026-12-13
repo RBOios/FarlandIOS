@@ -90,8 +90,9 @@ extension GameEngine {
         if magic.targetSide == 1 {
             if !caster.isSameSide(t) { return false }
         } else if magic.targetSide == 0 {
-            // 오더 (id 31) may target allies (not the caster); see CombatEngine.executeMagic.
-            if !caster.isHostileTo(t) && !(magic.id == 31 && t !== caster) { return false }
+            // Hostile-only. Both-sides spells (targetSide == 2: 오더 #31 등) use the caster check
+            // below, so allies get the effect clip too (Android v1.0.31; no id-31 special case).
+            if !caster.isHostileTo(t) { return false }
         } else if t === caster {
             return false
         }
@@ -439,7 +440,8 @@ extension GameEngine {
             }
         }
         if !levelMessages.isEmpty {
-            showBanner(levelMessages[0], 2000)   // LEVELUP.WAV: updateExpWindowSfx
+            // Android v1.0.31: show every level-up message (incl. "…를 배웠다!"), not just the first.
+            showBanner(levelMessages.joined(separator: "  ·  "), levelMessages.count > 1 ? 3000 : 2000)   // LEVELUP.WAV: updateExpWindowSfx
         }
         afterUnitCombatAction(unit, target, primary.killed, false, !levelMessages.isEmpty)
     }
@@ -476,11 +478,11 @@ extension GameEngine {
 
     // MARK: - magic cast
 
-    /// Android v1.0.31: FT2 MAGIC.DAT +0x2e holds the cast sound number; 0 (라라바이, 오더 등) plays nothing.
-    /// The generic "magic" fallback is MAGIC01, Frame Burst's sound, so a slime's 라라바이 sounded like Frame Burst.
+    /// Android v1.0.31: MAGIC.DAT +0x2e holds the cast sound number; 0 (라라바이 등) plays nothing in both
+    /// FT1 and FT2. The generic "magic" fallback is MAGIC01 (Flame Burst's sound), so a slime's 라라바이
+    /// sounded like Flame Burst.
     func playMagicCastWav(_ magic: GameData.MagicDef) {
         if !magic.wavName.isEmpty { playWav(magic.wavName, false) }
-        else if !isFt2() { playWav("magic", false) }
     }
 
     func executePlayerMagicCast(_ unit: Unit, _ magic: GameData.MagicDef, _ x: Int, _ y: Int) {
@@ -488,7 +490,10 @@ extension GameEngine {
         clearHighlights()
         let now = currentNowMs()
         let speed = max(1, getEffectiveSpeed())
-        unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, x, y)
+        // Android v1.0.31: confirming a caster-centered ring on the caster's own tile keeps the facing.
+        if x != unit.mapX || y != unit.mapY {
+            unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, x, y)
+        }
         unit.activeAnimName = "CAST1A"
         unit.animLoop = false
         unit.animStartMs = now
@@ -524,12 +529,13 @@ extension GameEngine {
         }
     }
 
-    /// Pure heals (Aid 22 / Earth 32 / Healing 40) that restored nothing earn no EXP, as in the original
-    /// (report 2026-12-13). Buffs and cures also have damage == 0 but still earn their support EXP.
+    /// Android v1.0.31: EXP is missed-driven, exactly like Android's presentPlayerSpellImpact.
+    /// CombatEngine.applySupportMagic marks a no-effect support cast missed (0 HP healed, no
+    /// status to cure, levitate that cannot apply), which subsumes the earlier pure-heal
+    /// (Aid 22 / Earth 32 / Healing 40) 0-recovery exclusion. Buffs and successful cures have
+    /// damage == 0 but are not missed, so they still earn their support EXP.
     static func spellResultEarnsExp(magicId: Int, damage: Int, missed: Bool) -> Bool {
-        if missed { return false }
-        if (magicId == 22 || magicId == 32 || magicId == 40) && damage == 0 { return false }
-        return true
+        !missed
     }
 
     func presentPlayerSpellImpact(_ unit: Unit, _ magic: GameData.MagicDef, _ results: [CombatEngine.ActionResult], _ skipAnim: Bool) {
@@ -610,7 +616,8 @@ extension GameEngine {
             }
         }
         if !levelMessages.isEmpty {
-            showBanner(levelMessages[0], 2000)   // LEVELUP.WAV: updateExpWindowSfx
+            // Android v1.0.31: show every level-up message (incl. "…를 배웠다!"), not just the first.
+            showBanner(levelMessages.joined(separator: "  ·  "), levelMessages.count > 1 ? 3000 : 2000)   // LEVELUP.WAV: updateExpWindowSfx
         }
         afterUnitCombatAction(unit, focus, focusKilled, healing, !levelMessages.isEmpty)
     }

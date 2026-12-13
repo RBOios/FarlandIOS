@@ -38,10 +38,18 @@ extension GameEngine {
             unit.baseInt = max(1, min(999, race.baseInt + (max(0, race.growInt) * i)))
             unit.baseMdef = max(0, min(999, race.baseMdef + (max(0, race.growMdef) * i)))
             unit.baseAgi = max(1, min(999, race.baseAgi + (i * max(0, race.growAgi))))
-            var k = 0
-            while k < 4 && k < race.defaultMagics.count {
-                unit.magics[k] = race.defaultMagics[k]
-                k += 1
+            // Android v1.0.31 (FT2.EXE 0x41df1e / FT.EXE 0x42bc9c): RACE.DAT defaultMagics are for
+            // enemies/NPCs (and the Doppelganger, see copyDoppelgangerStats). Player heroes learn
+            // strictly by level from MAGIC.DAT — never FT2 Karin's Lv.12 Explosion at Lv.2.
+            // (Party records reach here with team still 0, enemy records with their team set.)
+            if unit.isPlayerControlled() {
+                unit.syncPlayerLearnedMagics(data!, true)
+            } else {
+                var k = 0
+                while k < 4 && k < race.defaultMagics.count {
+                    unit.magics[k] = race.defaultMagics[k]
+                    k += 1
+                }
             }
         } else {
             unit.maxHp = level * 5 + 35
@@ -171,9 +179,8 @@ extension GameEngine {
                 u.canAct = true
                 u.activeAnimName = "SET"
                 u.animLoop = true
-                // A unit placed already fallen (FT1 stage 10: 건트 recovering after the stage 9 fight) is an
-                // event actor; latch it like a scripted pose so the renderer keeps it drawn outside battle.
-                if u.status == Unit.STATUS_DEAD { u.eventPosed = true }
+                // A unit placed already fallen stays undrawn until a script poses it (Android has no placement
+                // latch): FT1 건트 is brought back by EVENT09 'complete' SUB 21, not by his stage-10 record.
             }
         }
     }
@@ -468,6 +475,7 @@ extension GameEngine {
             unit.walkProgress = 0
             unit.activeAnimName = "STAND"
             unit.animLoop = true
+            revertWalkSheetToStand(unit)
             return
         }
         let step = unit.walkQueue.removeFirst()
@@ -500,6 +508,31 @@ extension GameEngine {
         unit.flightLift = 0
         unit.activeAnimName = "STAND"
         unit.animLoop = true
+        revertWalkSheetToStand(unit)
+    }
+
+    /// Android v1.0.31: when a unit finishes walking while still pointing at a combat/walk sheet (stage 10
+    /// soldier's char_21b, which has no STAND/SET and falls back to looping B.ATTACK1 — spear swing
+    /// battle11.wav through the King York dialogue), switch back to its 'a' sheet.
+    func revertWalkSheetToStand(_ unit: Unit) {
+        if let custom = unit.customApdName, !custom.isEmpty {
+            let low = custom.lowercased()
+            if GameEngine.isCharSheetName(low), !low.hasSuffix("a") {
+                let cur = getSpriteCached(low)
+                if cur == nil || (!cur!.hasExactOrPrefixedAnim("STAND") && !cur!.hasExactOrPrefixedAnim("SET")) {
+                    let baseA = String(low.dropLast()) + "a"
+                    if getSpriteCached(baseA) != nil {
+                        unit.customApdName = baseA == String(format: "char_%02lda", unit.raceId) ? nil : baseA
+                        unit.spriteSuffix = "a"
+                    }
+                }
+            }
+        } else if unit.spriteSuffix != "a" {
+            let cur = getSpriteCached(unit.getSpriteAssetName())
+            if cur == nil || (!cur!.hasExactOrPrefixedAnim("STAND") && !cur!.hasExactOrPrefixedAnim("SET")) {
+                unit.spriteSuffix = "a"
+            }
+        }
     }
 
     // MARK: - party
@@ -541,6 +574,15 @@ extension GameEngine {
             // shadows) take no turns. Resetting them to a looping SET replayed Karin's flame burst forever.
             if let u = u, u.team == Unit.TEAM_OBJECT, u.customApdName != nil { continue }
             if let u = u, u.isActive(), u.isAlive() {
+                // Android v1.0.31: a hidden hero (FT2 STAGE026 Karin/Alice, status 9 불가시, while Al duels
+                // Sara) stays out of the turn — a turn refresh / OP 0x23 must not revive canMove/canAct,
+                // or the duel stalls waiting for an off-map hero. Skips the SET reset too, as Android does.
+                if !u.visible && u.isPlayerControlled() {
+                    u.canMove = false
+                    u.canAct = false
+                    u.turnHeldByStatus = false
+                    continue
+                }
                 u.canMove = !u.isImmobileStatus()
                 u.canAct = !u.isImmobileStatus()
                 u.turnHeldByStatus = u.isImmobileStatus() && u.isPlayerControlled()

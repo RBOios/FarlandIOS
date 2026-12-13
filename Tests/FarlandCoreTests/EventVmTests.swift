@@ -343,6 +343,35 @@ final class EventVmTests: XCTestCase {
         XCTAssertEqual(vm.vars[0], 1)
     }
 
+    func testFt1SubOp21RevivesGantPresentation() throws {
+        // Android v1.0.31 (FT.EXE 0x41c4f0): EVENT09 'complete' SUB 21 shows the defeated 건트 (uid 15)
+        // recovering — still STATUS_DEAD, but visible/opaque, eventPosed, looping f.event/b.event by facing.
+        for (dir, clip, flipped) in [(0, "f.event", false), (1, "f.event", true), (2, "b.event", true), (3, "b.event", false)] {
+            let host = try makeHost(events: [9: buildEvent([("complete", cat(ins(0, vi(21)), ins(36)))])])
+            let gant = FarlandCore.Unit()
+            gant.unitId = 15; gant.team = 2; gant.raceId = 55; gant.dir = dir
+            gant.status = FarlandCore.Unit.STATUS_DEAD; gant.curHp = 0
+            gant.visible = false; gant.spriteAlpha = 0; gant.spriteAlphaTarget = 0
+            gant.dyingStartMs = 100; gant.dyingUntilMs = 200
+            host.units[15] = gant
+            let vm = run(host, id: 9, label: "complete"); vm.update(1000)
+            XCTAssertTrue(gant.visible, "dir \(dir)")
+            XCTAssertEqual(gant.spriteAlpha, 1); XCTAssertEqual(gant.spriteAlphaTarget, 1)
+            XCTAssertEqual(gant.dyingStartMs, 0); XCTAssertEqual(gant.dyingUntilMs, 0)
+            XCTAssertEqual(gant.activeAnimName, clip, "dir \(dir)")
+            XCTAssertTrue(gant.animLoop)
+            XCTAssertTrue(gant.eventPosed)
+            XCTAssertTrue(gant.hasScriptedAnimation())
+            XCTAssertEqual(gant.scriptedAnimFlipped, flipped, "dir \(dir)")
+            XCTAssertFalse(gant.scriptedAnimDisplacement)
+            XCTAssertEqual(gant.status, FarlandCore.Unit.STATUS_DEAD)   // presentation only, still fallen
+        }
+        // No 건트 on the map: a no-op, the script still runs to its end.
+        let host = try makeHost(events: [9: buildEvent([("complete", cat(ins(0, vi(21)), ins(36)))])])
+        let vm = run(host, id: 9, label: "complete"); vm.update(0)
+        XCTAssertFalse(vm.isRunning())
+    }
+
     func testFt1TimerSubOpIsCappedAt3000() throws {
         let host = try makeHost(events: [1: buildEvent([("begin", cat(
             ins(0, vi(45), vi(10000)), ins(41, cs("a"), vi(9)), ins(36)))])])

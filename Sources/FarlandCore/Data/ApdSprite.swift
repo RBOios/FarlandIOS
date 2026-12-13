@@ -67,7 +67,8 @@ public final class ApdSprite {
     /// v1.0.75: the raw per-animation scripts (keys upper-cased), used by the arrow-flight code.
     public let rawScripts: [String: String]
 
-    private init(name: String, bmps: [BmpImage?], cells: [Cell?], frames: [Frame?], anims: [String: Animation], firstAnim: Animation?,
+    // Internal (not private) so tests can inject fake sheets into the sprite cache.
+    init(name: String, bmps: [BmpImage?], cells: [Cell?], frames: [Frame?], anims: [String: Animation], firstAnim: Animation?,
                  rawScripts: [String: String] = [:]) {
         self.name = name; self.bmps = bmps; self.cells = cells; self.frames = frames
         self.anims = anims; self.firstAnim = firstAnim; self.rawScripts = rawScripts

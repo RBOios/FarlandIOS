@@ -328,8 +328,10 @@ public final class CombatEngine {
                 continue
             } else if magic.targetSide == 1 {
                 if unit.isSameSide(t) { results.append(applySupportMagic(gd, unit, t, magic)) }
-            } else if magic.targetSide == 0 && !unit.isHostileTo(t) && !(magic.id == 31 && t !== unit) {
-                // 오더 (id 31) turns the target to the caster's facing; allies are valid targets too (report 2026-12-13).
+            } else if magic.targetSide == 0 && !unit.isHostileTo(t) {
+                // Hostile-only spells skip allies. Both-sides spells (targetSide == 2: 오더 #31,
+                // 슬래셔 #60, 데스폴트 #61, ...) fall through to the caster check below, so allies
+                // are valid targets without an id-31 special case (Android v1.0.31).
                 continue
             } else if magic.targetSide == 2 && t === unit {
                 continue
@@ -397,18 +399,31 @@ public final class CombatEngine {
         let r = ActionResult(t)
         let effInt = unit.getEffInt(gd)
         let ft2 = gd.version == .ft2
+        // Android v1.0.31: a support spell that changes nothing (0 HP healed, no status to cure,
+        // levitate on a flying/afflicted target) is missed=true, so it earns no EXP — as in the
+        // original. Curing an incapacitating status restores the target's turn at once.
         switch magic.id {
         case 2:
-            if t.status == 5 || t.status == 8 { t.status = 0; r.note = "상태회복!" } else { r.note = "효과 없음" }
+            if t.status == 5 || t.status == 8 {
+                let wasImmobile = t.isImmobileStatus()
+                t.status = 0
+                t.onStatusCured(wasImmobile)
+                r.note = "상태회복!"
+            } else { r.missed = true; r.note = "효과 없음" }
         case 3:
             let inc = (t.baseAtk / 10) + 1
             let cap = max(1, ft2 ? t.baseAtk / 4 : t.baseAtk / 2)
             t.buffAtk = min(cap, t.buffAtk + inc)
             r.note = "공격력 UP!"
         case 10:
-            if t.status == 2 { t.status = 0; r.note = "해독!" } else { r.note = "효과 없음" }
+            if t.status == 2 { t.status = 0; r.note = "해독!" } else { r.missed = true; r.note = "효과 없음" }
         case 13, 45:
-            if t.status != 0 && t.status != 1 { t.status = 0; r.note = "상태회복!" } else { r.note = "효과 없음" }
+            if t.status != 0 && t.status != 1 {
+                let wasImmobile = t.isImmobileStatus()
+                t.status = 0
+                t.onStatusCured(wasImmobile)
+                r.note = "상태회복!"
+            } else { r.missed = true; r.note = "효과 없음" }
         case 21:
             t.buffAgi = min(max(1, t.baseAgi / 2), t.buffAgi + (t.baseAgi / 10) + 1)
             r.note = "민첩성 UP!"
@@ -425,22 +440,38 @@ public final class CombatEngine {
                 t.aiState = (unit.level * 5) + 20
                 r.note = "부유!"
             } else {
+                r.missed = true
                 r.note = "효과 없음"
             }
         case 44:
             t.buffMdef = min(max(1, t.baseMdef / 2), t.buffMdef + (t.baseMdef / 10) + 1)
             r.note = "마항력 UP!"
         case 47:
+            let wasAfflicted = t.status != 0 && t.status != 1
+            let wasImmobile = t.isImmobileStatus()
             t.status = 0
+            t.onStatusCured(wasImmobile)
             let missing = max(0, t.maxHp - t.curHp)
             t.curHp = t.maxHp
             r.damage = -missing
-            r.note = "완전 회복!"
+            if missing <= 0 && !wasAfflicted {
+                r.missed = true
+                r.note = "효과 없음"
+            } else {
+                r.note = "완전 회복!"
+            }
         default:
+            // Aid (#22) / Earth (#32) / Healing (#40): healing a full-HP target recovers 0 and
+            // earns no EXP in the original (missed), subsuming the earlier pure-heal EXP exclusion.
             let heal = min(t.maxHp - t.curHp, max(1, effInt))
             t.curHp += heal
             r.damage = -heal
-            r.note = "HP +\(heal)"
+            if heal <= 0 {
+                r.missed = true
+                r.note = "효과 없음"
+            } else {
+                r.note = "HP +\(heal)"
+            }
         }
         return r
     }
@@ -562,6 +593,7 @@ public final class CombatEngine {
         }
         if item.specialMagicId == 69 && target.status == Unit.STATUS_SLEEP {   // Android v1.0.5: wake a sleeping ally
             target.status = Unit.STATUS_NORMAL
+            target.onStatusCured(true)   // Android v1.0.31: act again this turn
             r.note = "기상!"
             return r
         }
@@ -575,7 +607,9 @@ public final class CombatEngine {
             return r
         }
         if item.specialMagicId == 68 || item.specialMagicId == 70 {
+            let wasImmobile = target.isImmobileStatus() && target.status != Unit.STATUS_DEAD
             target.status = 0
+            target.onStatusCured(wasImmobile)   // Android v1.0.31: act again this turn
             r.note = "상태회복!"
         }
         if item.hpBonus > 0 {
@@ -689,8 +723,13 @@ public final class CombatEngine {
                 }
             }
             msgs.append("\(unit.getDisplayName(gd)) 레벨 \(unit.level) 달성!")
-            for m in gd.magics where m.learnLevel == unit.level && m.canUnitLearn(unit.unitId, unit.level) {
-                msgs.append("\(unit.getDisplayName(gd))은(는) \(m.name)를 배웠다!")
+            // Android v1.0.31: sync the learned spells into magics[] (not just the message), and
+            // FT1 Lian before promotion (raceId == 12) learns nothing yet.
+            if unit.canLearnLevelMagics(gd) {
+                unit.syncPlayerLearnedMagics(gd, false)
+                for m in gd.magics where m.learnLevel == unit.level && m.canUnitLearn(unit.unitId, unit.level) {
+                    msgs.append("\(unit.getDisplayName(gd))은(는) \(m.name)를 배웠다!")
+                }
             }
         }
         return msgs

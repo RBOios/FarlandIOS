@@ -62,11 +62,10 @@ extension GameEngine {
         }
     }
 
-    /// Looping clips repeat their step sfx only in battle; in event/dialogue scenes the markers play once,
-    /// so a background soldier's spear swing does not keep sounding through a conversation (report 2026-12-13).
-    static func animationSfxLoops(animLoop: Bool, inBattle: Bool) -> Bool { animLoop && inBattle }
-
     /// Called every frame (Java `update`): plays the step sfx of the animations that are running.
+    /// A looping clip repeats its markers every cycle, in events as in battle (Android v1.0.31 has no
+    /// first-cycle-only restriction; the stage-10 spear loop was fixed at its root by reverting the
+    /// soldier to his 'a' sheet, so the iOS-only restriction that masked it is gone).
     func playUnitAnimationSfx(_ nowMs: Int64) {
         guard vfs != nil, config.sfxEnabled else { return }
         for slot in units {
@@ -90,7 +89,7 @@ extension GameEngine {
             var last = unit.sfxClockLastMs
             if elapsed <= last { continue }
             let total = Int64(clip.totalDurationMs)
-            let sfxLoops = GameEngine.animationSfxLoops(animLoop: unit.animLoop, inBattle: isInBattleState())
+            let sfxLoops = unit.animLoop
             if sfxLoops {
                 if elapsed - last > total { last = elapsed - total }
             } else {
@@ -210,6 +209,12 @@ extension GameEngine {
         getSpriteForUnit(unit, unit.activeAnimName)
     }
 
+    /// Android `getSpriteForUnitPose`: the sheet holding the named pose of this unit
+    /// (the unit card's STAND picture for monsters without a face bitmap).
+    public func getSpriteForUnitPose(_ unit: Unit, _ animationName: String) -> ApdSprite? {
+        getSpriteForUnit(unit, animationName)
+    }
+
     func hasValidExactClip(_ sprite: ApdSprite?, _ name: String) -> Bool {
         guard let s = sprite else { return false }
         return s.hasCompleteFrames(s.anims[name])
@@ -231,14 +236,28 @@ extension GameEngine {
             var base = unit.customApdName == nil ? String(format: "char_%02ld", unit.raceId) : unit.customApdName!.lowercased()
             if unit.customApdName == nil || GameEngine.isCharSheetName(base) {
                 if unit.customApdName != nil { base = String(base.dropLast()) }
-                for letter in ["a", "b", "d", "v"] {
+                // Android v1.0.31: the 'e' sheet is searched too (event clips such as CHAR_55V f.event/b.event
+                // for 건트's recovery, and cast sheets that carry prefixed clips).
+                for letter in ["a", "b", "d", "e", "v"] {
                     let sheet = getSpriteCached(base + letter)
                     if hasValidExactClip(sheet, upper) { return sheet }
                 }
             }
         }
         if (unit.customApdName != nil && !unit.customApdName!.isEmpty) || unit.spriteSuffix != "a" {
-            return getSpriteCached(unit.getSpriteAssetName())
+            let custom = getSpriteCached(unit.getSpriteAssetName())
+            // Android v1.0.31: a char_XX[b-z] sheet with no STAND/SET (stage 10 soldier's char_21b) would fall
+            // back to its first clip — B.ATTACK1, spear swing battle11.wav looping through the York dialogue.
+            // Standing units resolve to the 'a' sheet instead.
+            if (upper == "STAND" || upper == "SET"), let custom = custom,
+               !custom.hasExactOrPrefixedAnim("STAND"), !custom.hasExactOrPrefixedAnim("SET") {
+                let asset = unit.getSpriteAssetName().lowercased()
+                if GameEngine.isCharSheetName(asset), !asset.hasSuffix("a"),
+                   let sheetA = getSpriteCached(String(asset.dropLast()) + "a") {
+                    return sheetA
+                }
+            }
+            return custom
         }
         if sub.hasPrefix("WALK") || sub.hasPrefix("RUN") || sub.hasPrefix("ROLL") {
             if !isFt2() && (sub.hasPrefix("WALK") || sub.hasPrefix("ROLL")),

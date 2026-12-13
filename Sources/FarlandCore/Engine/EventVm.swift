@@ -1148,6 +1148,21 @@ public final class EventVm {
                 u.curHp = 0
             }
             return false
+        case 21:
+            // Android v1.0.31 (FT.EXE 0x41c4f0): 건트 (uid 15) recovering after the stage 9 fight. He is still
+            // STATUS_DEAD, so revive his presentation only — visible, fully opaque, no death fade — and loop
+            // CHAR_55V's f.event/b.event by facing. startScriptedAnimation latches eventPosed, which is what
+            // keeps a fallen non-ally drawn outside battle.
+            if let u = engine.findUnitById(15) {
+                u.visible = true
+                u.spriteAlpha = 1
+                u.spriteAlphaTarget = 1
+                u.dyingStartMs = 0
+                u.dyingUntilMs = 0
+                let clip = (u.dir == 2 || u.dir == 3) ? "b.event" : "f.event"
+                u.startScriptedAnimation(clip, true, now, ApdSprite.isDirFlipped(u.dir), false)
+            }
+            return false
         case 22:
             if let u = engine.findUnitById(14) { engine.setUnitAlphaFade(u, 0.0, 1.0, 2.5) }
             return false
