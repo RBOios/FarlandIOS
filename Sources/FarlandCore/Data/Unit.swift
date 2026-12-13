@@ -150,7 +150,8 @@ public final class Unit {
     }
 
     public func getDisplayName(_ gd: GameData) -> String {
-        if team <= 1 && unitId >= 1 && unitId < 30 {
+        // Named enemies (e.g. FT1 건트, unitId 15) show their character name, not their race name (타이탄).
+        if (team <= 1 || isBossOrNamed(gd)) && unitId >= 1 && unitId < 30 {
             let n = gd.getCharName(unitId)
             if !n.hasPrefix("유닛 #") { return n }
         }

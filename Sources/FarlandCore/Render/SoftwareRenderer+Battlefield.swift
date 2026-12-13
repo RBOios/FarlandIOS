@@ -238,7 +238,7 @@ extension SoftwareRenderer {
 
     /// Android v1.0.28: FT1 EVENT08 'complete' poses a knocked-out T.T.; keep fallen script-directed units drawn outside battle.
     static func isEventPosedFallen(_ engine: GameEngine, _ u: Unit) -> Bool {
-        u.eventPosed && u.status == Unit.STATUS_DEAD && !engine.isInBattleState()
+        u.eventPosed && (u.status == Unit.STATUS_DEAD || u.curHp <= 0) && !engine.isInBattleState()
     }
 
     /// Depth diagonal for painter ordering. A scripted clip with displacement (FT1 "shadowN"/"damageN" of T.T.'s

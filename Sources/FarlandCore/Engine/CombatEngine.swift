@@ -328,7 +328,8 @@ public final class CombatEngine {
                 continue
             } else if magic.targetSide == 1 {
                 if unit.isSameSide(t) { results.append(applySupportMagic(gd, unit, t, magic)) }
-            } else if magic.targetSide == 0 && !unit.isHostileTo(t) {
+            } else if magic.targetSide == 0 && !unit.isHostileTo(t) && !(magic.id == 31 && t !== unit) {
+                // 오더 (id 31) turns the target to the caster's facing; allies are valid targets too (report 2026-12-13).
                 continue
             } else if magic.targetSide == 2 && t === unit {
                 continue

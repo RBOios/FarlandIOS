@@ -62,6 +62,10 @@ extension GameEngine {
         }
     }
 
+    /// Looping clips repeat their step sfx only in battle; in event/dialogue scenes the markers play once,
+    /// so a background soldier's spear swing does not keep sounding through a conversation (report 2026-12-13).
+    static func animationSfxLoops(animLoop: Bool, inBattle: Bool) -> Bool { animLoop && inBattle }
+
     /// Called every frame (Java `update`): plays the step sfx of the animations that are running.
     func playUnitAnimationSfx(_ nowMs: Int64) {
         guard vfs != nil, config.sfxEnabled else { return }
@@ -86,7 +90,8 @@ extension GameEngine {
             var last = unit.sfxClockLastMs
             if elapsed <= last { continue }
             let total = Int64(clip.totalDurationMs)
-            if unit.animLoop {
+            let sfxLoops = GameEngine.animationSfxLoops(animLoop: unit.animLoop, inBattle: isInBattleState())
+            if sfxLoops {
                 if elapsed - last > total { last = elapsed - total }
             } else {
                 if last >= total { continue }
@@ -103,7 +108,7 @@ extension GameEngine {
                     }
                     t += Int64(max(16, step.durationMs))
                 }
-                if !unit.animLoop { break }
+                if !sfxLoops { break }
                 cycleStart += total
             }
             unit.sfxClockLastMs = elapsed

@@ -90,7 +90,8 @@ extension GameEngine {
         if magic.targetSide == 1 {
             if !caster.isSameSide(t) { return false }
         } else if magic.targetSide == 0 {
-            if !caster.isHostileTo(t) { return false }
+            // 오더 (id 31) may target allies (not the caster); see CombatEngine.executeMagic.
+            if !caster.isHostileTo(t) && !(magic.id == 31 && t !== caster) { return false }
         } else if t === caster {
             return false
         }
@@ -523,6 +524,14 @@ extension GameEngine {
         }
     }
 
+    /// Pure heals (Aid 22 / Earth 32 / Healing 40) that restored nothing earn no EXP, as in the original
+    /// (report 2026-12-13). Buffs and cures also have damage == 0 but still earn their support EXP.
+    static func spellResultEarnsExp(magicId: Int, damage: Int, missed: Bool) -> Bool {
+        if missed { return false }
+        if (magicId == 22 || magicId == 32 || magicId == 40) && damage == 0 { return false }
+        return true
+    }
+
     func presentPlayerSpellImpact(_ unit: Unit, _ magic: GameData.MagicDef, _ results: [CombatEngine.ActionResult], _ skipAnim: Bool) {
         guard let data = data else { return }
         let now = currentNowMs()
@@ -544,7 +553,7 @@ extension GameEngine {
                 showCombatPopup(r.target, r)
             }
             let support = magic.isHealingOrSupport() || !unit.isHostileTo(r.target)
-            if !r.missed {
+            if GameEngine.spellResultEarnsExp(magicId: magic.id, damage: r.damage, missed: r.missed) {
                 var halvings = 0
                 if support {
                     halvings = supportIndex

@@ -49,8 +49,10 @@ final class RendererBattlefieldTests: XCTestCase {
             XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u), "battle corpses still vanish")
         }
         e.state = .event
-        u.status = 0
+        u.status = 0; u.curHp = 10
         XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u))
+        u.curHp = 0                                              // HP 0 without the dead status still counts as fallen
+        XCTAssertTrue(SoftwareRenderer.isEventPosedFallen(e, u))
         u.status = FarlandCore.Unit.STATUS_DEAD
         e.startUnitDeathFade(u, 2000, false)                     // a fresh battle death clears the latch
         XCTAssertFalse(u.eventPosed)

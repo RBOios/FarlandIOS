@@ -136,6 +136,13 @@ final class GameEngineAssetsTests: XCTestCase {
         e.playUnitAnimationSfx(1000)            // no vfs: no-op
     }
 
+    func testAnimationSfxLoopsOnlyInBattle() {
+        // Report 2026-12-13: a background soldier's spear swing kept sounding through dialogue.
+        XCTAssertTrue(GameEngine.animationSfxLoops(animLoop: true, inBattle: true))
+        XCTAssertFalse(GameEngine.animationSfxLoops(animLoop: true, inBattle: false))
+        XCTAssertFalse(GameEngine.animationSfxLoops(animLoop: false, inBattle: true))
+    }
+
     func testCharSheetNamePattern() {
         XCTAssertTrue(GameEngine.isCharSheetName("char_12b"))
         XCTAssertFalse(GameEngine.isCharSheetName("char_12"))

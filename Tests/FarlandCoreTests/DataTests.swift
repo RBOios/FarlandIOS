@@ -127,6 +127,22 @@ final class GameDataDefTests: XCTestCase {
         XCTAssertFalse(inn.contains(100, 190))
     }
 
+    func testNamedEnemyDisplayName() throws {
+        // Report 2026-12-13: FT1 건트 (unitId 15, enemy team) showed as his race name 타이탄 in the unit list.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ft-name-\(UUID().uuidString)")
+        let dataDir = root.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        var race = [UInt8](repeating: 0, count: 86 * 2)
+        race.replaceSubrange(86..<(86 + 5), with: Array("TITAN".utf8))
+        try Data(race).write(to: dataDir.appendingPathComponent("race.dat"))
+        let gd = GameData.load(try GameVfs(source: root, cacheDir: nil), hard: false, newData: false)
+        let gant = FarlandCore.Unit(); gant.unitId = 15; gant.team = 2; gant.raceId = 1; gant.curHp = 10
+        XCTAssertEqual(gant.getDisplayName(gd), "건트")
+        let mob = FarlandCore.Unit(); mob.unitId = 10; mob.team = 2; mob.raceId = 1; mob.curHp = 10
+        XCTAssertEqual(mob.getDisplayName(gd), "TITAN")          // generic monsters keep the race name
+    }
+
     func testStringTableSizes() {
         XCTAssertEqual(GameData.FT1_CHAR_NAMES.count, 30)
         XCTAssertEqual(GameData.FT2_CHAR_NAMES.count, 30)
@@ -208,6 +224,18 @@ final class SaveDataTests: XCTestCase {
         XCTAssertEqual(info[3].stageId, 7)
         XCTAssertEqual(info[3].gold, 4321)
         XCTAssertFalse(info[4].exists)
+    }
+
+    func testLoadRebuildsTurnHeldByStatus() throws {
+        // Report 2026-12-13: curing after a mid-turn load must restore that turn's move/action.
+        let dir = tempDir()
+        let s = SaveData(); fill(s)
+        let u = s.units[0]
+        u.team = 0; u.status = 3; u.canMove = false; u.canAct = false   // asleep, held this turn
+        XCTAssertTrue(s.saveToSlot(dir, 1, .ft1))
+        let l = try XCTUnwrap(SaveData.loadFromSlot(dir, nil, 1, .ft1))
+        XCTAssertTrue(l.units[0].turnHeldByStatus)
+        XCTAssertFalse(l.units[1].turnHeldByStatus)
     }
 
     func testRoundTripFT2() throws {

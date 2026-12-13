@@ -28,6 +28,30 @@ final class GameEngineCombatTests: XCTestCase {
         e.startUnitDeathFade(nil, 1000, true)               // nil target is a no-op
     }
 
+    func testHealWithNoRecoveryEarnsNoExp() {
+        // Report 2026-12-13: Aid/Earth/Healing on a full-HP target earns no EXP, as in the original.
+        for id in [22, 32, 40] {
+            XCTAssertFalse(GameEngine.spellResultEarnsExp(magicId: id, damage: 0, missed: false))
+            XCTAssertTrue(GameEngine.spellResultEarnsExp(magicId: id, damage: -12, missed: false))
+        }
+        XCTAssertTrue(GameEngine.spellResultEarnsExp(magicId: 3, damage: 0, missed: false))   // buffs still earn
+        XCTAssertFalse(GameEngine.spellResultEarnsExp(magicId: 40, damage: -12, missed: true))
+    }
+
+    func testOrderMayTargetAlliesButNotCaster() {
+        // Report 2026-12-13: 오더 (id 31) was unusable with only allies present.
+        let e = make()
+        let caster = put(e, 0, id: 9, team: 0)
+        let ally = put(e, 1, id: 1, team: 0)
+        let enemy = put(e, 10, id: 30, team: 2)
+        let order = GameData.MagicDef(id: 31, name: "오더", shortTag: "", desc: "", learnLevel: 1, mpCost: 1,
+                                      elemFW: 0, elemWE: 0, elemLD: 0, minRange: 1, maxRange: 3,
+                                      apdName: "", wavName: "", targetSide: 0, aoeType: 0, learnMask: 0)
+        XCTAssertTrue(GameEngine.spellEffectTargetFilter(order, caster, ally))
+        XCTAssertTrue(GameEngine.spellEffectTargetFilter(order, caster, enemy))
+        XCTAssertFalse(GameEngine.spellEffectTargetFilter(order, caster, caster))
+    }
+
     func testSpellTargetStateRestoresHpStatusAndRecovery() {
         let e = make()
         let u = put(e, 0, id: 1, team: 0)

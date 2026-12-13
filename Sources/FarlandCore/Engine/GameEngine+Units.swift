@@ -171,6 +171,9 @@ extension GameEngine {
                 u.canAct = true
                 u.activeAnimName = "SET"
                 u.animLoop = true
+                // A unit placed already fallen (FT1 stage 10: 건트 recovering after the stage 9 fight) is an
+                // event actor; latch it like a scripted pose so the renderer keeps it drawn outside battle.
+                if u.status == Unit.STATUS_DEAD { u.eventPosed = true }
             }
         }
     }

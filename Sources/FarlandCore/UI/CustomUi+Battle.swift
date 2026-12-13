@@ -4,7 +4,7 @@
 // Verified against smali where jadx was unclear:
 //  * `drawProportionalPortrait`: the aspect ratio is a FLOAT division (`int-to-float` + `div-float`); jadx printed
 //    `width / height` as if it were an int division.
-//  * The `case 6` that jadx prints as `Unit.STATUS_SILENCE` in `executeBattleAction` is simply menu entry 6 ("스테이터스");
+//  * Menu entry 5 is "스테이터스" (the old "대기" entry was removed in v1.0.33: staying in place via "이동" picks a facing);
 //    in `battleActionEnabled` the entry-2 (magic) check really is `status != STATUS_SILENCE` (silence is 6 since v1.0.57).
 //  * `renderBattleSubUi` has two "Code duplicated" jadx warnings; they only concern the tail (hint banner) and the logic
 //    is unchanged by the duplication.
@@ -24,18 +24,20 @@ extension CustomUi {
     func battleActionEnabled(_ unit: Unit?, _ index: Int) -> Bool {
         guard let unit = unit else { return false }
         switch index {
-        case 0: return unit.canMove && !eng.hasPlannedPlayerMove()
+        // v1.0.33: "이동" also ends the turn in place (own tile / already moved -> facing choice),
+        // so it stays enabled while the unit can still act even after its move is spent.
+        case 0: return unit.canMove || unit.canAct
         case 1, 3: return unit.canAct
         case 2: return unit.canAct && unit.status != Unit.STATUS_SILENCE
         default: return true
         }
     }
 
-    /// Moves the action-menu focus to the next enabled entry (Java: floorMod over 7 entries; "대기" is always enabled).
+    /// Moves the action-menu focus to the next enabled entry (floorMod over 6 entries).
     func moveBattleActionFocus(_ delta: Int, _ unit: Unit?) {
         guard let unit = unit else { return }
         repeat {
-            actionMenuIdx = (((actionMenuIdx + delta) % 7) + 7) % 7
+            actionMenuIdx = (((actionMenuIdx + delta) % 6) + 6) % 6
         } while !battleActionEnabled(unit, actionMenuIdx)
     }
 
@@ -43,15 +45,20 @@ extension CustomUi {
         guard battleActionEnabled(eng.selectedUnit, index) else { return }
         eng.playWav("click", false)
         switch index {
-        case 0: eng.beginMoveSelect()
+        case 0:
+            // Move spent (or already planned): "이동" stays in place and picks the facing, ending the turn.
+            if let u = eng.selectedUnit, u.canMove, !eng.hasPlannedPlayerMove() {
+                eng.beginMoveSelect()
+            } else {
+                eng.waitSelectedUnit()
+            }
         case 1: eng.beginAttackSelect()
         case 2: eng.beginMagicPick()
         case 3: eng.beginItemPick()
         case 4:
             if let u = eng.selectedUnit { openUnitSheetFor(u) }
             sheetTab = 1
-        case 5: eng.waitSelectedUnit()
-        case 6:
+        case 5:
             if let u = eng.selectedUnit { openUnitSheetFor(u) }
             sheetTab = 0
         default: break
@@ -212,60 +219,22 @@ extension CustomUi {
         return w
     }
 
-    func originalUnitWindowUnit() -> Unit? {
-        guard eng.config.originalUi, eng.state == .battlePlayer, overlay == .none, eng.currentMap != nil else { return nil }
+    /// Unit shown on the remaster info card (v1.0.33: the original-style unit window was unified into this card).
+    /// The cursor unit wins; with no unit under the cursor the selected unit is shown, as the old window did.
+    /// An object under the cursor returns nil so its own card (name / gold) is shown instead.
+    func unitCardUnit() -> Unit? {
+        guard eng.state == .battlePlayer, overlay == .none, eng.currentMap != nil else { return nil }
         var unit = eng.findUnitAt(eng.cursorX, eng.cursorY)
         if let selected = eng.selectedUnit, let preview = eng.getPlayerMovePreview(selected),
            preview.x == eng.cursorX, preview.y == eng.cursorY {
             unit = selected
         }
-        if unit == nil { unit = eng.selectedUnit }
-        guard let result = unit, result.isActive(), result.team != 7 else { return nil }
-        return result
-    }
-
-    func renderOriginalUnitWindow(_ c: UiCanvas) {
-        guard let unit = originalUnitWindowUnit(), let map = eng.currentMap else { return }
-        let f = Float(vpW) / 640
-        let p = map.tileToMapPixel(eng.cursorX, eng.cursorY)
-        // The window sits on the left when the cursor is in the right part of the screen, otherwise on the right.
-        let x = Float(vpX) + (((Float(p.x) - eng.camX) >= 352 ? 2 : 343) * f)
-        let y = Float(vpY) + 384 * f
-        let w = 296 * f
-        let h = f * 93
-        c.fillRect(x, y, w, h, argb(eng.isFt2() ? -1726205279 : -532005746))
-        let f6 = f * 2
-        c.strokeRoundRect(x, y, w, h, f6, f * 3, argb(-10864104))
-        c.strokeRoundRect(x + f, y + f, w - f6, h - f6, f6, f * 1.6, argb(-3630512))
-
-        if let sprite = eng.getSpriteForUnit(unit) {
-            let key = ObjectIdentifier(sprite)
-            let pixels: [UInt32]
-            if let cached = unitWindowSprites[key] {
-                pixels = cached.pixels
-            } else {
-                var buffer = [UInt32](repeating: 0, count: 9600)
-                sprite.drawAnimAtTime(&buffer, dstW: 96, dstH: 100, x: 48, y: 92, anim: sprite.findAnim("STAND", 0),
-                                      timeMs: 0, loop: false, flip: false, alpha: 255)
-                unitWindowSprites[key] = (sprite, buffer)          // keeps the sprite alive: ids are never reused
-                pixels = buffer
-            }
-            c.drawBitmap(pixels, 96, 100, JavaMath.round((-22 * f) + x), JavaMath.round((-48 * f) + y),
-                         JavaMath.round(144 * f), JavaMath.round(150 * f))
+        if let unit = unit {
+            guard unit.isActive(), unit.team != 7 else { return nil }
+            return unit
         }
-
-        let nameSize = 16 * f
-        let nameY = (34 * f) + y
-        c.drawText(unitName(unit), x + 122 * f, nameY, nameSize, argb(-986896), false, 0)
-        c.drawText(unit.getStatusText(), x + 286 * f, nameY, nameSize, argb(-986896), false, 2)
-        let labelX = (100 * f) + x
-        let labelSize = 13 * f
-        c.drawText("HP", labelX, y + 55 * f, labelSize, argb(-986896), false, 0)
-        c.drawText("MP", labelX, y + 79 * f, labelSize, argb(-986896), false, 0)
-        let hpW = Float(min(max(0, unit.curHp), 170)) * f
-        let mpW = Float(min(max(0, unit.curMp), 170)) * f
-        if hpW > 0 { c.fillRect(x + f * 120, y + 45 * f, hpW, f * 7, argb(-12795844)) }
-        if mpW > 0 { c.fillRect(x + 120 * f, y + 69 * f, mpW, f * 7, argb(-12808976)) }
+        guard let selected = eng.selectedUnit, selected.isActive(), selected.team != 7 else { return nil }
+        return selected
     }
 
     // MARK: - battle HUD
@@ -328,9 +297,9 @@ extension CustomUi {
             }
         }
 
-        // Info card for the tile under the cursor (hidden while the "original UI" unit window is shown).
-        guard let map = eng.currentMap, map.inBounds(eng.cursorX, eng.cursorY), originalUnitWindowUnit() == nil else { return }
-        let hovered = eng.findAnyUnitOrObjectAt(eng.cursorX, eng.cursorY)
+        // Info card for the tile under the cursor (v1.0.33: unified unit window; selected unit as fallback).
+        guard let map = eng.currentMap, map.inBounds(eng.cursorX, eng.cursorY) else { return }
+        let hovered = unitCardUnit() ?? eng.findAnyUnitOrObjectAt(eng.cursorX, eng.cursorY)
         let tile = map.getTile(eng.cursorX, eng.cursorY)
         let padLayout = eng.isVirtualPadModeActive() && !portrait
         let preferredX: Float = padLayout ? (dp(210) * max(0.85, cfg.padScale)) + dp(18) : dp(16)
@@ -384,16 +353,16 @@ extension CustomUi {
 
         // action menu
         if eng.battleSub == .actionMenu, let unit = eng.selectedUnit {
-            let labels = ["이동", "공격", "마법", "도구", "장비", "대기", "스테이터스"]
+            let labels = ["이동", "공격", "마법", "도구", "장비", "스테이터스"]
             let w = dp(276)
             let top = portrait ? dp(124) : dp(72)
-            let rowH = portrait ? min(dp(56), ((sh - top) - dp(74)) / 7) : dp(56)
-            let h = (7 * rowH) + dp(66)
+            let rowH = portrait ? min(dp(56), ((sh - top) - dp(74)) / 6) : dp(56)
+            let h = (6 * rowH) + dp(66)
             let x = max(dp(16), (sw - w) - padRight)
             drawRpgWindow(c, x, top, w, h, -267446226, UiPal.goldBright)
             c.fillRoundRect(x + 4, top + 4, w - 8, dp(48), dp(8), argb(UiPal.winHdr))
             c.drawText(unitName(unit), x + w / 2, top + dp(36), sp(23), argb(UiPal.goldBright), true, 1)
-            for i in 0..<7 {
+            for i in 0..<6 {
                 let enabled = battleActionEnabled(unit, i)
                 var onTap: (() -> Void)? = nil
                 if enabled {
@@ -515,7 +484,7 @@ extension CustomUi {
         var hint: String?
         switch eng.battleSub {
         case .moveSelect:
-            hint = "이동할 파란 타일 선택 (B 취소)"
+            hint = "이동할 파란 타일 선택 · 제자리 선택 시 방향 지정 (B 취소)"
         case .attackSelect:
             hint = eng.hasPlannedPlayerMove() ? "이동 후 공격할 적을 선택하세요 (B 취소)" : "공격할 적을 선택하세요 (B 취소)"
         case .magicTarget:
@@ -526,7 +495,7 @@ extension CustomUi {
             // Android v1.0.16: after choosing a facing the unit may still attack / cast (B) — say so, and offer a button.
             let canStillAct = !eng.waitDirAfterAction && (eng.selectedUnit?.canAct ?? false)
             if eng.waitDirAfterMove { hint = "바라볼 방향 선택 · 확인 후 공격·마법·도구 가능" }
-            else { hint = canStillAct ? "바라볼 방향 선택 · 확인하면 대기(턴 종료)" : "바라볼 방향 선택 (화살표 선택 · 확인)" }
+            else { hint = canStillAct ? "바라볼 방향 선택 · 확인하면 턴 종료" : "바라볼 방향 선택 (화살표 선택 · 확인)" }
         default:
             hint = nil
         }

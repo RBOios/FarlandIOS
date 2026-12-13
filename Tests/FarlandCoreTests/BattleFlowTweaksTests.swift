@@ -71,6 +71,56 @@ final class BattleFlowTweaksTests: XCTestCase {
         XCTAssertFalse(e.isMapConfirmBlocked(e.currentNowMs()))
     }
 
+    func testOwnTileInMoveSelectPicksFacingAndEndsTurn() {
+        // v1.0.33: "이동" -> own tile -> facing choice -> turn ends (replaces the "대기" menu entry).
+        let (e, _, _) = make()
+        let h = hero(); h.mapX = 2; h.mapY = 2; h.canMove = true; h.canAct = true
+        e.units[0] = h
+        e.selectedUnit = h
+        e.state = .battlePlayer
+        e.currentMap = Fm2Map.synthetic(grid: 6) { _, _ in
+            Fm2Map.Tile(height: 0, blockA: 0, blockB: 0, terrain: 1, parts: [])
+        }
+        let moveMap = Pathfinder.MoveMap(6)
+        moveMap.cost[2 * 6 + 2] = 0
+        e.currentMoveMap = moveMap
+        e.battleSub = .moveSelect
+        e.cursorX = 2; e.cursorY = 2
+        e.selectTileAtCursor()
+        XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertFalse(e.waitDirAfterMove)
+        XCTAssertFalse(e.waitDirAfterAction)
+        e.selectWaitDirection(1)
+        e.confirmWaitFacing()
+        XCTAssertEqual(h.dir, 1)
+        XCTAssertFalse(h.canMove)
+        XCTAssertFalse(h.canAct)
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertNil(e.selectedUnit)
+    }
+
+    func testActingInPlaceKeepsTheMove() {
+        // v1.0.33: attack / magic / item in place must not spend the move (FT1 and FT2 alike).
+        let (e, _, _) = make()
+        let h = hero(); h.canMove = true; h.canAct = true
+        e.units[0] = h
+        e.selectedUnit = h
+        e.state = .battlePlayer
+        e.actionInProgressUnit = h                              // set by the attack / magic / item executors
+        e.finishUnitTurn(h)
+        XCTAssertFalse(h.canAct)
+        XCTAssertTrue(h.canMove)                                // still free to move afterwards
+        XCTAssertEqual(e.countUnactedAllies(), 1)
+
+        // Ending the turn afterwards (own-tile facing) spends the move for good.
+        e.selectedUnit = h
+        e.waitSelectedUnit()
+        XCTAssertEqual(e.battleSub, .waitDir)
+        e.confirmWaitFacing()
+        XCTAssertFalse(h.canMove)
+        XCTAssertFalse(h.canAct)
+    }
+
     func testWithoutAutoAttackTheActionMenuOpensAsBefore() {
         let (e, _, _) = make()
         let h = hero()

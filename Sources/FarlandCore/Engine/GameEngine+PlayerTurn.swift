@@ -190,7 +190,9 @@ extension GameEngine {
                 plannedPlayerMove = PlayerMovePreview(path)
                 commitPlayerMove(nil) { [weak self] in self?.openSelectedActionMenu() }
             } else {
-                openSelectedActionMenu()
+                // v1.0.33: confirming the unit's own tile stays in place and picks the facing (ends the turn);
+                // cancel from the facing choice returns to the action menu.
+                waitSelectedUnit()
             }
             playWav("click", false)
 

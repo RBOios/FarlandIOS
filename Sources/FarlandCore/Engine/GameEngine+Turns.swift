@@ -250,9 +250,11 @@ extension GameEngine {
         offerCompletedPlayerTurn()
     }
 
-    /// FT1 player units that moved AND acted may keep their move. Clears `actionInProgressUnit` when it matches (side effect!).
+    /// A player unit that acted in place keeps its move (move and action are separate; v1.0.33 extends the
+    /// FT1 rule to FT2, where acting used to spend the move). A unit that already moved has canMove == false
+    /// already, so this only preserves an unspent move. Clears `actionInProgressUnit` when it matches (side effect!).
     func keepsMoveAfterAction(_ unit: Unit) -> Bool {
-        let keep = !isFt2() && unit === actionInProgressUnit && unit.isPlayerControlled() && unit.isAlive()
+        let keep = unit === actionInProgressUnit && unit.isPlayerControlled() && unit.isAlive()
         if unit === actionInProgressUnit { actionInProgressUnit = nil }
         return keep
     }

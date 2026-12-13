@@ -99,6 +99,22 @@ final class GameEngineTurnsTests: XCTestCase {
         XCTAssertEqual(u.aiState, 90)
     }
 
+    func testCuredAllyActsAgainSameTurnButActedUnitDoesNot() {
+        // Report 2026-12-13: status cure must restore the turn for a unit held by status at turn start.
+        let e = make()
+        let held = put(e, 0, id: 1, team: 0)
+        held.status = 3
+        let acted = put(e, 1, id: 2, team: 0)
+        e.refreshAllUnitsForTurn()
+        XCTAssertTrue(held.turnHeldByStatus)
+        XCTAssertFalse(held.canMove || held.canAct)
+        acted.canMove = false; acted.canAct = false; acted.status = 3   // acted, then put to sleep
+        held.status = 0; acted.status = 0                               // both cured
+        e.restoreCuredAllies()
+        XCTAssertTrue(held.canMove && held.canAct)
+        XCTAssertFalse(acted.canMove || acted.canAct)                   // no extra turn
+    }
+
     func testEndPlayerTurnQueuesConfusedPartyMembersBeforeEnemies() {
         let e = make()
         e.state = .battlePlayer

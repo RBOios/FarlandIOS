@@ -82,8 +82,6 @@ public final class CustomUi: GameUi {
     var itemPickIdx = 0
     var sheetTab = 0                       // set by the action menu's "장비" / "스테이터스" before the unit sheet (5b-3) opens
     var townMenuSpots: [Int] = []
-    /// One 96x100 stand-frame buffer per sprite (Java IdentityHashMap). The sprite is stored too so its id is never reused.
-    var unitWindowSprites: [ObjectIdentifier: (sprite: ApdSprite, pixels: [UInt32])] = [:]
     var minimapOverview: MapOverview? = nil
     /// Android v1.0.16: tight-cropped STAND picture of monsters (they have no face bitmap) for the unit list.
     var spritePortraitCache: [ObjectIdentifier: (sprite: ApdSprite, portrait: (w: Int, h: Int, px: [UInt32])?)] = [:]
@@ -162,7 +160,9 @@ public final class CustomUi: GameUi {
 
     public func openActionMenu(_ unit: Unit) {
         actionMenuIdx = 0
-        if battleActionEnabled(unit, 0) { return }
+        // v1.0.33: "이동" stays enabled after the move is spent (it ends the turn in place), but do not
+        // focus it then: a stray confirm right after moving must not end the turn instead of attacking.
+        if unit.canMove && !eng.hasPlannedPlayerMove() { return }
         moveBattleActionFocus(1, unit)
     }
 
@@ -464,7 +464,6 @@ public final class CustomUi: GameUi {
             renderTownHud(canvas)
         } else if eng.isInBattleState() {
             renderBattleHud(canvas)
-            if !eng.isExpWindowVisible(nowMs) { renderOriginalUnitWindow(canvas) }
             if overlay == .none { renderBattleSubUi(canvas) }
         }
 

@@ -52,7 +52,7 @@ final class CustomUiBattleTests: XCTestCase {
     func testActionEnabledRules() {
         let (_, ui) = make()
         let normal = hero()
-        for i in 0..<7 { XCTAssertTrue(ui.battleActionEnabled(normal, i), "entry \(i)") }
+        for i in 0..<6 { XCTAssertTrue(ui.battleActionEnabled(normal, i), "entry \(i)") }
         XCTAssertFalse(ui.battleActionEnabled(nil, 5))
 
         let silenced = hero(status: Unit.STATUS_SILENCE)
@@ -61,7 +61,7 @@ final class CustomUiBattleTests: XCTestCase {
         XCTAssertTrue(ui.battleActionEnabled(hero(status: Unit.STATUS_CONFUSE), 2))   // confuse (7) does not block magic here
 
         let spent = hero(canMove: false, canAct: false)
-        XCTAssertEqual((0..<7).filter { ui.battleActionEnabled(spent, $0) }, [4, 5, 6])   // only equip / wait / status remain
+        XCTAssertEqual((0..<6).filter { ui.battleActionEnabled(spent, $0) }, [4, 5])   // only equip / status remain
     }
 
     func testOpenActionMenuSkipsDisabledFirstEntry() {
@@ -76,12 +76,11 @@ final class CustomUiBattleTests: XCTestCase {
 
     func testFocusMovementWrapsAndSkipsDisabled() {
         let (_, ui) = make()
-        let spent = hero(canMove: false, canAct: false)         // enabled: 4, 5, 6
+        let spent = hero(canMove: false, canAct: false)         // enabled: 4, 5
         ui.actionMenuIdx = 4
         ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 5)
-        ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 6)
         ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 4)    // wrapped over 0..3
-        ui.moveBattleActionFocus(-1, spent); XCTAssertEqual(ui.actionMenuIdx, 6)   // and backwards
+        ui.moveBattleActionFocus(-1, spent); XCTAssertEqual(ui.actionMenuIdx, 5)   // and backwards
     }
 
     // MARK: rendering + taps
@@ -91,11 +90,11 @@ final class CustomUiBattleTests: XCTestCase {
         let (e, ui) = battle(.actionMenu, unit: u)
         let canvas = Canvas()
         ui.render(canvas, 0)
-        for t in ["공격 (불가)", "마법 (불가)", "도구 (불가)", "이동 (불가)", "장비", "대기", "스테이터스"] {
+        for t in ["공격 (불가)", "마법 (불가)", "도구 (불가)", "이동 (불가)", "장비", "스테이터스"] {
             XCTAssertTrue(canvas.texts.contains(t), t)
         }
         let rows = ui.hitBoxes.filter { $0.id.hasPrefix("row_") }
-        XCTAssertEqual(rows.count, 3)                           // disabled rows are not tappable
+        XCTAssertEqual(rows.count, 2)                           // disabled rows are not tappable
 
         let box = rows[0]                                       // "장비" -> unit sheet tab 1
         ui.onPointerDown(box.x + box.w / 2, box.y + box.h / 2)
@@ -111,7 +110,7 @@ final class CustomUiBattleTests: XCTestCase {
         ui.openActionMenu(u)
         XCTAssertTrue(ui.onActionDown(.down)); XCTAssertEqual(ui.actionMenuIdx, 1)
         XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.actionMenuIdx, 0)
-        XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.actionMenuIdx, 6)
+        XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.actionMenuIdx, 5)
         // keys the engine must still see
         for a in [InputAction.menu, .unitList, .minimap, .nextUnit, .prevUnit] {
             XCTAssertFalse(ui.onActionDown(a), "\(a)")
@@ -167,7 +166,7 @@ final class CustomUiBattleTests: XCTestCase {
         e.config.originalUi = false
         let canvas = Canvas()
         ui.render(canvas, 0)
-        XCTAssertTrue(canvas.texts.contains("이동할 파란 타일 선택 (B 취소)"))
+        XCTAssertTrue(canvas.texts.contains("이동할 파란 타일 선택 · 제자리 선택 시 방향 지정 (B 취소)"))
     }
 
     func testOriginalStyleHintReplacesPlainBannerInLandscape() {
@@ -176,7 +175,7 @@ final class CustomUiBattleTests: XCTestCase {
         let canvas = Canvas()
         ui.render(canvas, 0)
         XCTAssertTrue(canvas.texts.contains("이동지의 블럭을 클릭 하십시오"))        // FT1 wording (no data => FT1)
-        XCTAssertFalse(canvas.texts.contains("이동할 파란 타일 선택 (B 취소)"))
+        XCTAssertFalse(canvas.texts.contains("이동할 파란 타일 선택 · 제자리 선택 시 방향 지정 (B 취소)"))
     }
 
     func testForecastCardTexts() {
@@ -225,9 +224,40 @@ final class CustomUiBattleTests: XCTestCase {
         XCTAssertTrue(canvas.texts.contains("Stage 7  |  턴 3  |  1234 G"))     // no GameData => plain "Stage N"
     }
 
-    func testOriginalUnitWindowNeedsAMap() {
+    func testUnitCardUnitNeedsAMap() {
         let (_, ui) = battle(.idle, unit: hero())
-        XCTAssertNil(ui.originalUnitWindowUnit())
+        XCTAssertNil(ui.unitCardUnit())
+    }
+
+    func testUnitCardUnitFallsBackToSelectedAndCursorWins() {
+        // v1.0.33: one remaster card for every unit window situation, originalUi on or off.
+        let selected = hero(); selected.mapX = 1; selected.mapY = 1
+        let (e, ui) = battle(.actionMenu, unit: selected)
+        e.units[0] = selected
+        e.currentMap = Fm2Map.synthetic(grid: 6) { _, _ in
+            Fm2Map.Tile(height: 0, blockA: 0, blockB: 0, terrain: 1, parts: [])
+        }
+        e.cursorX = 4; e.cursorY = 4                            // empty tile: selected unit card
+        e.config.originalUi = true
+        XCTAssertTrue(ui.unitCardUnit() === selected)
+        e.config.originalUi = false
+        XCTAssertTrue(ui.unitCardUnit() === selected)
+
+        let enemy = hero(); enemy.unitId = 20; enemy.team = 2; enemy.mapX = 4; enemy.mapY = 4
+        e.units[10] = enemy
+        XCTAssertTrue(ui.unitCardUnit() === enemy)              // cursor unit wins
+
+        let chest = hero(); chest.unitId = 80; chest.team = 7; chest.mapX = 3; chest.mapY = 3
+        e.units[11] = chest
+        e.cursorX = 3; e.cursorY = 3
+        XCTAssertNil(ui.unitCardUnit())                         // object card instead of the selected fallback
+    }
+
+    func testMoveEntryStaysEnabledAfterMoveSpent() {
+        // v1.0.33: no "대기" entry; "이동" ends the turn in place while the unit can still act.
+        let (_, ui) = make()
+        XCTAssertTrue(ui.battleActionEnabled(hero(canMove: false, canAct: true), 0))
+        XCTAssertFalse(ui.battleActionEnabled(hero(canMove: false, canAct: false), 0))
     }
 
     // MARK: portrait
