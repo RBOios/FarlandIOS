@@ -34,29 +34,36 @@ final class RendererBattlefieldTests: XCTestCase {
         XCTAssertFalse(SoftwareRenderer.isKnockedOutAlly(u))
     }
 
-    func testEventPosedFallenPredicate() {
+    func testEventFallenUnitPredicate() {
         // Android v1.0.28: FT1 chapter 8 T.T. is knocked out but script-posed, so it stays drawn outside battle.
         let e = make()
         let u = FarlandCore.Unit()
-        u.team = 2; u.unitId = 9; u.status = FarlandCore.Unit.STATUS_DEAD
+        u.team = 2; u.unitId = 10; u.status = FarlandCore.Unit.STATUS_DEAD
         e.state = .event
-        XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u), "not posed by a script yet")
+        XCTAssertFalse(SoftwareRenderer.isEventFallenUnit(e, u), "not posed by a script yet")
         u.startScriptedAnimation("DOWN_DAMAGE", false, 1000, false, false)
         XCTAssertTrue(u.eventPosed)
-        XCTAssertTrue(SoftwareRenderer.isEventPosedFallen(e, u))
+        XCTAssertTrue(SoftwareRenderer.isEventFallenUnit(e, u))
         for battle in [GameEngine.MasterState.battlePlayer, .battleAnim, .battleEnemy] {
             e.state = battle
-            XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u), "battle corpses still vanish")
+            XCTAssertFalse(SoftwareRenderer.isEventFallenUnit(e, u), "battle corpses still vanish")
         }
         e.state = .event
         u.status = 0; u.curHp = 10
-        XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u))
+        XCTAssertFalse(SoftwareRenderer.isEventFallenUnit(e, u))
         u.curHp = 0                                              // HP 0 without the dead status still counts as fallen
-        XCTAssertTrue(SoftwareRenderer.isEventPosedFallen(e, u))
+        XCTAssertTrue(SoftwareRenderer.isEventFallenUnit(e, u))
         u.status = FarlandCore.Unit.STATUS_DEAD
         e.startUnitDeathFade(u, 2000, false)                     // a fresh battle death clears the latch
         XCTAssertFalse(u.eventPosed)
-        XCTAssertFalse(SoftwareRenderer.isEventPosedFallen(e, u))
+        XCTAssertFalse(SoftwareRenderer.isEventFallenUnit(e, u))
+        // Android v1.0.32: a fallen named boss (FT1 Gant, uid 15) stays drawn in the cutscene even before SUB 21 poses it.
+        let gant = FarlandCore.Unit()
+        gant.team = 2; gant.unitId = 15; gant.status = FarlandCore.Unit.STATUS_DEAD
+        XCTAssertFalse(gant.eventPosed)
+        XCTAssertTrue(SoftwareRenderer.isEventFallenUnit(e, gant))
+        e.state = .battlePlayer
+        XCTAssertFalse(SoftwareRenderer.isEventFallenUnit(e, gant), "still vanishes in battle")
     }
 
     func testMoveYAtInterpolatesDisplacement() {

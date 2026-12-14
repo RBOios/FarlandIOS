@@ -76,7 +76,7 @@ extension SoftwareRenderer {
         for case let u? in engine.units
         where u.isActive() && u.visible
             && (u.isAlive() || u.dyingUntilMs > nowMs || u.team == 7 || u.customApdName != nil || SoftwareRenderer.isKnockedOutAlly(u)
-                || SoftwareRenderer.isEventPosedFallen(engine, u)) {
+                || SoftwareRenderer.isEventFallenUnit(engine, u)) {
             list.append(u)
         }
         depthNowMs = nowMs
@@ -238,9 +238,11 @@ extension SoftwareRenderer {
         u.team == 0 && u.status == 1 && u.unitId >= 1 && u.unitId <= 9
     }
 
-    /// Android v1.0.28: FT1 EVENT08 'complete' poses a knocked-out T.T.; keep fallen script-directed units drawn outside battle.
-    static func isEventPosedFallen(_ engine: GameEngine, _ u: Unit) -> Bool {
-        u.eventPosed && (u.status == Unit.STATUS_DEAD || u.curHp <= 0) && !engine.isInBattleState()
+    /// Android v1.0.32: during event cutscenes (FT1 EVENT08 T.T., EVENT09 Gant before/during SUB 21), fallen named
+    /// bosses and event-posed fallen units stay visible instead of vanishing until a later opcode poses them.
+    static func isEventFallenUnit(_ engine: GameEngine, _ u: Unit) -> Bool {
+        if (u.status != Unit.STATUS_DEAD && u.curHp > 0) || engine.isInBattleState() { return false }
+        return u.eventPosed || u.isBossOrNamed(engine.data)
     }
 
     /// Depth diagonal for painter ordering. A scripted clip with displacement (FT1 "shadowN"/"damageN" of T.T.'s
@@ -369,15 +371,15 @@ extension SoftwareRenderer {
             if alpha <= 3 { return }
         }
 
-        if SoftwareRenderer.isEventPosedFallen(engine, unit) && !unit.hasScriptedAnimation()
-            && unit.activeAnimName != "DOWN_DAMAGE" {
-            unit.activeAnimName = "DOWN_DAMAGE"
+        let koPose = engine.isFt2() ? "DEAD" : "DOWN_DAMAGE"
+        if SoftwareRenderer.isEventFallenUnit(engine, unit) && !unit.hasScriptedAnimation()
+            && unit.activeAnimName != koPose {
+            unit.activeAnimName = koPose
             unit.animLoop = false
             unit.animStartMs = now - 60000
         }
 
         let knocked = SoftwareRenderer.isKnockedOutAlly(unit)
-        let koPose = engine.isFt2() ? "DEAD" : "DOWN_DAMAGE"
         if knocked && !(unit.dyingUntilMs > now || unit.activeAnimName == koPose) {
             // Android v1.0.12 — FT.EXE 0x42a283 picks the body clip by status: status 1 (knocked out) -> DOWN_DAMAGE for every class,
             // with the SYSTEM.APD "DEAD" angel drawn over it. FT2 uses the sheet's DEAD clip.
@@ -387,7 +389,8 @@ extension SoftwareRenderer {
         }
 
         let drawAlpha: Int
-        if unit.isAlive() || unit.dyingUntilMs <= now || baseAlpha != 255 {
+        if unit.isAlive() || unit.dyingUntilMs <= now || baseAlpha != 255
+            || SoftwareRenderer.isEventFallenUnit(engine, unit) {
             let finished = unit.isPlayerControlled() && !unit.canMove && !unit.canAct && engine.isInBattleState() && baseAlpha == 255
             drawAlpha = finished ? 200 : alpha
         } else {
