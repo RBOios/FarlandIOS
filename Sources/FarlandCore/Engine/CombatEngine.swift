@@ -405,9 +405,9 @@ public final class CombatEngine {
         switch magic.id {
         case 2:
             if t.status == 5 || t.status == 8 {
-                let wasImmobile = t.isImmobileStatus()
+                let wasHeld = t.isPlayerUncontrollableStatus()
                 t.status = 0
-                t.onStatusCured(wasImmobile)
+                t.onStatusCured(wasHeld)
                 r.note = "상태회복!"
             } else { r.missed = true; r.note = "효과 없음" }
         case 3:
@@ -419,9 +419,9 @@ public final class CombatEngine {
             if t.status == 2 { t.status = 0; r.note = "해독!" } else { r.missed = true; r.note = "효과 없음" }
         case 13, 45:
             if t.status != 0 && t.status != 1 {
-                let wasImmobile = t.isImmobileStatus()
+                let wasHeld = t.isPlayerUncontrollableStatus()
                 t.status = 0
-                t.onStatusCured(wasImmobile)
+                t.onStatusCured(wasHeld)
                 r.note = "상태회복!"
             } else { r.missed = true; r.note = "효과 없음" }
         case 21:
@@ -448,9 +448,9 @@ public final class CombatEngine {
             r.note = "마항력 UP!"
         case 47:
             let wasAfflicted = t.status != 0 && t.status != 1
-            let wasImmobile = t.isImmobileStatus()
+            let wasHeld = t.isPlayerUncontrollableStatus()
             t.status = 0
-            t.onStatusCured(wasImmobile)
+            t.onStatusCured(wasHeld)
             let missing = max(0, t.maxHp - t.curHp)
             t.curHp = t.maxHp
             r.damage = -missing
@@ -607,9 +607,9 @@ public final class CombatEngine {
             return r
         }
         if item.specialMagicId == 68 || item.specialMagicId == 70 {
-            let wasImmobile = target.isImmobileStatus() && target.status != Unit.STATUS_DEAD
+            let wasHeld = target.isPlayerUncontrollableStatus() && target.status != Unit.STATUS_DEAD
             target.status = 0
-            target.onStatusCured(wasImmobile)   // Android v1.0.31: act again this turn
+            target.onStatusCured(wasHeld)   // Android v1.0.31: act again this turn
             r.note = "상태회복!"
         }
         if item.hpBonus > 0 {

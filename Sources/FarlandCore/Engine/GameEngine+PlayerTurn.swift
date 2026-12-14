@@ -145,7 +145,7 @@ extension GameEngine {
             if isMapConfirmBlocked(currentNowMs()) { return }
             playHaptic(.confirm)
             let u = findUnitAt(cursorX, cursorY)
-            if let u = u, u.isPlayerControlled(), u.canMove || u.canAct, !u.isImmobileStatus() {
+            if let u = u, u.isPlayerControlled(), u.canMove || u.canAct, !u.isPlayerUncontrollableStatus() {
                 selectedUnit = u
                 discardPlannedMove()
                 playWav("click", false)

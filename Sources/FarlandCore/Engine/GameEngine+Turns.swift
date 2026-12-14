@@ -270,7 +270,7 @@ extension GameEngine {
             guard i < units.count, let u = units[i], u.turnHeldByStatus else { continue }
             if !u.isActive() || !u.isAlive() || !u.isPlayerControlled() {
                 u.turnHeldByStatus = false
-            } else if !u.isImmobileStatus() {
+            } else if !u.isPlayerUncontrollableStatus() {
                 u.onStatusCured(true)
             }
         }

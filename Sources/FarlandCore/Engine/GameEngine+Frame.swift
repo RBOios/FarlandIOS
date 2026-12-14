@@ -104,7 +104,7 @@ extension GameEngine {
         }
         var ready: [Unit] = []
         for i in 0..<10 {
-            if let u = units[i], u.isPlayerControlled(), u.visible, u.isAlive(), !u.isImmobileStatus(), (u.canMove || u.canAct) {
+            if let u = units[i], u.isPlayerControlled(), u.visible, u.isAlive(), !u.isPlayerUncontrollableStatus(), (u.canMove || u.canAct) {
                 ready.append(u)
             }
         }
@@ -140,7 +140,7 @@ extension GameEngine {
         for i in 0..<10 {
             if let u = units[i], u.isPlayerControlled(), u.visible, u.isAlive() {
                 living.append(u)
-                if !u.isImmobileStatus() && (u.canMove || u.canAct) { ready.append(u) }
+                if !u.isPlayerUncontrollableStatus() && (u.canMove || u.canAct) { ready.append(u) }
             }
         }
         let list = ready.isEmpty ? living : ready

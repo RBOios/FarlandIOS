@@ -657,7 +657,7 @@ extension GameEngine {
                 // Android v1.0.31: rebuild the status-held turn flag on load (SaveData.readUnit
                 // already does this; kept here to match Android's loadGame and stay idempotent),
                 // so curing after a mid-turn load restores that turn's move/action.
-                if u.isImmobileStatus() && !u.canMove && !u.canAct {
+                if u.isPlayerUncontrollableStatus() && !u.canMove && !u.canAct {
                     u.turnHeldByStatus = true
                 }
                 // Android v1.0.31: strip premature RACE.DAT defaultMagics leaked into slots 0..3

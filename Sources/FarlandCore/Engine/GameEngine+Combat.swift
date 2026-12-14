@@ -696,11 +696,10 @@ extension GameEngine {
     }
 
     public func sheetItemBlockedReason(_ unit: Unit?) -> String? {
-        if let u = unit, state == .battlePlayer, !cheats.infiniteActions, u.isPlayerControlled(), u.isAlive(),
-           isUnitOnBattleMap(u), !u.canAct {
-            return "이미 행동이 끝난 유니트입니다"
-        }
-        return nil
+        guard let u = unit, state == .battlePlayer, !cheats.infiniteActions, u.isPlayerControlled(), u.isAlive(),
+              isUnitOnBattleMap(u) else { return nil }
+        if u.isPlayerUncontrollableStatus() { return "상태이상 중에는 행동할 수 없습니다" }
+        return u.canAct ? nil : "이미 행동이 끝난 유니트입니다"
     }
 
     public func useConsumableFromSheet(_ unit: Unit?, _ bagIndex: Int) -> CombatEngine.ActionResult? {

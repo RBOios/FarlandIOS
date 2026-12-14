@@ -307,20 +307,29 @@ extension GameEngine {
     }
 
     public func focusFirstActiveAlly() {
+        var fallback: Unit? = nil
         for i in 0..<10 {
             if let u = units[i], u.isPlayerControlled(), u.visible, u.isAlive() {
-                cursorX = u.mapX
-                cursorY = u.mapY
-                centerCameraOnTile(cursorX, cursorY)
-                return
+                if !u.isPlayerUncontrollableStatus() {
+                    cursorX = u.mapX
+                    cursorY = u.mapY
+                    centerCameraOnTile(cursorX, cursorY)
+                    return
+                }
+                if fallback == nil { fallback = u }
             }
+        }
+        if let fallback = fallback {
+            cursorX = fallback.mapX
+            cursorY = fallback.mapY
+            centerCameraOnTile(cursorX, cursorY)
         }
     }
 
     public func countUnactedAllies() -> Int {
         var n = 0
         for i in 0..<10 {
-            if let u = units[i], u.isPlayerControlled(), u.visible, u.isAlive(), !u.isImmobileStatus(), (u.canMove || u.canAct) {
+            if let u = units[i], u.isPlayerControlled(), u.visible, u.isAlive(), !u.isPlayerUncontrollableStatus(), (u.canMove || u.canAct) {
                 n += 1
             }
         }
@@ -583,9 +592,10 @@ extension GameEngine {
                     u.turnHeldByStatus = false
                     continue
                 }
-                u.canMove = !u.isImmobileStatus()
-                u.canAct = !u.isImmobileStatus()
-                u.turnHeldByStatus = u.isImmobileStatus() && u.isPlayerControlled()
+                let held = u.isPlayerControlled() ? u.isPlayerUncontrollableStatus() : u.isImmobileStatus()
+                u.canMove = !held
+                u.canAct = !held
+                u.turnHeldByStatus = held && u.isPlayerControlled()
                 u.dashSteps = 0
                 u.dashDir = -1
                 u.activeAnimName = "SET"

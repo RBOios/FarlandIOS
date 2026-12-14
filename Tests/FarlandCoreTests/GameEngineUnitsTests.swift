@@ -156,6 +156,28 @@ final class GameEngineUnitsTests: XCTestCase {
         XCTAssertEqual(e.countUnactedAllies(), 1)                // Al alone
     }
 
+    func testCharmedAllyHeldUntilCured() {
+        // Android v1.0.33: a charmed (매료, status 7) ally is held on the player turn, excluded from
+        // unacted allies, and regains control immediately when cured mid-turn.
+        let e = make()
+        let charmed = unit(e, slot: 0, id: 1, x: 3, y: 3)
+        charmed.status = FarlandCore.Unit.STATUS_CONFUSE
+        charmed.visible = true
+        let ally = unit(e, slot: 1, id: 2, x: 4, y: 4)
+        ally.visible = true
+        e.refreshAllUnitsForTurn()
+        XCTAssertFalse(charmed.canMove)
+        XCTAssertFalse(charmed.canAct)
+        XCTAssertTrue(charmed.turnHeldByStatus)
+        XCTAssertEqual(e.countUnactedAllies(), 1)
+        e.focusFirstActiveAlly()
+        XCTAssertEqual([e.cursorX, e.cursorY], [4, 4])          // focus skips the charmed ally
+        charmed.status = 0
+        charmed.onStatusCured(true)
+        XCTAssertTrue(charmed.canMove && charmed.canAct)
+        XCTAssertEqual(e.countUnactedAllies(), 2)
+    }
+
     func testLivingChecksAndFocus() {
         let e = make()
         XCTAssertFalse(e.hasLivingAllies())

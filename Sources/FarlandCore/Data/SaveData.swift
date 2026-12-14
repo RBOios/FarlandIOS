@@ -403,7 +403,7 @@ public final class SaveData {
         u.charged = Bytes.s32(b, i + 100)
         u.aiState = Bytes.s32(b, i + 104)
         // turnHeldByStatus is not stored; rebuild it so a unit cured after loading mid-turn can still act.
-        u.turnHeldByStatus = u.isPlayerControlled() && u.isAlive() && u.isImmobileStatus() && !u.canMove && !u.canAct
+        u.turnHeldByStatus = u.isPlayerControlled() && u.isAlive() && u.isPlayerUncontrollableStatus() && !u.canMove && !u.canAct
         u.visible = u.isActive()
         u.customApdName = nil
         u.spriteSuffix = "a"

@@ -145,6 +145,12 @@ public final class Unit {
         status == 1 || status == 3 || status == 4 || status == 5 || status == 8
     }
 
+    /// Android v1.0.33: true when the player cannot control this unit on the player turn
+    /// (incapacitated or charmed/매료 status 7).
+    public func isPlayerUncontrollableStatus() -> Bool {
+        isImmobileStatus() || status == Unit.STATUS_CONFUSE
+    }
+
     /// Android v1.0.31: when a living player unit is cured from an incapacitating status
     /// (sleep/paralyze/petrify/freeze), restore its turn flags immediately — even across save/load
     /// where the transient `turnHeldByStatus` was lost. Boundary (Android `Unit.onStatusCured`):
@@ -152,8 +158,8 @@ public final class Unit {
     /// canMove is still true) and was not held by status gets no extra turn; only a unit with
     /// both flags spent (indistinguishable from status-held after a load) or `turnHeldByStatus`
     /// set is restored. Non-player, dead, or still-immobile units are never restored.
-    public func onStatusCured(_ wasImmobile: Bool) {
-        if wasImmobile && status != Unit.STATUS_DEAD && !isImmobileStatus() {
+    public func onStatusCured(_ wasHeld: Bool) {
+        if wasHeld && status != Unit.STATUS_DEAD && !isPlayerUncontrollableStatus() {
             if isPlayerControlled() && isAlive() && ((!canMove && !canAct) || turnHeldByStatus) {
                 canMove = true
                 canAct = true

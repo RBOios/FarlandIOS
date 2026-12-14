@@ -391,7 +391,7 @@ extension SoftwareRenderer {
         let drawAlpha: Int
         if unit.isAlive() || unit.dyingUntilMs <= now || baseAlpha != 255
             || SoftwareRenderer.isEventFallenUnit(engine, unit) {
-            let finished = unit.isPlayerControlled() && !unit.canMove && !unit.canAct && engine.isInBattleState() && baseAlpha == 255
+            let finished = unit.isPlayerControlled() && !unit.canMove && !unit.canAct && engine.isInBattleState() && baseAlpha == 255 && unit.status != Unit.STATUS_CONFUSE
             drawAlpha = finished ? 200 : alpha
         } else {
             let span = max(Int64(1), unit.dyingUntilMs - unit.dyingStartMs)
