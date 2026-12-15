@@ -163,9 +163,9 @@ public final class CustomUi: GameUi {
 
     public func openActionMenu(_ unit: Unit) {
         actionMenuIdx = 0
-        // v1.0.33: "이동" stays enabled after the move is spent (it ends the turn in place), but do not
-        // focus it then: a stray confirm right after moving must not end the turn instead of attacking.
-        if unit.canMove && !eng.hasPlannedPlayerMove() { return }
+        // Android v1.0.35: with "대기" restored, "이동" is disabled once the move is spent/planned;
+        // focus the first enabled entry so a stray confirm cannot end the turn instead of attacking.
+        if battleActionEnabled(unit, 0) { return }
         moveBattleActionFocus(1, unit)
     }
 

@@ -4,8 +4,9 @@
 // Verified against smali where jadx was unclear:
 //  * `drawProportionalPortrait`: the aspect ratio is a FLOAT division (`int-to-float` + `div-float`); jadx printed
 //    `width / height` as if it were an int division.
-//  * Menu entry 5 is "스테이터스" (the old "대기" entry was removed in v1.0.33: staying in place via "이동" picks a facing);
-//    in `battleActionEnabled` the entry-2 (magic) check really is `status != STATUS_SILENCE` (silence is 6 since v1.0.57).
+//  * Android v1.0.35 restored menu entry 5 "대기" (entry 6 is "스테이터스"), while move+facing and
+//    in-place actions remain independent; in `battleActionEnabled` the entry-2 (magic) check really
+//    is `status != STATUS_SILENCE` (silence is 6 since v1.0.57).
 //  * `renderBattleSubUi` has two "Code duplicated" jadx warnings; they only concern the tail (hint banner) and the logic
 //    is unchanged by the duplication.
 //
@@ -21,23 +22,34 @@ extension CustomUi {
         (0..<80).filter { eng.bagItemIds[$0] > 0 && eng.bagItemCounts[$0] > 0 }
     }
 
+    func magicPickerVisibleRows() -> Int {
+        let mh = min(Float(screenH) - dp(32), dp(600))
+        return max(1, Int((mh - dp(164) - dp(92)) / dp(58)))
+    }
+
+    func itemPickerVisibleRows() -> Int {
+        let mh = min(Float(screenH) - dp(32), dp(580))
+        return max(1, Int((mh - dp(204)) / dp(58)))
+    }
+
     func battleActionEnabled(_ unit: Unit?, _ index: Int) -> Bool {
         guard let unit = unit else { return false }
         switch index {
-        // v1.0.33: "이동" also ends the turn in place (own tile / already moved -> facing choice),
-        // so it stays enabled while the unit can still act even after its move is spent.
-        case 0: return unit.canMove || unit.canAct
+        // Android v1.0.35: "대기" is back, so "이동" is again only for an unspent, unplanned move;
+        // ending the turn after moving (or in place) goes through entry 5.
+        case 0: return unit.canMove && !eng.hasPlannedPlayerMove()
         case 1, 3: return unit.canAct
         case 2: return unit.canAct && unit.status != Unit.STATUS_SILENCE
+        case 5: return unit.canMove || unit.canAct || eng.hasPlannedPlayerMove()
         default: return true
         }
     }
 
-    /// Moves the action-menu focus to the next enabled entry (floorMod over 6 entries).
+    /// Moves the action-menu focus to the next enabled entry (floorMod over 7 entries).
     func moveBattleActionFocus(_ delta: Int, _ unit: Unit?) {
         guard let unit = unit else { return }
         repeat {
-            actionMenuIdx = (((actionMenuIdx + delta) % 6) + 6) % 6
+            actionMenuIdx = (((actionMenuIdx + delta) % 7) + 7) % 7
         } while !battleActionEnabled(unit, actionMenuIdx)
     }
 
@@ -47,20 +59,16 @@ extension CustomUi {
         switch index {
         case 0:
             // Android v1.0.31: menu "이동" enters MOVE_SELECT as menu-opened (own tile = in-place
-            // facing, cancel = back to this menu). Move spent (or already planned): iOS keeps
-            // "이동" as the in-place end-turn facing choice (Android disables the entry then).
-            if let u = eng.selectedUnit, u.canMove, !eng.hasPlannedPlayerMove() {
-                eng.beginMoveSelectFromMenu()
-            } else {
-                eng.waitSelectedUnit()
-            }
+            // facing, cancel = back to this menu).
+            eng.beginMoveSelectFromMenu()
         case 1: eng.beginAttackSelect()
         case 2: eng.beginMagicPick()
         case 3: eng.beginItemPick()
         case 4:
             if let u = eng.selectedUnit { openUnitSheetFor(u) }
             sheetTab = 1
-        case 5:
+        case 5: eng.waitSelectedUnit()
+        case 6:
             if let u = eng.selectedUnit { openUnitSheetFor(u) }
             sheetTab = 0
         default: break
@@ -91,10 +99,16 @@ extension CustomUi {
         case .magicPick:
             guard let unit = eng.selectedUnit else { return false }
             let list = eng.data.map { unit.getKnownMagics($0) } ?? []
-            if a == .up && !list.isEmpty {
-                magicPickIdx = ((magicPickIdx - 1) + list.count) % list.count
-            } else if a == .down && !list.isEmpty {
-                magicPickIdx = (magicPickIdx + 1) % list.count
+            let perPage = magicPickerVisibleRows()
+            if (a == .up || a == .down) && !list.isEmpty {
+                let direction = a == .up ? -1 : 1
+                magicPickIdx = (((magicPickIdx + direction) % list.count) + list.count) % list.count
+                clampScroll(magicPickIdx, list.count, perPage)
+            } else if (a == .left || a == .right) && list.count > perPage {
+                scrollOffset = a == .left
+                    ? max(0, scrollOffset - perPage)
+                    : min(max(0, list.count - perPage), scrollOffset + perPage)
+                magicPickIdx = scrollOffset
             } else if a == .confirm && !list.isEmpty {
                 if magicPickIdx >= 0 && magicPickIdx < list.count { eng.beginMagicTarget(list[magicPickIdx]) }
             } else if a == .cancel {
@@ -104,11 +118,16 @@ extension CustomUi {
 
         case .itemPick:
             let slots = getActiveBagSlots()
+            let perPage = itemPickerVisibleRows()
             if (a == .up || a == .down) && !slots.isEmpty {
                 let n = slots.count
                 itemPickIdx = (((itemPickIdx + (a == .up ? -1 : 1)) % n) + n) % n
-                let perPage = max(1, Int((min(Float(screenH) - dp(32), dp(580)) - dp(204)) / dp(58)))
-                scrollOffset = max((itemPickIdx - perPage) + 1, min(itemPickIdx, scrollOffset))
+                clampScroll(itemPickIdx, slots.count, perPage)
+            } else if (a == .left || a == .right) && slots.count > perPage {
+                scrollOffset = a == .left
+                    ? max(0, scrollOffset - perPage)
+                    : min(max(0, slots.count - perPage), scrollOffset + perPage)
+                itemPickIdx = scrollOffset
             } else if a == .confirm && !slots.isEmpty {
                 if itemPickIdx >= 0 && itemPickIdx < slots.count { eng.beginItemTarget(slots[itemPickIdx]) }
             } else if a == .cancel {
@@ -380,16 +399,16 @@ extension CustomUi {
 
         // action menu
         if eng.battleSub == .actionMenu, let unit = eng.selectedUnit {
-            let labels = ["이동", "공격", "마법", "도구", "장비", "스테이터스"]
+            let labels = ["이동", "공격", "마법", "도구", "장비", "대기", "스테이터스"]
             let w = dp(276)
             let top = portrait ? dp(124) : dp(72)
-            let rowH = portrait ? min(dp(56), ((sh - top) - dp(74)) / 6) : dp(56)
-            let h = (6 * rowH) + dp(66)
+            let rowH = portrait ? min(dp(56), ((sh - top) - dp(74)) / Float(labels.count)) : dp(56)
+            let h = (Float(labels.count) * rowH) + dp(66)
             let x = max(dp(16), (sw - w) - padRight)
             drawRpgWindow(c, x, top, w, h, -267446226, UiPal.goldBright)
             c.fillRoundRect(x + 4, top + 4, w - 8, dp(48), dp(8), argb(UiPal.winHdr))
             c.drawText(unitName(unit), x + w / 2, top + dp(36), sp(23), argb(UiPal.goldBright), true, 1)
-            for i in 0..<6 {
+            for i in labels.indices {
                 let enabled = battleActionEnabled(unit, i)
                 var onTap: (() -> Void)? = nil
                 if enabled {
@@ -417,8 +436,9 @@ extension CustomUi {
             } else {
                 let rowH = dp(58)
                 let descH = dp(92)
-                let perPage = max(1, Int(((mh - dp(164)) - descH) / rowH))
-                clampScroll(list.count, perPage)
+                let perPage = magicPickerVisibleRows()
+                magicPickIdx = max(0, min(magicPickIdx, list.count - 1))
+                clampScroll(magicPickIdx, list.count, perPage)
                 var i = 0
                 while i < perPage && scrollOffset + i < list.count {
                     let idx = scrollOffset + i
@@ -447,7 +467,8 @@ extension CustomUi {
                     drawWrappedText(c, list[magicPickIdx].desc, x + dp(22), (((y + mh) - dp(62)) - descH) + sp(20),
                                     mw - dp(44), descH, sp(20), UiPal.goldBright)
                 }
-                drawScrollFooter(c, x, (y + mh) - dp(48), mw, list.count, perPage)
+                drawScrollFooter(c, x, (y + mh) - dp(48), mw, list.count, perPage,
+                                 { [unowned self] in self.magicPickIdx = $0 })
             }
         }
 
@@ -463,9 +484,9 @@ extension CustomUi {
                 c.drawText("보유 중인 소비 도구가 없습니다.", x + mw / 2, y + mh / 2, sp(24), argb(UiPal.muted), false, 1)
             } else {
                 let rowH = dp(58)
-                let perPage = max(1, Int((mh - dp(204)) / rowH))
-                itemPickIdx = min(itemPickIdx, slots.count - 1)
-                scrollOffset = max(0, min(scrollOffset, max(0, slots.count - perPage)))
+                let perPage = itemPickerVisibleRows()
+                itemPickIdx = max(0, min(itemPickIdx, slots.count - 1))
+                clampScroll(itemPickIdx, slots.count, perPage)
                 var i = 0
                 while i < perPage && scrollOffset + i < slots.count {
                     let idx = scrollOffset + i
@@ -528,7 +549,7 @@ extension CustomUi {
             hint = "도구를 사용할 아군 선택 (B 취소)"
         case .waitDir:
             if eng.waitDirAfterMove {
-                hint = "방향 지정 (확인: 이동 완료 · B: 마법·도구 메뉴)"
+                hint = "방향 지정 (확인: 이동 완료 · B: 마법·도구·대기 메뉴)"
             } else if eng.waitDirInPlaceMove {
                 hint = "제자리 방향 지정 (확인: 완료 · B: 취소)"
             } else if eng.waitDirAfterAction || !(eng.selectedUnit?.canAct ?? false) {
@@ -595,6 +616,7 @@ extension CustomUi {
 
         // Android v1.0.31 quick-access pills during MOVE_SELECT / ATTACK_SELECT:
         // [마법][도구][방향][메뉴][취소] (방향 only while choosing a move; 마법 hidden when silenced).
+        // Android v1.0.35 adds [대기] after [방향] in post-move ATTACK_SELECT.
         if eng.battleSub == .moveSelect || eng.battleSub == .attackSelect, let u = eng.selectedUnit {
             var labels: [String] = []
             var actions: [() -> Void] = []
@@ -608,6 +630,7 @@ extension CustomUi {
                 labels.append("방향"); actions.append { [unowned self] in self.eng.beginInPlaceFacing() }
             } else if eng.battleSub == .attackSelect && eng.hasPlannedPlayerMove() {
                 labels.append("방향"); actions.append { [unowned self] in self.eng.beginPostMoveFacingFromAttack() }
+                labels.append("대기"); actions.append { [unowned self] in self.eng.waitSelectedUnit() }
             }
             labels.append("메뉴"); actions.append { [unowned self] in self.eng.openActionMenuFromSub() }
             labels.append("취소"); actions.append { [unowned self] in self.eng.cancelBattleSub() }
@@ -636,7 +659,7 @@ extension CustomUi {
 
         if eng.battleSub == .waitDir && !eng.waitDirAfterAction, let su = eng.selectedUnit, su.canAct {
             // B keeps the chosen facing and goes back to a state where the unit can still act.
-            let label = eng.waitDirAfterMove ? "마법·도구 메뉴 열기 (B)" : "이 방향으로 공격·마법 하기 (B)"
+            let label = eng.waitDirAfterMove ? "마법·도구·대기 메뉴 열기 (B)" : "이 방향으로 공격·마법 하기 (B)"
             let w = c.measureText(label, sp(20), true) + dp(44)
             let y = dp(72) + (hint != nil ? dp(54) : 0)
             drawPillButton(c, (sw - w) / 2, y, w, dp(48), label, false, { [unowned self] in self.eng.cancelBattleSub() }, true)

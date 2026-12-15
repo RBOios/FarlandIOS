@@ -52,8 +52,9 @@ final class CustomUiBattleTests: XCTestCase {
     func testActionEnabledRules() {
         let (_, ui) = make()
         let normal = hero()
-        for i in 0..<6 { XCTAssertTrue(ui.battleActionEnabled(normal, i), "entry \(i)") }
+        for i in 0..<7 { XCTAssertTrue(ui.battleActionEnabled(normal, i), "entry \(i)") }
         XCTAssertFalse(ui.battleActionEnabled(nil, 5))
+        XCTAssertFalse(ui.battleActionEnabled(nil, 6))
 
         let silenced = hero(status: Unit.STATUS_SILENCE)
         XCTAssertFalse(ui.battleActionEnabled(silenced, 2))             // magic needs a voice
@@ -61,7 +62,7 @@ final class CustomUiBattleTests: XCTestCase {
         XCTAssertTrue(ui.battleActionEnabled(hero(status: Unit.STATUS_CONFUSE), 2))   // confuse (7) does not block magic here
 
         let spent = hero(canMove: false, canAct: false)
-        XCTAssertEqual((0..<6).filter { ui.battleActionEnabled(spent, $0) }, [4, 5])   // only equip / status remain
+        XCTAssertEqual((0..<7).filter { ui.battleActionEnabled(spent, $0) }, [4, 6])   // only equip / status remain
     }
 
     func testOpenActionMenuSkipsDisabledFirstEntry() {
@@ -76,11 +77,11 @@ final class CustomUiBattleTests: XCTestCase {
 
     func testFocusMovementWrapsAndSkipsDisabled() {
         let (_, ui) = make()
-        let spent = hero(canMove: false, canAct: false)         // enabled: 4, 5
+        let spent = hero(canMove: false, canAct: false)         // enabled: 4, 6 (대기 is disabled too)
         ui.actionMenuIdx = 4
-        ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 5)
-        ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 4)    // wrapped over 0..3
-        ui.moveBattleActionFocus(-1, spent); XCTAssertEqual(ui.actionMenuIdx, 5)   // and backwards
+        ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 6)
+        ui.moveBattleActionFocus(1, spent); XCTAssertEqual(ui.actionMenuIdx, 4)    // wrapped over 0..3, 5
+        ui.moveBattleActionFocus(-1, spent); XCTAssertEqual(ui.actionMenuIdx, 6)   // and backwards
     }
 
     // MARK: rendering + taps
@@ -90,7 +91,7 @@ final class CustomUiBattleTests: XCTestCase {
         let (e, ui) = battle(.actionMenu, unit: u)
         let canvas = Canvas()
         ui.render(canvas, 0)
-        for t in ["공격 (불가)", "마법 (불가)", "도구 (불가)", "이동 (불가)", "장비", "스테이터스"] {
+        for t in ["공격 (불가)", "마법 (불가)", "도구 (불가)", "이동 (불가)", "장비", "대기 (불가)", "스테이터스"] {
             XCTAssertTrue(canvas.texts.contains(t), t)
         }
         let rows = ui.hitBoxes.filter { $0.id.hasPrefix("row_") }
@@ -110,7 +111,7 @@ final class CustomUiBattleTests: XCTestCase {
         ui.openActionMenu(u)
         XCTAssertTrue(ui.onActionDown(.down)); XCTAssertEqual(ui.actionMenuIdx, 1)
         XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.actionMenuIdx, 0)
-        XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.actionMenuIdx, 5)
+        XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.actionMenuIdx, 6)
         // keys the engine must still see
         for a in [InputAction.menu, .unitList, .minimap, .nextUnit, .prevUnit] {
             XCTAssertFalse(ui.onActionDown(a), "\(a)")
@@ -146,6 +147,27 @@ final class CustomUiBattleTests: XCTestCase {
         XCTAssertTrue(ui.onActionDown(.up)); XCTAssertEqual(ui.itemPickIdx, 1)
         XCTAssertTrue(ui.onActionDown(.cancel))
         XCTAssertEqual(e.battleSub, .actionMenu)                // back to the action menu
+    }
+
+    func testItemPickerDirectionKeysScrollAndPage() {
+        // Android v1.0.35: ↑/↓ keeps the focused row in view and ←/→ jumps by one page.
+        let u = hero()
+        let (e, ui) = battle(.itemPick, unit: u)
+        for i in 0..<12 { e.bagItemIds[i] = i + 1; e.bagItemCounts[i] = 1 }
+        ui.openItemPicker()
+        XCTAssertEqual(ui.itemPickerVisibleRows(), 6)           // default 1280x720 test surface
+        for _ in 0..<7 { XCTAssertTrue(ui.onActionDown(.down)) }
+        XCTAssertEqual(ui.itemPickIdx, 7)
+        XCTAssertEqual(ui.scrollOffset, 2)
+        XCTAssertTrue(ui.onActionDown(.left))
+        XCTAssertEqual(ui.itemPickIdx, 0)
+        XCTAssertEqual(ui.scrollOffset, 0)
+        XCTAssertTrue(ui.onActionDown(.right))
+        XCTAssertEqual(ui.itemPickIdx, 6)
+        XCTAssertEqual(ui.scrollOffset, 6)
+        XCTAssertTrue(ui.onActionDown(.right))                  // already on the last page: clamped
+        XCTAssertEqual(ui.itemPickIdx, 6)
+        XCTAssertEqual(ui.scrollOffset, 6)
     }
 
     func testMagicPickerWithoutDataHasNothingToPick() {
@@ -254,11 +276,30 @@ final class CustomUiBattleTests: XCTestCase {
         XCTAssertNil(ui.unitCardUnit())                         // object card instead of the selected fallback
     }
 
-    func testMoveEntryStaysEnabledAfterMoveSpent() {
-        // v1.0.33: no "대기" entry; "이동" ends the turn in place while the unit can still act.
-        let (_, ui) = make()
-        XCTAssertTrue(ui.battleActionEnabled(hero(canMove: false, canAct: true), 0))
-        XCTAssertFalse(ui.battleActionEnabled(hero(canMove: false, canAct: false), 0))
+    func testWaitEntryRestoredAndMoveDisabledAfterMoveSpent() {
+        // Android v1.0.35: "대기" (entry 5) ends the turn again, so "이동" is disabled once the
+        // move is spent or merely planned; a planned move alone still enables "대기".
+        let moved = hero(canMove: false, canAct: true)
+        let (e, ui) = battle(.actionMenu, unit: moved)
+        e.units[0] = moved
+        XCTAssertFalse(ui.battleActionEnabled(moved, 0))
+        XCTAssertTrue(ui.battleActionEnabled(moved, 5))
+        XCTAssertFalse(ui.battleActionEnabled(hero(canMove: false, canAct: false), 5))
+        XCTAssertTrue(ui.battleActionEnabled(hero(canMove: true, canAct: false), 5))
+
+        let (plannedEngine, plannedUi) = make()
+        plannedEngine.plannedPlayerMove = GameEngine.PlayerMovePreview([[0, 0], [1, 0]])
+        let plannedOnly = hero(canMove: false, canAct: false)
+        XCTAssertFalse(plannedUi.battleActionEnabled(plannedOnly, 0))
+        XCTAssertTrue(plannedUi.battleActionEnabled(plannedOnly, 5))
+
+        ui.executeBattleAction(5)
+        XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertFalse(e.waitDirAfterMove)
+        e.confirmWaitFacing()
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertFalse(moved.canMove)
+        XCTAssertFalse(moved.canAct)
     }
 
     // MARK: portrait

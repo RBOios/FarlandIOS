@@ -212,7 +212,17 @@ final class AndroidV1031Stage3Tests: XCTestCase {
             for k in 1..<8 { put16(&race, o + 62 + k * 2, 5) }
         }
         try Data(race).write(to: dataDir.appendingPathComponent("race.dat"))
-        try Data([UInt8](repeating: 0, count: 54)).write(to: dataDir.appendingPathComponent("magic.dat"))
+        // Magics #1...#8 (learnMask 0: known only through a unit's magics[] slots) for picker tests.
+        var magic = [UInt8](repeating: 0, count: 54 * 9)
+        for i in 1...8 {
+            let o = i * 54
+            let name = Array("SPELL\(i)".utf8)
+            magic.replaceSubrange(o..<(o + name.count), with: name)
+            put16(&magic, o + 20, 1)    // learnLevel
+            put16(&magic, o + 22, 1)    // mpCost
+            put16(&magic, o + 32, 3)    // maxRange
+        }
+        try Data(magic).write(to: dataDir.appendingPathComponent("magic.dat"))
         return GameData.load(try GameVfs(source: root, cacheDir: nil), hard: false, newData: false)
     }
 
@@ -384,12 +394,57 @@ final class AndroidV1031Stage3Tests: XCTestCase {
         XCTAssertTrue(canvas.texts.contains("마법"))
         XCTAssertFalse(canvas.texts.contains("방향"))
 
+        // Android v1.0.35: post-move ATTACK_SELECT also gets a [대기] quick button.
+        let preview = GameEngine.PlayerMovePreview([[2, 3], [3, 3]])
+        preview.walked = true
+        preview.unit = hero
+        e.plannedPlayerMove = preview
+        e.battleSub = .attackSelect
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        for label in ["마법", "도구", "방향", "대기", "메뉴", "취소"] {
+            XCTAssertTrue(canvas.texts.contains(label), label)
+        }
+        let plannedPills = ui.hitBoxes.filter { $0.id.hasPrefix("pill_") }
+        let wait = plannedPills[plannedPills.count - 3]          // quick row: ... 방향, 대기, 메뉴, 취소
+        ui.onPointerDown(wait.x + wait.w / 2, wait.y + wait.h / 2)
+        ui.onPointerUp(wait.x + wait.w / 2, wait.y + wait.h / 2)
+        XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertFalse(e.waitDirAfterMove)
+        XCTAssertFalse(e.hasPlannedPlayerMove())
+
         hero.status = FarlandCore.Unit.STATUS_SILENCE           // silenced: no 마법 pill
         e.battleSub = .moveSelect
         canvas = Canvas()
         ui.render(canvas, 0)
         XCTAssertFalse(canvas.texts.contains("마법"))
         XCTAssertTrue(canvas.texts.contains("도구"))
+    }
+
+    func testMagicPickerDirectionKeysScrollAndPage() throws {
+        // Android v1.0.35: with more spells than fit on screen, ↓ auto-scrolls (and rendering must
+        // not snap back to the first page); ←/→ jumps by one page.
+        let (e, ui, hero, _) = try battle()
+        for i in 0..<8 { hero.magics[i] = i + 1 }
+        e.selectedUnit = hero
+        e.battleSub = .magicPick
+        ui.openMagicPicker(hero)
+        XCTAssertEqual(ui.magicPickerVisibleRows(), 5)          // default 1280x720 test surface
+        var canvas = Canvas()
+        ui.render(canvas, 0)
+        for _ in 0..<6 { XCTAssertTrue(ui.onActionDown(.down)) }
+        XCTAssertEqual(ui.magicPickIdx, 6)
+        XCTAssertEqual(ui.scrollOffset, 2)
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertEqual(ui.scrollOffset, 2)                      // render keeps the focused spell in view
+        XCTAssertTrue(canvas.texts.contains { $0.hasPrefix("SPELL7") })
+        XCTAssertTrue(ui.onActionDown(.left))
+        XCTAssertEqual(ui.magicPickIdx, 0)
+        XCTAssertEqual(ui.scrollOffset, 0)
+        XCTAssertTrue(ui.onActionDown(.right))
+        XCTAssertEqual(ui.magicPickIdx, 3)
+        XCTAssertEqual(ui.scrollOffset, 3)
     }
 
     func testUnitCardShowsMonsterSprite() throws {
