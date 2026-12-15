@@ -18,14 +18,24 @@ extension CustomUi {
     }
 
     static func formatItemBrief(_ it: GameData.ItemDef) -> String {
+        // Android v1.0.34: signed stats (ATK-2, not ATK+-2) plus elemental bonuses (e.g. 실버다가 빛+5).
         var b: [String] = []
-        if it.atkBonus != 0 { b.append("ATK+\(it.atkBonus)") }
-        if it.defBonus != 0 { b.append("DEF+\(it.defBonus)") }
-        if it.intBonus != 0 { b.append("INT+\(it.intBonus)") }
-        if it.mdefBonus != 0 { b.append("MDF+\(it.mdefBonus)") }
-        if it.agiBonus != 0 { b.append("AGI+\(it.agiBonus)") }
-        if it.hpBonus != 0 { b.append("HP+\(it.hpBonus)") }
-        if it.mpBonus != 0 { b.append("MP+\(it.mpBonus)") }
+        func signed(_ label: String, _ v: Int) {
+            if v > 0 { b.append("\(label)+\(v)") } else if v < 0 { b.append("\(label)\(v)") }
+        }
+        signed("ATK", it.atkBonus)
+        signed("DEF", it.defBonus)
+        signed("INT", it.intBonus)
+        signed("MDF", it.mdefBonus)
+        signed("AGI", it.agiBonus)
+        signed("HP", it.hpBonus)
+        signed("MP", it.mpBonus)
+        if it.elemFireWater > 0 { b.append("불+\(it.elemFireWater)") }
+        else if it.elemFireWater < 0 { b.append("물+\(-it.elemFireWater)") }
+        if it.elemWindEarth > 0 { b.append("바람+\(it.elemWindEarth)") }
+        else if it.elemWindEarth < 0 { b.append("땅+\(-it.elemWindEarth)") }
+        if it.elemLightDark > 0 { b.append("빛+\(it.elemLightDark)") }
+        else if it.elemLightDark < 0 { b.append("어둠+\(-it.elemLightDark)") }
         return b.isEmpty ? it.name : it.name + " (" + b.joined(separator: " ") + ")"
     }
 

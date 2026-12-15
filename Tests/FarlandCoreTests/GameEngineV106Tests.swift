@@ -73,11 +73,19 @@ final class GameEngineV106Tests: XCTestCase {
         let karin = FarlandCore.Unit(); karin.unitId = 1
         let prop = FarlandCore.Unit(); prop.unitId = 101; prop.team = 7; prop.customApdName = "char_01d"
         e.units[1] = al; e.units[0] = karin; e.units[20] = prop
+        al.maxHp = 40; al.curHp = 10; al.maxMp = 20; al.curMp = 3
+        al.status = 2; al.buffAtk = 3; al.charged = 1
         e.enterTownMode()
         XCTAssertEqual(al.spriteSuffix, "a")
         XCTAssertNil(al.customApdName)
         XCTAssertEqual(al.activeAnimName, "SET")
         XCTAssertTrue(al.animLoop)
+        // Android v1.0.34: returning to town restores the party (Al HP after the inn).
+        XCTAssertEqual(al.curHp, 40)
+        XCTAssertEqual(al.curMp, 10)
+        XCTAssertEqual(al.status, 0)
+        XCTAssertEqual(al.buffAtk, 0)
+        XCTAssertEqual(al.charged, 0)
         XCTAssertEqual(prop.customApdName, "char_01d")               // slots 10+ are not party members
     }
 

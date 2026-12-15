@@ -686,13 +686,17 @@ extension GameEngine {
     }
 
     public func onEventStartBattle() {
+        onEventStartBattle(fullRestore: true)
+    }
+
+    public func onEventStartBattle(fullRestore: Bool) {
         clearPendingCombat()
         checkCompletedTurnAfterEvent = false
         triggeredEvents.remove("complete")
         eventVm.stop()
         for i in 0..<50 {
             if let u = units[i], u.isActive() {
-                if i >= 10 && u.team == 7 && u.customApdName != nil {
+                if i >= 10 && (u.team == 7 || u.team == Unit.TEAM_NPC_ALLY) && u.customApdName != nil {
                     let fresh = Unit()
                     fresh.slotIndex = i
                     units[i] = fresh
@@ -701,6 +705,17 @@ extension GameEngine {
                     u.customApdName = nil
                     u.activeAnimName = "STAND"
                     u.animLoop = true
+                    // Android v1.0.34 (FT.EXE 0x419a3d / FT2.EXE 0x40227e OP 0x1D): battle-start restoration
+                    // curHp = maxHp, curMp = maxMp / 2, clear non-absent status, buffs, and charged state.
+                    if fullRestore {
+                        let absentStatus = isFt2() ? Unit.STATUS_CHARM : 10
+                        u.curHp = u.maxHp
+                        u.curMp = u.maxMp / 2
+                        if u.status != absentStatus { u.status = Unit.STATUS_NORMAL }
+                        u.buffAtk = 0; u.buffDef = 0; u.buffInt = 0; u.buffMdef = 0; u.buffAgi = 0
+                        u.buffElemFW = 0; u.buffElemWE = 0; u.buffElemLD = 0
+                        u.charged = 0
+                    }
                 }
             }
         }

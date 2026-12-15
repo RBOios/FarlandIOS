@@ -483,12 +483,20 @@ extension GameEngine {
         selectedUnit = nil
         townHoverSpot = -1
         // Android v1.0.6: drop temporary cutscene costumes (Al's blanket / cloak CHAR_01C.APD from Karin's bedroom) on returning to town.
+        // Android v1.0.34: also restore party HP/status so status screens after sleeping at the inn
+        // (e.g. Stage 3 -> Stage 4) show full HP.
         for i in 0..<10 {
             if let u = units[i], u.isActive() {
                 u.spriteSuffix = "a"
                 u.customApdName = nil
                 u.activeAnimName = "SET"
                 u.animLoop = true
+                if u.status != Unit.STATUS_CHARM { u.status = Unit.STATUS_NORMAL }
+                u.curHp = u.maxHp
+                u.curMp = u.maxMp / 2
+                u.buffAtk = 0; u.buffDef = 0; u.buffInt = 0; u.buffMdef = 0; u.buffAgi = 0
+                u.buffElemFW = 0; u.buffElemWE = 0; u.buffElemLD = 0
+                u.charged = 0
             }
         }
         if currentBgmId < 0 { playBgm(2) }

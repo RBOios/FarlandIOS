@@ -62,6 +62,14 @@ final class CustomUiMenuTests: XCTestCase {
     func testFormatItemBrief() {
         XCTAssertEqual(CustomUi.formatItemBrief(item(1)), "아이템1")
         XCTAssertEqual(CustomUi.formatItemBrief(item(2, atk: 5, hp: 10)), "아이템2 (ATK+5 HP+10)")
+        // Android v1.0.34: signed stats and elemental bonuses (실버다가 ATK+8 빛+5).
+        var v = [Int](repeating: 0, count: 18)
+        v[3] = 8; v[10] = 5
+        let dagger = GameData.ItemDef(id: 71, name: "실버다가", desc: "", v: v)
+        XCTAssertEqual(CustomUi.formatItemBrief(dagger), "실버다가 (ATK+8 빛+5)")
+        v[3] = -2; v[8] = -3; v[9] = 4; v[10] = -1
+        let cursed = GameData.ItemDef(id: 72, name: "저주검", desc: "", v: v)
+        XCTAssertEqual(CustomUi.formatItemBrief(cursed), "저주검 (ATK-2 물+3 바람+4 어둠+1)")
     }
 
     func testUnitSheetListAndTabKeys() {

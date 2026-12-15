@@ -224,11 +224,17 @@ extension GameEngine {
             playWav("click", false)
 
         case .attackSelect:
-            // Android 1.0.4: tapping the unit's own tile while in direct post-move attack mode opens the action menu.
             if let me = selectedUnit, cursorX == (plannedPlayerMove?.x ?? me.mapX), cursorY == (plannedPlayerMove?.y ?? me.mapY) {
-                clearHighlights()
-                openSelectedActionMenu()
-                playWav("click", false)
+                if plannedPlayerMove != nil {
+                    // Android v1.0.34: after moving into an enemy's attack range, tapping self enters
+                    // facing selection to complete the move without being forced to attack or cast.
+                    beginPostMoveFacingFromAttack()
+                } else {
+                    // Tapping the unit's own tile in in-place attack mode opens the action menu.
+                    clearHighlights()
+                    openSelectedActionMenu()
+                    playWav("click", false)
+                }
                 return
             }
             guard let unit = selectedUnit, let target = findUnitAt(cursorX, cursorY), target.isEnemy(),
@@ -323,6 +329,24 @@ extension GameEngine {
     /// confirming commits the move with the chosen facing and returns to IDLE (canAct is kept, so the
     /// unit can be re-selected later in the turn to attack / cast / use an item); B keeps the facing
     /// and opens the command menu instead, where the move stays undoable.
+    /// Android v1.0.34: from direct post-move ATTACK_SELECT into facing selection to finish the move cleanly.
+    public func beginPostMoveFacingFromAttack() {
+        guard selectedUnit != nil else { return }
+        clearHighlights()
+        playWav("click", false)
+        if let plan = plannedPlayerMove, !plan.walked {
+            walkPlannedMove { [weak self] in
+                self?.keepCursorInView()
+                self?.beginPostMoveFacing()
+            }
+        } else if plannedPlayerMove != nil {
+            keepCursorInView()
+            beginPostMoveFacing()
+        } else {
+            beginInPlaceFacing()
+        }
+    }
+
     func beginPostMoveFacing() {
         guard let unit = selectedUnit else { return }
         cursorX = unit.mapX
@@ -544,11 +568,15 @@ extension GameEngine {
         let px = plannedPlayerMove?.x ?? unit.mapX
         let py = plannedPlayerMove?.y ?? unit.mapY
         var tiles = Pathfinder.computeRangeDiamond(map, px, py, unit.getAttackMinRange(gd), unit.getAttackMaxRange(gd), units: units)
-        if CombatEngine.isPiercingWeapon(gd, unit) {
-            // piercing weapons only hit straight lines at (almost) the same height
+        let piercing = CombatEngine.isPiercingWeapon(gd, unit)
+        let bow = CombatEngine.isBowWeapon(gd, unit)
+        if piercing || !bow {
+            // Android v1.0.34: piercing weapons only hit straight lines; every non-bow weapon
+            // is limited to tiles within height difference 4.
             let h = map.getTileHeight(px, py)
             tiles.removeAll { t in
-                !(t[0] == px || t[1] == py) || abs(map.getTileHeight(t[0], t[1]) - h) > 4
+                (piercing && t[0] != px && t[1] != py)
+                    || (!bow && abs(map.getTileHeight(t[0], t[1]) - h) > 4)
             }
         }
         actionHighlightTiles = tiles

@@ -52,13 +52,21 @@ public final class CombatEngine {
         return item.category == 0 && item.specialParam1 == 1
     }
 
+    public static func isBowWeapon(_ gd: GameData, _ unit: Unit) -> Bool {
+        guard let item = gd.getItem(unit.equipWeapon) else { return false }
+        return item.category == 0 && item.specialParam1 == 3
+    }
+
     static func isPhysicalTargetInRange(_ map: Fm2Map?, _ gd: GameData, _ unit: Unit, _ x: Int, _ y: Int, _ target: Unit) -> Bool {
         let d = Pathfinder.manhattan(x, y, target.mapX, target.mapY)
         if d < unit.getAttackMinRange(gd) || d > unit.getAttackMaxRange(gd) { return false }
+        // Android v1.0.34 (FT.EXE 0x43889d): non-bow physical attacks require height difference <= 4.
+        if let map = map, !isBowWeapon(gd, unit),
+           abs(map.getTileHeight(x, y) - map.getTileHeight(target.mapX, target.mapY)) > 4 {
+            return false
+        }
         if isPiercingWeapon(gd, unit) {
-            guard let map = map else { return false }
-            return (x == target.mapX || y == target.mapY)
-                && abs(map.getTileHeight(x, y) - map.getTileHeight(target.mapX, target.mapY)) <= 4
+            return x == target.mapX || y == target.mapY
         }
         return true
     }

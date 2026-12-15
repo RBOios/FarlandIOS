@@ -102,6 +102,33 @@ final class BattleFlowTweaksTests: XCTestCase {
         XCTAssertNil(e.selectedUnit)
     }
 
+    func testPostMoveSelfTapEntersFacingAndKeepsAction() {
+        // Android v1.0.34: in post-move ATTACK_SELECT, tapping self enters facing selection;
+        // confirming completes the move and keeps canAct.
+        let (e, _, _) = make()
+        let h = hero(); h.mapX = 3; h.mapY = 2; h.canMove = true; h.canAct = true
+        e.units[0] = h
+        e.selectedUnit = h
+        e.state = .battlePlayer
+        e.currentMap = Fm2Map.synthetic(grid: 6) { _, _ in
+            Fm2Map.Tile(height: 0, blockA: 0, blockB: 0, terrain: 1, parts: [])
+        }
+        let plan = GameEngine.PlayerMovePreview([[2, 2], [3, 2]])
+        plan.walked = true
+        e.plannedPlayerMove = plan
+        e.battleSub = .attackSelect
+        e.cursorX = 3; e.cursorY = 2
+        e.selectTileAtCursor()
+        XCTAssertEqual(e.battleSub, .waitDir)
+        XCTAssertTrue(e.waitDirAfterMove)
+        e.confirmWaitFacing()
+        XCTAssertEqual(e.battleSub, .idle)
+        XCTAssertEqual([h.mapX, h.mapY], [3, 2])
+        XCTAssertFalse(h.canMove)
+        XCTAssertTrue(h.canAct)
+        XCTAssertNil(e.selectedUnit)
+    }
+
     func testActingInPlaceKeepsTheMove() {
         // v1.0.33: attack / magic / item in place must not spend the move (FT1 and FT2 alike).
         let (e, _, _) = make()

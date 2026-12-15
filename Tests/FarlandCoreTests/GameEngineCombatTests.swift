@@ -197,6 +197,12 @@ final class AndroidV1031Stage2Tests: XCTestCase {
             put16(&magic, o + 52, m.learnMask)
         }
         try Data(magic).write(to: dataDir.appendingPathComponent("magic.dat"))
+        // Items: #1 sword (range 1), #2 bow (specialParam1 == 3, range 2...3).
+        var item = [UInt8](repeating: 0, count: 56 * 3)
+        put16(&item, 56 + 20 + 11 * 2, 1); put16(&item, 56 + 20 + 12 * 2, 1)
+        put16(&item, 112 + 20 + 11 * 2, 2); put16(&item, 112 + 20 + 12 * 2, 3)
+        put16(&item, 112 + 20 + 15 * 2, 3)
+        try Data(item).write(to: dataDir.appendingPathComponent("item.dat"))
         let gd = GameData.load(try GameVfs(source: root, cacheDir: nil), hard: false, newData: false)
         XCTAssertEqual(gd.version, ft2 ? .ft2 : .ft1)
         return gd
@@ -380,6 +386,25 @@ final class AndroidV1031Stage2Tests: XCTestCase {
         stillAsleep.status = Unit.STATUS_SLEEP; stillAsleep.canMove = false; stillAsleep.canAct = false
         stillAsleep.onStatusCured(true)
         XCTAssertFalse(stillAsleep.canMove); XCTAssertFalse(stillAsleep.canAct)
+    }
+
+    func testMeleeHeightLimitAndBowException() throws {
+        // Android v1.0.34: non-bow physical attacks need |h1-h2| <= 4; bows ignore height.
+        let gd = try makeData(ft2: false, raceDefaults: [[], []],
+                              magics: [MagicSpec](repeating: MagicSpec(), count: 2))
+        let map = Fm2Map.synthetic(grid: 7) { x, _ in
+            Fm2Map.Tile(height: x == 3 ? 10 : 0, blockA: 0, blockB: 0, terrain: 1, parts: [])
+        }
+        let actor = mk(1, 0, 2, 2)
+        let foe = mk(30, 2, 3, 2)                       // adjacent, height diff 10
+        actor.equipWeapon = 1                           // sword
+        XCTAssertFalse(CombatEngine.isPhysicalTargetInRange(map, gd, actor, 2, 2, foe))
+        foe.mapX = 2; foe.mapY = 3                      // same height
+        XCTAssertTrue(CombatEngine.isPhysicalTargetInRange(map, gd, actor, 2, 2, foe))
+        actor.equipWeapon = 2                           // bow, range 2...3
+        foe.mapX = 3; foe.mapY = 4                      // distance 3, height diff 10
+        XCTAssertTrue(CombatEngine.isBowWeapon(gd, actor))
+        XCTAssertTrue(CombatEngine.isPhysicalTargetInRange(map, gd, actor, 2, 2, foe))
     }
 
     func testItemCureRestoresTurn() throws {

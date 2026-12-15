@@ -375,6 +375,12 @@ extension GameEngine {
         u.animLoop = true
         u.customApdName = nil
         u.spriteSuffix = "a"
+        // Android v1.0.34: clear the slain enemy's equipped gear so collecting a gold/chest drop
+        // never hands over enemy equipment (e.g. FT2 Silver Dagger).
+        u.equipWeapon = 0
+        u.equipArmor = 0
+        u.equipAcc1 = 0
+        u.equipAcc2 = 0
         if u.bag[0] > 0 { u.raceId = isFt2() ? 8 : 69 } else { u.raceId = isFt2() ? 9 : 70 }
         let text = u.bag[0] > 0 ? "보물상자!" : "\(u.bag[1])G!"
         addPopup(u.mapX, u.mapY, text, Self.javaColor(UiColor.gold))
@@ -392,7 +398,7 @@ extension GameEngine {
     public func isVisibleTreasure(_ o: Unit?) -> Bool {
         guard let o = o else { return false }
         return o.isActive() && o.visible && !o.hiddenUntilFound && isTreasureObject(o)
-            && (o.bag[0] > 0 || o.bag[1] > 0 || o.equipWeapon > 0)
+            && (o.bag[0] > 0 || o.bag[1] > 0)
     }
 
     public func checkTreasureAt(_ unit: Unit?) {
@@ -414,9 +420,9 @@ extension GameEngine {
                 || (isFt2() && (o.raceId == 8 || o.raceId == 9))
             let dist = Pathfinder.manhattan(unit.mapX, unit.mapY, o.mapX, o.mapY)
             guard lootable && dist <= 1 else { continue }
-            if o.bag[0] > 0 || o.bag[1] > 0 || o.equipWeapon > 0 {
+            if o.bag[0] > 0 || o.bag[1] > 0 {
                 guard isFt2() || dist == 0 else { continue }
-                let itemId = o.bag[0] > 0 ? o.bag[0] : o.equipWeapon
+                let itemId = o.bag[0]
                 let gold = o.bag[1]
                 let item = itemId > 0 ? data?.getItem(itemId) : nil
                 var got = false

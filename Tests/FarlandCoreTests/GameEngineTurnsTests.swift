@@ -69,10 +69,18 @@ final class GameEngineTurnsTests: XCTestCase {
 
     func testGoldDropUsesRace70AndPlainKillStaysDead() {
         let e = make()
-        let rich = put(e, 12, id: 30, team: 2)
+        let rich = put(e, 12, id: 30, team: 2, x: 4, y: 4)
         rich.curHp = 0; rich.status = 1; rich.bag[1] = 50
+        rich.equipWeapon = 71; rich.equipArmor = 72; rich.equipAcc1 = 73; rich.equipAcc2 = 74
         XCTAssertTrue(e.handleEnemyDeathDrop(rich))
         XCTAssertEqual(rich.raceId, 70)
+        // Android v1.0.34: equipped gear is cleared so the gold drop never hands over the 실버다가.
+        XCTAssertEqual([rich.equipWeapon, rich.equipArmor, rich.equipAcc1, rich.equipAcc2], [0, 0, 0, 0])
+        let hero = put(e, 0, id: 1, team: 0, x: 4, y: 4)
+        let goldBefore = e.gold
+        e.checkTreasureAt(hero)
+        XCTAssertEqual(e.gold, goldBefore + 50)
+        XCTAssertFalse(hero.bag.contains(71))
         let poor = put(e, 13, id: 31, team: 2)
         poor.curHp = 0; poor.status = 1
         XCTAssertFalse(e.handleEnemyDeathDrop(poor))

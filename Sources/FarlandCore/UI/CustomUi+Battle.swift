@@ -521,7 +521,7 @@ extension CustomUi {
                 hint = "이동할 파란 타일 선택 · 제자리 탭: 메뉴 (B 취소)"
             }
         case .attackSelect:
-            hint = eng.hasPlannedPlayerMove() ? "공격할 빨간 적 선택 · 자신 탭: 메뉴 (B 취소)" : "공격할 적을 선택하세요 (B 취소)"
+            hint = eng.hasPlannedPlayerMove() ? "공격할 빨간 적 선택 · 자신 탭: 방향 지정 후 이동 (B 취소)" : "공격할 적을 선택하세요 (B 취소)"
         case .magicTarget:
             hint = eng.selectedMagic.map { "[\($0.name)] 대상 선택 (B 취소)" }
         case .itemTarget:
@@ -606,6 +606,8 @@ extension CustomUi {
             }
             if eng.battleSub == .moveSelect {
                 labels.append("방향"); actions.append { [unowned self] in self.eng.beginInPlaceFacing() }
+            } else if eng.battleSub == .attackSelect && eng.hasPlannedPlayerMove() {
+                labels.append("방향"); actions.append { [unowned self] in self.eng.beginPostMoveFacingFromAttack() }
             }
             labels.append("메뉴"); actions.append { [unowned self] in self.eng.openActionMenuFromSub() }
             labels.append("취소"); actions.append { [unowned self] in self.eng.cancelBattleSub() }

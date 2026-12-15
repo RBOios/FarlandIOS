@@ -178,6 +178,24 @@ final class GameEngineUnitsTests: XCTestCase {
         XCTAssertEqual(e.countUnactedAllies(), 2)
     }
 
+    func testEventStartBattleRestoresPartyAndPurgesCutsceneProps() {
+        // Android v1.0.34: OP 0x1D battle start restores HP/MP/status/buffs and purges
+        // TEAM_NPC_ALLY cutscene props (innkeeper) as well as TEAM_OBJECT ones.
+        let e = make()
+        let hero = unit(e, slot: 0, id: 1)
+        hero.curHp = 5; hero.curMp = 1; hero.status = 2; hero.buffAtk = 3; hero.charged = 1
+        let innkeeper = unit(e, slot: 15, id: 15, team: Unit.TEAM_NPC_ALLY)
+        innkeeper.customApdName = "npc_02"
+        e.onEventStartBattle()
+        XCTAssertEqual(hero.curHp, hero.maxHp)
+        XCTAssertEqual(hero.curMp, hero.maxMp / 2)
+        XCTAssertEqual(hero.status, 0)
+        XCTAssertEqual(hero.buffAtk, 0)
+        XCTAssertEqual(hero.charged, 0)
+        XCTAssertNotEqual(e.units[15]?.unitId, 15)      // prop slot reset
+        XCTAssertEqual(e.state, .battlePlayer)
+    }
+
     func testLivingChecksAndFocus() {
         let e = make()
         XCTAssertFalse(e.hasLivingAllies())

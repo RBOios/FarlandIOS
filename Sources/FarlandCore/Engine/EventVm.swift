@@ -680,13 +680,13 @@ public final class EventVm {
             let id = script.readVarInt(&pc)
             let x = script.readVarInt(&pc)
             let y = script.readVarInt(&pc)
-            let before = engine.isFt2() ? engine.findUnitById(id) : nil
             engine.spawnEventProp(id, lastEventApd, x, y)
-            // Android v1.0.31: FT2.EXE builds the unit with team 1 (cutscene), which a later subop deletes. The port
-            // reuses an existing uid instead; give it that team so it leaves with the others. EVENT03's lost child
-            // (STAGE051 team 7) otherwise stayed beside Al while the girls went to the spring.
-            if let before = before, before.slotIndex >= 10, before.team != Unit.TEAM_PLAYER {
-                before.team = Unit.TEAM_NPC_ALLY
+            // Android v1.0.34: FT2.EXE 0x402bc8 builds every spawned cutscene unit with team 1 (TEAM_NPC_ALLY),
+            // which subop 1 later deletes at scene transitions. Applying this to BOTH reused and newly spawned
+            // props ensures actors like EVENT03's lost child AND the innkeeper (15:마스터, npc_02) leave cleanly.
+            if engine.isFt2(), let spawned = engine.findUnitById(id),
+               spawned.slotIndex >= 10, spawned.team != Unit.TEAM_PLAYER {
+                spawned.team = Unit.TEAM_NPC_ALLY
             }
             return false
         case 21:
