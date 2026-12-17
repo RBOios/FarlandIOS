@@ -508,11 +508,13 @@ extension CustomUi {
             }
         }
 
-        // attack forecast
-        if eng.battleSub == .attackSelect, let forecast = eng.activeForecast, let target = eng.forecastTarget {
-            let w = dp(390)
+        // Attack forecast (Android v1.0.36: also while hovering a directly attackable enemy in
+        // MOVE_SELECT, before the unit has moved).
+        if (eng.battleSub == .attackSelect || eng.battleSub == .moveSelect),
+           let forecast = eng.activeForecast, let target = eng.forecastTarget {
+            let w = min(dp(390), max(dp(240), sw - dp(32)))
             let h = dp(224)
-            let x = max(dp(16), (sw - w) - padRight)
+            let x = max(dp(16), min(sw - w - dp(16), (sw - w) - padRight))
             let y = portrait ? dp(124) : dp(72)
             drawRpgWindow(c, x, y, w, h, -199748826, UiPal.goldBright)
             c.drawText("전투 예측 — " + unitName(target), dp(18) + x, y + dp(38), sp(22), argb(UiPal.goldBright), true, 0)
@@ -526,6 +528,121 @@ extension CustomUi {
             let remaining = max(0, target.curHp - forecast.predictedDamage)
             c.drawText(remaining <= 0 ? "★ 일격 처치 가능! (HP → 0)" : "적 예상 잔여 HP: \(remaining) / \(target.maxHp)",
                        dp(18) + x, y + dp(192), sp(21), argb(remaining <= 0 ? -10929 : UiPal.hpGreen), true, 0)
+        }
+
+
+        // Magic / heal forecast (Android v1.0.36), including the compact multi-target summary card.
+        if eng.battleSub == .magicTarget, let mf = eng.activeMagicForecast {
+            let w = min(dp(400), max(dp(240), sw - dp(32)))
+            let x = max(dp(16), min(sw - w - dp(16), (sw - w) - padRight))
+            let y = portrait ? dp(124) : dp(72)
+            let textW = w - dp(36)
+            if mf.isSelfCharge {
+                drawRpgWindow(c, x, y, w, dp(112), -200008402, UiPal.goldBright)
+                let title = "마법 예측 — " + mf.magic.name
+                c.drawText(title, x + dp(18), y + dp(38),
+                           fitTextSize(c, title, sp(22), textW, true), argb(UiPal.goldBright), true, 0)
+                c.drawText(mf.summaryNote, x + dp(18), y + dp(82),
+                           fitTextSize(c, mf.summaryNote, sp(20), textW, true), argb(UiPal.hpGreen), true, 0)
+            } else if mf.entries.count == 1, let e = mf.entries.first {
+                let tName = unitName(e.target)
+                if mf.isHeal {
+                    drawRpgWindow(c, x, y, w, dp(164), -200137694, UiPal.hpGreen)
+                    let title = "회복 예측 — " + tName
+                    c.drawText(title, x + dp(18), y + dp(38),
+                               fitTextSize(c, title, sp(22), textW, true), argb(UiPal.goldBright), true, 0)
+                    let main = e.amount > 0 ? "예상 회복: +\(e.amount) HP" : e.effectNote
+                    c.drawText(main, x + dp(18), y + dp(82),
+                               fitTextSize(c, main, sp(24), textW, true),
+                               argb(e.amount > 0 ? UiPal.hpGreen : UiPal.muted), true, 0)
+                    let afterHp = min(e.target.maxHp, e.target.curHp + e.amount)
+                    var after = "회복 후 HP: \(afterHp) / \(e.target.maxHp)"
+                    if !mf.summaryNote.isEmpty { after += " · " + mf.summaryNote }
+                    c.drawText(after, x + dp(18), y + dp(126),
+                               fitTextSize(c, after, sp(21), textW, false), argb(UiPal.ivory), false, 0)
+                } else if mf.isSupport {
+                    drawRpgWindow(c, x, y, w, dp(118), -200008402, UiPal.goldBright)
+                    let title = "마법 예측 — " + tName
+                    c.drawText(title, x + dp(18), y + dp(38),
+                               fitTextSize(c, title, sp(22), textW, true), argb(UiPal.goldBright), true, 0)
+                    let effect = "효과: " + e.effectNote
+                    c.drawText(effect, x + dp(18), y + dp(84),
+                               fitTextSize(c, effect, sp(22), textW, true), argb(UiPal.hpGreen), true, 0)
+                } else {
+                    drawRpgWindow(c, x, y, w, dp(194), -199748826, UiPal.goldBright)
+                    let title = "마법 예측 — " + tName
+                    c.drawText(title, x + dp(18), y + dp(38),
+                               fitTextSize(c, title, sp(22), textW, true), argb(UiPal.goldBright), true, 0)
+                    let main = "예상 피해: \(e.amount) (\(mf.magic.name))"
+                    c.drawText(main, x + dp(18), y + dp(80),
+                               fitTextSize(c, main, sp(24), textW, true), argb(-30080), true, 0)
+                    let elem = e.elemModPercent == 0 ? "속성 보정: 없음"
+                        : "속성 보정: " + (e.elemModPercent > 0 ? "+" : "") + "\(e.elemModPercent)%"
+                    c.drawText(elem, x + dp(18), y + dp(118), sp(20),
+                               argb(e.elemModPercent >= 0 ? UiPal.hpGreen : -21615), false, 0)
+                    let remHp = max(0, e.target.curHp - e.amount)
+                    let hpLine = e.killed ? "★ 일격 처치 가능! (HP → 0)"
+                        : "예상 잔여 HP: \(remHp) / \(e.target.maxHp)"
+                    c.drawText(hpLine, x + dp(18), y + dp(158),
+                               fitTextSize(c, hpLine, sp(21), textW, true),
+                               argb(e.killed ? -10929 : UiPal.hpGreen), true, 0)
+                }
+            } else if !mf.entries.isEmpty {
+                let previewCount = min(3, mf.entries.count)
+                let hasMore = mf.entries.count > previewCount
+                let h = dp(Float(104 + previewCount * 30 + (hasMore ? 26 : 0)))
+                drawRpgWindow(c, x, y, w, h, mf.isHeal ? -200137694 : -199748826,
+                              mf.isHeal ? UiPal.hpGreen : UiPal.goldBright)
+                let header = (mf.isHeal ? "범위 회복 예측 — 대상 " : "범위 마법 예측 — 대상 ")
+                    + "\(mf.entries.count)명"
+                c.drawText(header, x + dp(18), y + dp(36),
+                           fitTextSize(c, header, sp(21), textW, true), argb(UiPal.goldBright), true, 0)
+                let summary: String
+                let summaryColor: Int32
+                if mf.isHeal {
+                    summary = mf.maxAmount <= 0 ? "회복 대상 모두 최대 HP"
+                        : (mf.minAmount == mf.maxAmount ? "예상 회복: +\(mf.maxAmount) HP"
+                           : "예상 회복: +\(mf.minAmount) ~ +\(mf.maxAmount) HP")
+                    summaryColor = mf.maxAmount > 0 ? UiPal.hpGreen : UiPal.muted
+                } else if mf.isSupport {
+                    summary = "효과: " + mf.summaryNote
+                    summaryColor = UiPal.hpGreen
+                } else {
+                    let range = mf.minAmount == mf.maxAmount ? "\(mf.maxAmount)"
+                        : "\(mf.minAmount)~\(mf.maxAmount)"
+                    summary = "예상 피해: " + range + (mf.killCount > 0 ? "  (처치 \(mf.killCount)명)" : "")
+                    summaryColor = mf.killCount > 0 ? -10929 : -30080
+                }
+                let summaryLine = mf.summaryNote == "시전자 희생" ? summary + " · 시전자 희생" : summary
+                c.drawText(summaryLine, x + dp(18), y + dp(74),
+                           fitTextSize(c, summaryLine, sp(21), textW, true), argb(summaryColor), true, 0)
+                for i in 0..<previewCount {
+                    let e = mf.entries[i]
+                    let nm = CustomUi.truncate(unitName(e.target), 8)
+                    let line: String
+                    let lineColor: Int32
+                    if mf.isHeal {
+                        let afterHp = min(e.target.maxHp, e.target.curHp + e.amount)
+                        line = "• " + nm + ": " + (e.amount > 0
+                            ? "+\(e.amount) → \(afterHp)/\(e.target.maxHp)" : "최대 HP")
+                        lineColor = e.amount > 0 ? UiPal.hpGreen : UiPal.muted
+                    } else if mf.isSupport {
+                        line = "• " + nm + ": " + e.effectNote
+                        lineColor = UiPal.ivory
+                    } else {
+                        let rem = max(0, e.target.curHp - e.amount)
+                        line = "• " + nm + ": -\(e.amount)"
+                            + (e.killed ? " (처치!)" : " → \(rem)/\(e.target.maxHp)")
+                        lineColor = e.killed ? -10929 : UiPal.ivory
+                    }
+                    c.drawText(line, x + dp(18), y + dp(Float(108 + i * 30)),
+                               fitTextSize(c, line, sp(18), textW, false), argb(lineColor), false, 0)
+                }
+                if hasMore {
+                    c.drawText("외 \(mf.entries.count - previewCount)명", x + dp(18),
+                               y + dp(Float(108 + previewCount * 30)), sp(17), argb(UiPal.muted), false, 0)
+                }
+            }
         }
 
         // Hint line for the current targeting mode (Android v1.0.31 wording: blue = move,

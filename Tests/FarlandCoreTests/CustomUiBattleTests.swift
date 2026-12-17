@@ -221,6 +221,86 @@ final class CustomUiBattleTests: XCTestCase {
         XCTAssertTrue(again.texts.contains("적 예상 잔여 HP: 6 / 30"))
     }
 
+    func testForecastCardAlsoShowsInMoveSelect() {
+        // Android v1.0.36: direct-attack forecast before moving.
+        let (e, ui) = battle(.moveSelect, unit: hero())
+        e.config.originalUi = false
+        let f = CombatEngine.Forecast()
+        f.predictedDamage = 7; f.hitPercent = 90; f.critPercent = 3
+        let target = hero(); target.team = 2
+        e.activeForecast = f
+        e.forecastTarget = target
+        let canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("예상 피해: 7 (null)"))
+        XCTAssertTrue(canvas.texts.contains("적 예상 잔여 HP: 3 / 30"))
+    }
+
+    private func magicDef(_ id: Int, _ name: String) -> GameData.MagicDef {
+        GameData.MagicDef(id: id, name: name, shortTag: "", desc: "", learnLevel: 1, mpCost: 1,
+                          elemFW: 0, elemWE: 0, elemLD: 0, minRange: 1, maxRange: 3,
+                          apdName: "", wavName: "", targetSide: 0, aoeType: 0, learnMask: 0)
+    }
+
+    func testMagicForecastCardsRender() {
+        let (e, ui) = battle(.magicTarget, unit: hero())
+        e.config.originalUi = false
+        let target = hero(); target.team = 2; target.curHp = 10; target.maxHp = 30
+
+        // Single-target attack magic.
+        var mf = CombatEngine.MagicForecast(magicDef(1, "파이어"), false, false, false)
+        mf.entries = [CombatEngine.MagicTargetForecast(target, 12, 20, true, "")]
+        mf.minAmount = 12; mf.maxAmount = 12; mf.killCount = 1
+        e.activeMagicForecast = mf
+        var canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("예상 피해: 12 (파이어)"))
+        XCTAssertTrue(canvas.texts.contains("속성 보정: +20%"))
+        XCTAssertTrue(canvas.texts.contains("★ 일격 처치 가능! (HP → 0)"))
+
+        // Single-target heal.
+        mf = CombatEngine.MagicForecast(magicDef(40, "힐링"), true, true, false)
+        mf.entries = [CombatEngine.MagicTargetForecast(target, 8, 0, false, "+8 HP")]
+        mf.minAmount = 8; mf.maxAmount = 8
+        e.activeMagicForecast = mf
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("예상 회복: +8 HP"))
+        XCTAssertTrue(canvas.texts.contains("회복 후 HP: 18 / 30"))
+
+        // Support effect.
+        mf = CombatEngine.MagicForecast(magicDef(3, "공격력 상승"), false, true, false)
+        mf.entries = [CombatEngine.MagicTargetForecast(target, 0, 0, false, "공격력 UP (+3)")]
+        mf.summaryNote = "공격력 UP (+3)"
+        e.activeMagicForecast = mf
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("효과: 공격력 UP (+3)"))
+
+        // Self-charge.
+        mf = CombatEngine.MagicForecast(magicDef(66, "기합"), false, true, true)
+        mf.summaryNote = "다음 물리 공격 피해 300% (명중 100%)"
+        e.activeMagicForecast = mf
+        canvas = Canvas()
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("다음 물리 공격 피해 300% (명중 100%)"))
+
+        // Multi-target summary: 3 preview rows + "외 N명", also in portrait.
+        mf = CombatEngine.MagicForecast(magicDef(9, "메테오"), false, false, false)
+        mf.entries = (0..<5).map { i in
+            let t = hero(); t.team = 2; t.curHp = 20; t.maxHp = 30
+            return CombatEngine.MagicTargetForecast(t, 5 + i, 0, i == 4, "")
+        }
+        mf.minAmount = 5; mf.maxAmount = 9; mf.killCount = 1
+        e.activeMagicForecast = mf
+        canvas = Canvas()
+        canvas.width = 540; canvas.height = 940
+        ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains("범위 마법 예측 — 대상 5명"))
+        XCTAssertTrue(canvas.texts.contains("예상 피해: 5~9  (처치 1명)"))
+        XCTAssertTrue(canvas.texts.contains("외 2명"))
+    }
+
     // MARK: HUD
 
     func testBattleHudButtonsFollowSettings() {

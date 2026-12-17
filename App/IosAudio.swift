@@ -7,9 +7,11 @@
 //        BGM volume (engine fades) reaches mp3 and ogg; interruptions / route changes / returning to the app restart the SFX
 //        engine and resume the BGM (recoverPlayback).
 // SFX  : short clips are decoded once to a common 44.1 kHz stereo PCM buffer and played on a pool of 12 AVAudioPlayerNodes
-//        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Voice clips (name contains "stage"/"voice") and big files
-//        (> 360000 bytes) use ONE shared AVAudioPlayer like Java's single voice MediaPlayer: a new clip cuts the previous one,
-//        and stopLoopSfx / stopAll stop it.
+//        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Big non-voice files (> 360000 bytes) use ONE shared
+//        AVAudioPlayer like Java's single voice MediaPlayer: a new clip cuts the previous one, and stopLoopSfx / stopAll stop it.
+// Voice: Android v1.0.36 loudness normalization + BGM ducking. Each dialogue line is decoded fresh (never cached after
+//        boosting, so gain cannot compound), normalized toward RMS 0.34 with soft limiting, played on a dedicated node,
+//        and BGM (mp3/ogg; MIDI has no volume control) ducks to 45% until the line ends.
 // All work happens on one serial queue, like AndroidAudio's single-thread executor.
 
 import AVFoundation
@@ -47,6 +49,12 @@ final class IosAudio: AudioBridge {
     private var voicePlayer: AVAudioPlayer?
     /// The shared one-shot player carries dialogue voices AND big sound effects; which gain applies depends on the clip.
     private var voicePlayerIsVoice = true
+    /// Dedicated dialogue node so normalized float PCM can exceed the shared AVAudioPlayer's unity ceiling.
+    private let voiceNode = AVAudioPlayerNode()
+    private var voiceDuckActive = false
+    private var voiceDuckGeneration = 0
+    private var voiceDuckWorkItem: DispatchWorkItem?
+    private static let voiceDuckFactor: Float = 0.45
     private var sessionReady = false
 
     init() {
@@ -55,6 +63,8 @@ final class IosAudio: AudioBridge {
         engine.connect(loopNode, to: engine.mainMixerNode, format: format)
         engine.attach(restartNode)
         engine.connect(restartNode, to: engine.mainMixerNode, format: format)
+        engine.attach(voiceNode)
+        engine.connect(voiceNode, to: engine.mainMixerNode, format: format)
         for _ in 0..<12 {
             let n = AVAudioPlayerNode()
             engine.attach(n)
@@ -159,7 +169,7 @@ final class IosAudio: AudioBridge {
     private func startAudioPlayer(_ url: URL, _ generation: Int) -> Bool {
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
         player.numberOfLoops = -1
-        player.volume = bgmVolume * bgmGain
+        player.volume = effectiveBgmVolume()
         player.prepareToPlay()
         if generation != bgmGeneration { return true }
         player.play()
@@ -170,7 +180,7 @@ final class IosAudio: AudioBridge {
     private func startOgg(_ url: URL, _ generation: Int) -> Bool {
         if generation != bgmGeneration { return true }   // superseded while we were decoding: stop trying other candidates
         if oggPlayer == nil { oggPlayer = OggBgmPlayer(queue: queue) }
-        oggPlayer!.setVolume(bgmVolume * bgmGain)
+        oggPlayer!.setVolume(effectiveBgmVolume())
         return oggPlayer!.start(url)
     }
 
@@ -215,10 +225,43 @@ final class IosAudio: AudioBridge {
         queue.async { [weak self] in self?.applyBgmVolume() }
     }
 
+    private func effectiveBgmVolume() -> Float {
+        bgmVolume * bgmGain * (voiceDuckActive ? IosAudio.voiceDuckFactor : 1)
+    }
+
     private func applyBgmVolume() {
-        let v = bgmVolume * bgmGain
+        let v = effectiveBgmVolume()
         bgmPlayer?.volume = v
         oggPlayer?.setVolume(v)
+    }
+
+    /// Android v1.0.36: duck BGM while a voice line plays. The generation counter keeps an older
+    /// line's timer from restoring BGM in the middle of a newer line.
+    private func beginVoiceDuck(durationMs: Int64) {
+        voiceDuckGeneration += 1
+        let generation = voiceDuckGeneration
+        voiceDuckWorkItem?.cancel()
+        voiceDuckActive = true
+        applyBgmVolume()
+        let waitMs = max(Int64(250), min(Int64(25_000), durationMs + 140))
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, generation == self.voiceDuckGeneration, self.voiceDuckActive else { return }
+            self.voiceDuckActive = false
+            self.voiceDuckWorkItem = nil
+            self.applyBgmVolume()
+        }
+        voiceDuckWorkItem = work
+        queue.asyncAfter(deadline: .now() + .milliseconds(Int(waitMs)), execute: work)
+    }
+
+    private func clearVoiceDuck() {
+        voiceDuckGeneration += 1
+        voiceDuckWorkItem?.cancel()
+        voiceDuckWorkItem = nil
+        if voiceDuckActive {
+            voiceDuckActive = false
+            applyBgmVolume()
+        }
     }
 
     /// Settings: BGM / SFX / voice mix levels (0...1). Applies to what is playing right now and to everything started later.
@@ -234,6 +277,8 @@ final class IosAudio: AudioBridge {
             self.restartNode.volume = self.sfxGain * self.restartGain
             for n in self.nodes { n.volume = self.sfxGain }
             self.voicePlayer?.volume = self.voicePlayerIsVoice ? self.voiceGain : self.sfxGain
+            self.voiceNode.volume = self.voiceGain
+            if self.voiceGain <= 0.001 { self.clearVoiceDuck() }
         }
     }
 
@@ -267,15 +312,12 @@ final class IosAudio: AudioBridge {
     /// Dialogue voices: anything in a sub-folder of WAVE (stageNN/..., open/..., ending/..., final/...) or named "stage"/"voice".
     /// Sound effects sit directly in WAVE. All voices share the one voice player, so the next line (or a tap) always cuts the last.
     private func isVoiceName(_ name: String) -> Bool {
-        let l = name.lowercased().replacingOccurrences(of: "\\", with: "/")
-        if l.contains("stage") || l.contains("voice") { return true }
-        let parts = l.split(separator: "/")
-        return parts.count >= 3 && parts[0] == "wave"
+        VoiceAudioNormalizer.isVoicePath(name, false)
     }
 
     private func playSfxInternal(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
         if !loop && isVoiceName(name) {
-            playOneShot(vfs, name, isVoice: true)
+            playVoice(vfs, name)
             return
         }
         if let url = vfs.fileForStreaming(name),
@@ -301,9 +343,41 @@ final class IosAudio: AudioBridge {
         node.play()
     }
 
+    /// Dialogue line: fresh decode -> normalize the copy -> dedicated node -> duck BGM.
+    /// The boosted buffer is deliberately not put in `buffers`, so a replay starts from the
+    /// original samples again instead of compounding the gain.
+    private func playVoice(_ vfs: GameVfs, _ name: String) {
+        stopVoicePlayer()
+        voiceNode.stop()
+        clearVoiceDuck()
+        guard voiceGain > 0.001, let url = vfs.fileForStreaming(name), let buf = decode(url),
+              buf.frameLength > 0, let channels = buf.floatChannelData else { return }
+        let frames = Int(buf.frameLength)
+        let left = Array(UnsafeBufferPointer(start: channels[0], count: frames))
+        let right = buf.format.channelCount > 1
+            ? Array(UnsafeBufferPointer(start: channels[1], count: frames)) : left
+        let normalized = VoiceAudioNormalizer.normalize(left: left, right: right)
+        normalized.left.withUnsafeBufferPointer { src in
+            if let base = src.baseAddress { channels[0].update(from: base, count: frames) }
+        }
+        if buf.format.channelCount > 1 {
+            normalized.right.withUnsafeBufferPointer { src in
+                if let base = src.baseAddress { channels[1].update(from: base, count: frames) }
+            }
+        }
+        prepareSession()
+        startEngineIfNeeded()
+        voiceNode.volume = voiceGain
+        voiceNode.scheduleBuffer(buf, at: nil, options: [], completionHandler: nil)
+        voiceNode.play()
+        beginVoiceDuck(durationMs: Int64(frames) * 1000 / 44100)
+    }
+
     private func playOneShot(_ vfs: GameVfs, _ name: String, isVoice: Bool) {
         guard let url = vfs.fileForStreaming(name) else { return }
         prepareSession()
+        voiceNode.stop()
+        clearVoiceDuck()
         // Java playVoiceMediaPlayer: the previous voice is stopped BEFORE the new one is created, so a clip that fails to open
         // still silences the old line.
         stopVoicePlayer()
@@ -322,7 +396,12 @@ final class IosAudio: AudioBridge {
 
     /// AudioBridge.stopVoice: the player advanced the dialogue — cut the voice immediately (BGM and loop SFX untouched).
     func stopVoice() {
-        queue.async { [weak self] in self?.stopVoicePlayer() }
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            self.stopVoicePlayer()
+            self.voiceNode.stop()
+            self.clearVoiceDuck()
+        }
     }
 
     private func cacheKey(_ vfs: GameVfs, _ name: String) -> String {
@@ -374,6 +453,8 @@ final class IosAudio: AudioBridge {
             guard let self = self else { return }
             self.loopNode.stop()
             self.stopVoicePlayer()
+            self.voiceNode.stop()
+            self.clearVoiceDuck()
         }
     }
 
@@ -385,6 +466,8 @@ final class IosAudio: AudioBridge {
             self.restartNode.stop()
             for n in self.nodes { n.stop() }
             self.stopVoicePlayer()
+            self.voiceNode.stop()
+            self.clearVoiceDuck()
         }
     }
 }

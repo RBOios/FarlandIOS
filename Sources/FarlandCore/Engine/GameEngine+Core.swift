@@ -500,6 +500,8 @@ extension GameEngine {
             }
         }
         if currentBgmId < 0 { playBgm(2) }
+        // Sibling of the Android v1.0.36 OP 0x02 fix: returning to town must not keep a dimmed palette.
+        if ft2MapPaletteDimmed { resetPaletteTint(50.0) }
         startFade(false, 12)
     }
 
@@ -980,6 +982,7 @@ extension GameEngine {
         aoePreviewTiles = nil
         activeForecast = nil
         forecastTarget = nil
+        activeMagicForecast = nil
         waitDirAfterAction = false
         waitDirAfterMove = false
         waitDirInPlaceMove = false
@@ -1016,6 +1019,7 @@ extension GameEngine {
         state = .title
         currentMap = nil
         ui?.onEnterTitle()
+        if ft2MapPaletteDimmed { resetPaletteTint(50.0) }
         startFade(false, 12)
         playBgm(0)
     }

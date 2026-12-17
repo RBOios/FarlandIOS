@@ -561,6 +561,13 @@ public final class EventVm {
         case 2:
             let v = script.readVarInt(&pc)
             engine.ft1EventPaletteDimmed = false
+            // Android v1.0.36: SUB 7 can leave the FT2 map palette at 60%; the following black
+            // fade + OP 0x02 fade-in restored only fadeAlpha, so Elizabeth's guild scene stayed
+            // dark. Restore the palette tint as part of fade-in.
+            if engine.ft2MapPaletteDimmed {
+                engine.ft2MapPaletteDimmed = false
+                engine.resetPaletteTint(50.0)
+            }
             engine.startFade(false, v > 0 ? v : 10)
             return false
         case 3:

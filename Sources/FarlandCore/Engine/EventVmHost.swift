@@ -18,6 +18,7 @@ public protocol EventVmHost: AnyObject {
     var lastCombatAttacker: Unit? { get }
     var lastCombatDefender: Unit? { get }
     var ft1EventPaletteDimmed: Bool { get set }
+    var ft2MapPaletteDimmed: Bool { get set }
     var episodeTitle: String { get set }
     var clearObjective: String { get set }
     var savedEventLabel: String { get set }

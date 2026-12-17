@@ -357,6 +357,20 @@ extension GameEngine {
         if !unit.walkQueue.isEmpty {
             var name = anim
             if name == nil || name!.isEmpty { name = "WALK" }
+            // Android v1.0.36: FT2 scripted walks such as Karin's "dragged" clip exist only on the
+            // char_XXv sheet. Staying on char_XXa made the arrival fallback pick STAND, whose large
+            // battle staff protruded through Al's bedroom wall. Switch before the walk starts.
+            if isFt2(), let clip = anim, !clip.isEmpty,
+               (unit.customApdName == nil || unit.customApdName!.isEmpty),
+               unit.spriteSuffix != "v" {
+                let current = getSpriteCached(unit.getSpriteAssetName())
+                if current == nil || !current!.hasExactOrPrefixedAnim(clip) {
+                    let vSheet = getSpriteCached(String(format: "char_%02ldv", unit.raceId))
+                    if let vSheet = vSheet, vSheet.hasExactOrPrefixedAnim(clip) {
+                        unit.spriteSuffix = "v"
+                    }
+                }
+            }
             unit.activeAnimName = name!
             unit.animLoop = true
             unit.animStartMs = nowMs
@@ -482,7 +496,7 @@ extension GameEngine {
             unit.isWalking = false
             unit.battleRun = false
             unit.walkProgress = 0
-            unit.activeAnimName = "STAND"
+            unit.activeAnimName = unit.spriteSuffix == "v" ? "SET" : "STAND"
             unit.animLoop = true
             revertWalkSheetToStand(unit)
             return
@@ -515,7 +529,7 @@ extension GameEngine {
         unit.walkProgress = 0
         unit.flightPhase = 0
         unit.flightLift = 0
-        unit.activeAnimName = "STAND"
+        unit.activeAnimName = unit.spriteSuffix == "v" ? "SET" : "STAND"
         unit.animLoop = true
         revertWalkSheetToStand(unit)
     }

@@ -41,8 +41,15 @@ extension GameEngine {
     }
 
     public func playWav(_ name: String, _ loop: Bool) {
-        guard let vfs = vfs, config.sfxEnabled, !name.isEmpty, !GameEngine.PORT_ONLY_CUES.contains(name),
+        guard let vfs = vfs, !name.isEmpty, !GameEngine.PORT_ONLY_CUES.contains(name),
               let path = resolveWavPath(name) else { return }
+        // Android v1.0.36: voices and effects have separate gates. Turning effects off (or their
+        // level to zero) must not silence dialogue, and voice mode/level must not gate effects.
+        if VoiceAudioNormalizer.isVoicePath(path, loop) {
+            guard config.voiceMode, config.voiceLevel > 0 else { return }
+        } else {
+            guard config.sfxEnabled, config.sfxLevel > 0 else { return }
+        }
         platform.audio.playSfx(vfs, path, loop)
     }
 

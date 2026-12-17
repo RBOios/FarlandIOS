@@ -141,6 +141,7 @@ public final class GameEngine {
     var activeEnemyDecision: EnemyAI.Decision? = nil
     var activeEnemyUnit: Unit? = nil
     public var activeForecast: CombatEngine.Forecast? = nil
+    public var activeMagicForecast: CombatEngine.MagicForecast? = nil
     public var activeSpellSequence: SpellEffectSequence? = nil
     /// v1.0.57
     var actionInProgressUnit: Unit? = nil
@@ -249,7 +250,7 @@ public final class GameEngine {
     /// v1.0.66: FT2 "턴N" card shown instead of the banner when `config.originalUi`.
     public var ft2TurnCardText = ""
     public var ft2TurnCardUntilMs: Int64 = 0
-    var ft2MapPaletteDimmed = false
+    public var ft2MapPaletteDimmed = false
     public var ft2Source: URL? = nil
     public var ft2SourceInfo = "미설정 (폴더 또는 .zip 선택)"
     public var gold = 200

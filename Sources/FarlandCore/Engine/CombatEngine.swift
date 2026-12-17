@@ -30,6 +30,43 @@ public final class CombatEngine {
         public init() {}
     }
 
+
+    /// Android v1.0.36 magic/heal forecast for one affected unit.
+    public final class MagicTargetForecast {
+        public let target: Unit
+        /// Positive damage, or actual HP restored when the parent forecast `isHeal`.
+        public let amount: Int
+        public let elemModPercent: Int
+        public let killed: Bool
+        public let effectNote: String
+        public init(_ target: Unit, _ amount: Int, _ elemModPercent: Int, _ killed: Bool, _ effectNote: String) {
+            self.target = target
+            self.amount = amount
+            self.elemModPercent = elemModPercent
+            self.killed = killed
+            self.effectNote = effectNote
+        }
+    }
+
+    /// Android v1.0.36 magic/heal forecast, including the compact multi-target summary data.
+    public final class MagicForecast {
+        public let magic: GameData.MagicDef
+        public let isHeal: Bool
+        public let isSupport: Bool
+        public let isSelfCharge: Bool
+        public var entries: [MagicTargetForecast] = []
+        public var minAmount = 0
+        public var maxAmount = 0
+        public var killCount = 0
+        public var summaryNote = ""
+        public init(_ magic: GameData.MagicDef, _ isHeal: Bool, _ isSupport: Bool, _ isSelfCharge: Bool) {
+            self.magic = magic
+            self.isHeal = isHeal
+            self.isSupport = isSupport
+            self.isSelfCharge = isSelfCharge
+        }
+    }
+
     public final class ActionResult {
         public var chargeDash = false
         public var critical = false
@@ -283,6 +320,165 @@ public final class CombatEngine {
     }
 
     // MARK: - magic
+
+
+    /// Android v1.0.36: exact predicted damage/healing/support effect for MAGIC_TARGET preview.
+    /// A few Android forecast values are corrected to the shared execution formulas here: revive HP
+    /// is effInt/2 (not maxHp/2), sacrifice (#64) heals effInt/2 and kills the caster, status-only
+    /// silence (#23) is support rather than damage, buffs respect their caps, and god-mode /
+    /// one-hit-kill follow `applyOffensiveMagic` order.
+    public func forecastMagic(_ map: Fm2Map?, _ gd: GameData, _ caster: Unit, _ magic: GameData.MagicDef,
+                              _ targetX: Int, _ targetY: Int, _ units: [Unit?],
+                              _ cheats: CheatState?) -> MagicForecast? {
+        if magic.isSelfChargeSkill() {
+            let mf = MagicForecast(magic, false, true, true)
+            mf.summaryNote = "다음 물리 공격 피해 300% (명중 100%)"
+            return mf
+        }
+        let isRevive = magic.id == 41 || magic.id == 69
+        let isSacrifice = magic.id == 64
+        let isFullHeal = magic.id == 47
+        let supportIds: Set<Int> = [2, 3, 10, 13, 21, 25, 33, 35, 44, 45]
+        let isHeal = isSacrifice || (magic.isHealingOrSupport() && !supportIds.contains(magic.id) && !isRevive)
+        let isSupport = magic.isHealingOrSupport() || isRevive || isSacrifice
+            || [23, 24, 28, 31, 52, 82].contains(magic.id)
+
+        var targets: [Unit] = []
+        for u in collectMagicTargets(map, caster, magic, targetX, targetY, units) {
+            if isRevive {
+                if caster.isSameSide(u) && !u.isAlive() { targets.append(u) }
+            } else if isSacrifice {
+                // Execution heals every same-side unit except the caster, dead ones included.
+                if u !== caster && caster.isSameSide(u) { targets.append(u) }
+            } else {
+                if !u.isAlive() { continue }
+                if magic.targetSide == 1 && !caster.isSameSide(u) { continue }
+                if magic.targetSide == 0 && !caster.isHostileTo(u) { continue }
+                if magic.targetSide == 2 && u === caster { continue }
+                targets.append(u)
+            }
+        }
+        if targets.isEmpty { return nil }
+        // Hovered target first, then slot order, so the summary card highlights what is under the cursor.
+        targets.sort {
+            let ah = $0.mapX == targetX && $0.mapY == targetY
+            let bh = $1.mapX == targetX && $1.mapY == targetY
+            if ah != bh { return ah }
+            return $0.slotIndex < $1.slotIndex
+        }
+
+        let mf = MagicForecast(magic, isHeal, isSupport, false)
+        var minA = Int.max
+        var maxA = Int.min
+        let wis = caster.getEffInt(gd)
+        let spellPower: Int
+        if magic.elemFireWater != 0 { spellPower = abs(magic.elemFireWater) }
+        else if magic.elemWindEarth != 0 { spellPower = abs(magic.elemWindEarth) }
+        else { spellPower = magic.elemLightDark != 0 ? abs(magic.elemLightDark) : 0 }
+        let offensivePath = !isRevive && !isSacrifice && magic.targetSide != 1
+
+        for t in targets {
+            if offensivePath, let c = cheats, c.godMode, t.isPlayerControlled() {
+                mf.entries.append(MagicTargetForecast(t, 0, 0, false, "무적!"))
+                minA = min(minA, 0); maxA = max(maxA, 0)
+            } else if offensivePath, let c = cheats, c.oneHitKill, caster.isPlayerControlled() {
+                mf.killCount += 1
+                mf.entries.append(MagicTargetForecast(t, 999, 0, true, "일격필살!"))
+                minA = min(minA, 999); maxA = max(maxA, 999)
+            } else if isRevive {
+                let hp = min(t.maxHp, max(1, wis / 2))
+                mf.entries.append(MagicTargetForecast(t, hp, 0, false, "부활 (HP \(hp))"))
+                minA = min(minA, hp); maxA = max(maxA, hp)
+            } else if isSacrifice {
+                let amount = max(1, wis / 2)
+                let actual = max(0, min(t.maxHp - t.curHp, amount))
+                let note = actual > 0 ? "+\(actual) HP · 상태 해제" : "상태 해제"
+                mf.entries.append(MagicTargetForecast(t, actual, 0, false, note))
+                minA = min(minA, actual); maxA = max(maxA, actual)
+            } else if isFullHeal {
+                let actual = max(0, t.maxHp - t.curHp)
+                let afflicted = t.status != Unit.STATUS_NORMAL && t.status != Unit.STATUS_DEAD
+                let note = (actual <= 0 && !afflicted) ? "효과 없음" : "완전 회복 + 상태 해제"
+                mf.entries.append(MagicTargetForecast(t, actual, 0, false, note))
+                minA = min(minA, actual); maxA = max(maxA, actual)
+            } else if isHeal {
+                let actual = max(0, min(t.maxHp - t.curHp, max(1, wis)))
+                let note = actual <= 0 ? "이미 최대 HP (EXP 0)" : "+\(actual) HP"
+                mf.entries.append(MagicTargetForecast(t, actual, 0, false, note))
+                minA = min(minA, actual); maxA = max(maxA, actual)
+            } else if isSupport {
+                let note = CombatEngine.describeSupportEffect(gd, t, magic)
+                mf.entries.append(MagicTargetForecast(t, 0, 0, false, note))
+                minA = 0; maxA = 0
+            } else {
+                let statOff = magic.isPhysicalSkill() ? caster.getEffAtk(gd) : wis
+                let statDef = magic.isPhysicalSkill() ? t.getEffDef(gd) : t.getEffMdef(gd)
+                let base = max(1, statOff + spellPower - statDef)
+                let elemMod = computeElementalModifier(gd, caster, t,
+                                                       magic.elemFireWater, magic.elemWindEarth,
+                                                       magic.elemLightDark, true)
+                let dmg = max(1, (base * (100 + elemMod)) / 100)
+                let killed = dmg >= t.curHp
+                if killed { mf.killCount += 1 }
+                mf.entries.append(MagicTargetForecast(t, dmg, elemMod, killed, ""))
+                minA = min(minA, dmg); maxA = max(maxA, dmg)
+            }
+        }
+        mf.minAmount = minA == Int.max ? 0 : minA
+        mf.maxAmount = maxA == Int.min ? 0 : maxA
+        if isSacrifice {
+            mf.summaryNote = "시전자 희생"
+        } else if isSupport && !isHeal && !isRevive, let first = mf.entries.first {
+            mf.summaryNote = first.effectNote
+        }
+        return mf
+    }
+
+    private static func describeSupportEffect(_ gd: GameData, _ target: Unit,
+                                              _ magic: GameData.MagicDef) -> String {
+        func buffNote(_ label: String, _ base: Int, _ current: Int, _ cap: Int) -> String {
+            let actual = min(cap, current + (base / 10) + 1) - current
+            return actual > 0 ? "\(label) UP (+\(actual))" : "효과 없음 (최대)"
+        }
+        switch magic.id {
+        case 2:
+            return (target.status == Unit.STATUS_PETRIFY || target.status == Unit.STATUS_FREEZE)
+                ? "동결/석화 해제" : "효과 없음"
+        case 10:
+            return target.status == Unit.STATUS_POISON ? "독 해제" : "효과 없음"
+        case 13, 45:
+            return (target.status != Unit.STATUS_NORMAL && target.status != Unit.STATUS_DEAD)
+                ? "상태이상 해제" : "효과 없음"
+        case 3:
+            let cap = max(1, gd.version == .ft2 ? target.baseAtk / 4 : target.baseAtk / 2)
+            return buffNote("공격력", target.baseAtk, target.buffAtk, cap)
+        case 21:
+            return buffNote("민첩성", target.baseAgi, target.buffAgi, max(1, target.baseAgi / 2))
+        case 25:
+            return (target.canMove && target.canAct) ? "이미 행동 가능" : "행동·이동 회복"
+        case 33:
+            return buffNote("방어력", target.baseDef, target.buffDef, max(1, target.baseDef / 2))
+        case 35:
+            return (target.status == Unit.STATUS_NORMAL && !target.isFlying(gd)) ? "부유 부여" : "효과 없음"
+        case 44:
+            return buffNote("마항력", target.baseMdef, target.buffMdef, max(1, target.baseMdef / 2))
+        case 23:
+            return target.isImmobileStatus() ? "효과 없음" : "침묵 부여 시도"
+        case 24:
+            return target.isImmobileStatus() ? "효과 없음" : "수면 부여 시도"
+        case 28:
+            if target.isBossOrNamed(gd) { return "보스 면역" }
+            return target.isImmobileStatus() ? "효과 없음" : "침묵 부여"
+        case 31:
+            return target.isImmobileStatus() ? "효과 없음" : "방향 전환 시도"
+        case 52:
+            return target.isImmobileStatus() ? "효과 없음" : "혼란(매료) 부여 시도"
+        case 82:
+            return "천사 소환"
+        default:
+            return magic.name
+        }
+    }
 
     public func executeMagic(_ map: Fm2Map?, _ gd: GameData, _ unit: Unit?, _ magic: GameData.MagicDef?,
                              _ tx: Int, _ ty: Int, _ units: [Unit?], _ cheat: CheatState?) -> [ActionResult] {

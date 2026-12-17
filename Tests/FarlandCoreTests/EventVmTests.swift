@@ -10,6 +10,7 @@ final class MockHost: EventVmHost {
     var lastCombatAttacker: FarlandCore.Unit? = nil
     var lastCombatDefender: FarlandCore.Unit? = nil
     var ft1EventPaletteDimmed = false
+    var ft2MapPaletteDimmed = false
     var episodeTitle = ""
     var clearObjective = ""
     var savedEventLabel = ""
@@ -143,6 +144,29 @@ final class EventVmTests: XCTestCase {
     }
 
     // MARK: tests
+
+    func testFadeInRestoresFt2MapPaletteDimming() throws {
+        // Android v1.0.36 (guild Elizabeth): SUB 7 dims the FT2 map palette to 60%, then OP 0x03
+        // black fade + OP 0x02 fade-in restored only fadeAlpha, leaving the scene dark.
+        let host = try makeHost(ft2: true, events: [1: buildEvent([("begin", cat(
+            ins(2, vi(10)), ins(36)))])])
+        host.ft2MapPaletteDimmed = true
+        let vm = run(host)
+        vm.update(0)
+        XCTAssertFalse(host.ft2MapPaletteDimmed)
+        XCTAssertTrue(host.log.contains("untint 50.0"))
+        XCTAssertTrue(host.log.contains("fade false 10"))
+        let untint = try XCTUnwrap(host.log.firstIndex(of: "untint 50.0"))
+        let fade = try XCTUnwrap(host.log.firstIndex(of: "fade false 10"))
+        XCTAssertLessThan(untint, fade)                          // palette restored before fade-in
+
+        // Without dimming, OP 0x02 must not touch the palette.
+        let plain = try makeHost(ft2: true, events: [1: buildEvent([("begin", cat(
+            ins(2, vi(10)), ins(36)))])])
+        run(plain).update(0)
+        XCTAssertFalse(plain.log.contains("untint 50.0"))
+        XCTAssertTrue(plain.log.contains("fade false 10"))
+    }
 
     func testFt1VariableArithmetic() throws {
         let host = try makeHost(events: [1: buildEvent([("begin", cat(

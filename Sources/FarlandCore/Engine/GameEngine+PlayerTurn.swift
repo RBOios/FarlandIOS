@@ -82,14 +82,25 @@ extension GameEngine {
     public func updateForecastForCursor() {
         activeForecast = nil
         forecastTarget = nil
+        activeMagicForecast = nil
+        guard state == .battlePlayer, let unit = selectedUnit, let gd = data else { return }
+        // Android v1.0.36: magic/heal forecast while choosing a target. Ring spells (aoeType 3)
+        // also forecast from the caster's own tile, which is not itself a highlighted tile.
+        if battleSub == .magicTarget, let magic = selectedMagic {
+            let selfCenterRing = magic.aoeType == 3 && magic.maxRange > 0
+                && cursorX == unit.mapX && cursorY == unit.mapY
+            if selfCenterRing || isTileInList(actionHighlightTiles, cursorX, cursorY) {
+                activeMagicForecast = combat.forecastMagic(currentMap, gd, unit, magic,
+                                                           cursorX, cursorY, units, cheats)
+            }
+            return
+        }
         // Android v1.0.31: the forecast also shows in MOVE_SELECT while hovering an enemy that is
         // already in weapon range from the current tile (the red direct-attack tiles).
-        guard state == .battlePlayer,
-              battleSub == .attackSelect || (battleSub == .moveSelect && (selectedUnit?.canAct ?? false)
+        guard battleSub == .attackSelect || (battleSub == .moveSelect && unit.canAct
                                              && actionHighlightTiles != nil),
-              let unit = selectedUnit,
               let target = findUnitAt(cursorX, cursorY), target.isEnemy(),
-              isTileInList(actionHighlightTiles, cursorX, cursorY), let gd = data else { return }
+              isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
         forecastTarget = target
         guard let plan = plannedPlayerMove else {
             activeForecast = combat.forecastPhysical(currentMap, gd, unit, target, cheats)
@@ -672,6 +683,7 @@ extension GameEngine {
             }
         }
         updateAoePreviewForCursor()
+        updateForecastForCursor()
     }
 
     public func beginItemPick() {
