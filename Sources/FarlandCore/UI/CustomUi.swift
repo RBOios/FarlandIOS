@@ -24,7 +24,7 @@ public final class CustomUi: GameUi {
     static let virtualPadImplemented = true
 
     enum Overlay {
-        case none, systemMenu, unitSheet, minimap, saveLoad, shop, expDist, settings, cheatMenu, stageSelect, bgmPlayer, yesNo, townMenu
+        case none, systemMenu, unitSheet, minimap, saveLoad, shop, expDist, settings, cheatMenu, stageSelect, bgmPlayer, yesNo, townMenu, padCustomize
     }
 
     final class HitBox {
@@ -109,6 +109,15 @@ public final class CustomUi: GameUi {
     var shopListLeft: Float = 0, shopListTop: Float = 0, shopListRight: Float = 0, shopListBottom: Float = 0
     var shopDragY: Float = 0
     var draggingShopList = false
+
+    // Android v1.0.38: magic picker drag scroll
+    var magicListLeft: Float = 0, magicListTop: Float = 0, magicListRight: Float = 0, magicListBottom: Float = 0
+    var magicDragY: Float = 0
+    var draggingMagicList = false
+
+    // Android v1.0.37: virtual-pad position customizer
+    var padGroupBounds = [[Float]](repeating: [0, 0, 0, 0], count: 6)   // x, y, w, h per group
+    var draggingPadGroup = -1
     /// Android v1.0.29: unit sheet opened from the shop returns to the shop (scroll restored) instead of closing.
     var sheetFromShop = false
     var shopScrollBeforeSheet = 0
@@ -427,7 +436,7 @@ public final class CustomUi: GameUi {
         screenW = w
         surfaceH = h
         screenH = surfaceH
-        if padModeActive && isPortrait {
+        if (padModeActive || overlay == .padCustomize) && isPortrait {
             screenH -= min(JavaMath.round(dp(180) * padScale() + dp(156)), surfaceH / 2)
         }
         canvas.setCrispPixels(eng.config.crispPixels)
@@ -484,11 +493,15 @@ public final class CustomUi: GameUi {
         case .expDist: renderExpDistribution(canvas)
         case .settings: renderSettings(canvas)
         case .cheatMenu: renderCheatMenu(canvas)
+        case .padCustomize: break   // pad + toolbar drawn below, on top of everything
         case .none: break
         }
 
         renderBanner(canvas, nowMs)
-        if padModeActive { renderVirtualGamepad(canvas) }
+        if padModeActive || overlay == .padCustomize {
+            renderVirtualGamepad(canvas, editMode: overlay == .padCustomize)
+        }
+        if overlay == .padCustomize { renderPadCustomizerOverlay(canvas) }
     }
 
     // MARK: - pointer (Java onPointerDown / Move / Up)
@@ -518,6 +531,20 @@ public final class CustomUi: GameUi {
         draggingShopList = overlay == .shop && (pressedId == nil || !pressedId!.hasPrefix("v_"))
             && x >= shopListLeft && x < shopListRight && y >= shopListTop && y < shopListBottom
         shopDragY = y
+        draggingMagicList = overlay == .none && eng.state == .battlePlayer && eng.battleSub == .magicPick
+            && (pressedId == nil || !pressedId!.hasPrefix("v_"))
+            && x >= magicListLeft && x < magicListRight && y >= magicListTop && y < magicListBottom
+        magicDragY = y
+        if overlay == .padCustomize && pressedId == nil {
+            // toolbar hit boxes win (they set pressedId); otherwise grab a pad group (topmost first)
+            for g in stride(from: 5, through: 0, by: -1) {
+                let b = padGroupBounds[g]
+                if x >= b[0] - dp(10) && x < b[0] + b[2] + dp(10) && y >= b[1] - dp(10) && y < b[1] + b[3] + dp(10) {
+                    draggingPadGroup = g
+                    break
+                }
+            }
+        }
     }
 
     public func onPointerMove(_ x: Float, _ y: Float, _ dragging: Bool) {
@@ -529,7 +556,29 @@ public final class CustomUi: GameUi {
         if dragging && pointerDown {
             let dx = x - lastPtrX
             let dy = y - lastPtrY
-            if draggingShopList && overlay == .shop {
+            if overlay == .padCustomize && draggingPadGroup >= 0 {
+                pointerDragged = true
+                applyPadGroupDragDelta(draggingPadGroup, dx, dy)
+            } else if draggingMagicList && overlay == .none && eng.battleSub == .magicPick {
+                if abs(y - dragStartY) > dp(12) { pointerDragged = true }
+                let stepHeight = dp(34)
+                let steps = Int((magicDragY - y) / stepHeight)
+                if steps != 0 {
+                    magicDragY -= Float(steps) * stepHeight
+                    if let unit = eng.selectedUnit, let gd = eng.data {
+                        let list = unit.getKnownMagics(gd)
+                        let perPage = magicPickerVisibleRows()
+                        if list.count > perPage {
+                            let next = max(0, min(list.count - 1, magicPickIdx + steps))
+                            if next != magicPickIdx {
+                                magicPickIdx = next
+                                clampScroll(magicPickIdx, list.count, perPage)
+                                eng.playHaptic(.navigate)
+                            }
+                        }
+                    }
+                }
+            } else if draggingShopList && overlay == .shop {
                 if abs(y - dragStartY) > dp(12) { pointerDragged = true }
                 let stepHeight = dp(34)
                 let steps = Int((shopDragY - y) / stepHeight)
@@ -562,6 +611,10 @@ public final class CustomUi: GameUi {
         guard pointerDown else { return }
         lastPtrX = x
         lastPtrY = y
+        if overlay == .padCustomize && draggingPadGroup >= 0 {
+            draggingPadGroup = -1
+            eng.config.save(eng.platform)   // Android v1.0.37: releasing a drag saves at once
+        }
         let dragged = pointerDragged
         let hadPressedId = pressedId != nil
         let held = pressedHitBox
@@ -588,6 +641,9 @@ public final class CustomUi: GameUi {
 
     public func cancelPointer() {
         draggingSettingsBar = false
+        draggingShopList = false
+        draggingMagicList = false
+        draggingPadGroup = -1
         let held = pressedHitBox
         pointerDown = false
         pointerDragged = false
@@ -674,6 +730,14 @@ public final class CustomUi: GameUi {
 
     private func handleMenuAction(_ a: InputAction) -> Bool {
         if eng.state == .launcher { return true }        // launcher input is SwiftUI; swallow pad actions like Java
+        if overlay == .padCustomize {
+            // Android v1.0.37: only cancel leaves the customizer (saving first); every other action is swallowed.
+            if a == .cancel {
+                eng.config.save(eng.platform)
+                overlay = .settings
+            }
+            return true
+        }
         if overlay != .none {
             if a == .cancel || (overlay == .systemMenu && a == .menu) || (overlay == .minimap && a == .minimap)
                 || (overlay == .unitSheet && a == .unitList)

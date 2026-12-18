@@ -85,6 +85,9 @@ final class OrigEmuView: UIView {
     }
 
     private var touchpad: Bool { runner.settings.controlMode == 2 }
+    /// Virtual-pad mode: the pad overlay owns button/stick touches; touches elsewhere only pan
+    /// the map on drag and tap through during nested modals (Java EmuSurfaceView pad branch).
+    private var padMode: Bool { runner.showsVirtualPad }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard runner.phase == .running, !runner.menuOpen else { return }
@@ -96,8 +99,8 @@ final class OrigEmuView: UIView {
             touchStart = p; lastPoint = p; moved = false; consumed = false
             panRemainderX = 0; panRemainderY = 0
             touchStartTime = t.timestamp
-            if !touchpad { let g = toGame(p); runner.pointerMove(g.0, g.1) }
-            scheduleLongPress()
+            if !touchpad && !padMode { let g = toGame(p); runner.pointerMove(g.0, g.1) }
+            if !padMode { scheduleLongPress() }
         } else {
             longPress?.cancel()
         }
@@ -119,14 +122,15 @@ final class OrigEmuView: UIView {
             runner.pointerMove(Int(nx), Int(ny))
         } else if moved {
             // Android v1.0.11: in direct-touch mode a drag scrolls the map (a short tap still clicks the tile).
+            // Virtual-pad mode pans too, 1.25x faster (Java pad branch).
             consumed = true
-            let scale = 640 / max(1, Double(viewport.width))
+            let scale = (640 / max(1, Double(viewport.width))) * (padMode ? 1.25 : 1.0)
             panRemainderX += -Double(p.x - lastPoint.x) * scale
             panRemainderY += -Double(p.y - lastPoint.y) * scale
             let ix = Int(panRemainderX.rounded(.towardZero)), iy = Int(panRemainderY.rounded(.towardZero))
             panRemainderX -= Double(ix); panRemainderY -= Double(iy)
             runner.panCamera(ix, iy)
-        } else {
+        } else if !padMode {
             let g = toGame(p)
             runner.pointerMove(g.0, g.1)
         }
@@ -139,6 +143,14 @@ final class OrigEmuView: UIView {
         guard remaining == 0 else { return }
         defer { maxTouches = 0 }
         guard runner.phase == .running, !runner.menuOpen, let t = touches.first else { return }
+        if padMode {
+            // Pad mode: a plain tap only clicks through during nested banners/modals (Java inStepFrame).
+            if maxTouches == 1 && !moved && runner.inModal {
+                let g = toGame(t.location(in: self))
+                runner.click(g.0, g.1)
+            }
+            return
+        }
         let dur = t.timestamp - touchStartTime
         if maxTouches >= 2 {
             if dur < 0.5 {
@@ -192,6 +204,7 @@ struct OrigGameScreen: View {
     @ObservedObject var runner: OrigRunner
     @State private var page = 0     // 0 main, 1 slots, 2 cheats, 3 settings
     @State private var slotSave = true
+    @State private var padCustomize = false
     @State private var shareLog: ShareItems?
 
     var body: some View {
@@ -222,6 +235,16 @@ struct OrigGameScreen: View {
             }
 
             if runner.phase == .running {
+                OrigVirtualPadRep(runner: runner, customize: padCustomize, onOpenPage: { p in
+                    if p == 1 { slotSave = true }
+                    page = p
+                    runner.setMenuOpen(true)
+                }, onCustomizeDone: {
+                    padCustomize = false
+                    page = 3
+                    runner.setMenuOpen(true)   // Java: finishing the customizer reopens settings
+                })
+                .ignoresSafeArea()
                 menuButton
                 if let s = runner.statusLine {
                     VStack { Spacer(); Text(s).font(OrigFont.make(.footnote)).padding(8).background(Color.black.opacity(0.75))
@@ -249,7 +272,12 @@ struct OrigGameScreen: View {
                     Text("☰").font(OrigFont.make(.title3, bold: true)).foregroundColor(.white)
                         .frame(width: 44, height: 44).background(Color.black.opacity(0.45)).clipShape(Circle())
                 }
-                .opacity(runner.menuOpen || runner.dialog != nil || runner.popup != nil || runner.messageBox != nil ? 0 : 1)
+                // In virtual-pad mode the + 메뉴 capsule opens the menu and R2 sits top-right,
+                // so the ☰ button would only overlap the pad.
+                .opacity(runner.menuOpen || runner.dialog != nil || runner.popup != nil || runner.messageBox != nil
+                         || runner.showsVirtualPad || padCustomize ? 0 : 1)
+                .allowsHitTesting(!(runner.menuOpen || runner.dialog != nil || runner.popup != nil
+                                    || runner.messageBox != nil || runner.showsVirtualPad || padCustomize))
                 .padding(10)
             }
             Spacer()
@@ -364,12 +392,16 @@ struct OrigGameScreen: View {
 
     private var settingsPage: some View {
         VStack(spacing: 0) {
-            toggleRow("배경음", Binding(get: { bgmOn }, set: { bgmOn = $0; runner.audio.setEnabled(bgm: $0, sfx: sfxOn) }))
-            toggleRow("효과음", Binding(get: { sfxOn }, set: { sfxOn = $0; runner.audio.setEnabled(bgm: bgmOn, sfx: $0) }))
+            toggleRow("배경음", Binding(get: { bgmOn }, set: { bgmOn = $0; runner.updateAudioSettings(bgm: $0, sfx: sfxOn, bgmVolumePct: Int(bgmVol)) }))
+            toggleRow("효과음", Binding(get: { sfxOn }, set: { sfxOn = $0; runner.updateAudioSettings(bgm: bgmOn, sfx: $0, bgmVolumePct: Int(bgmVol)) }))
             VStack(alignment: .leading) {
                 Text("BGM 볼륨 \(Int(bgmVol))%")
-                Slider(value: Binding(get: { bgmVol }, set: { bgmVol = $0; runner.audio.setBgmVolume(Int($0)) }), in: 0...100)
+                Slider(value: Binding(get: { bgmVol }, set: { bgmVol = $0; runner.updateAudioSettings(bgm: bgmOn, sfx: sfxOn, bgmVolumePct: Int($0)) }), in: 0...100)
             }.padding(.horizontal, 16).padding(.vertical, 8)
+            row("가상 패드 위치 커스텀") {
+                runner.setMenuOpen(false)
+                padCustomize = true
+            }
             Text("조작 방식·속도 등 나머지 설정은 런처에서 바꿀 수 있어요.")
                 .font(OrigFont.make(.footnote)).foregroundColor(.secondary).padding(16)
         }

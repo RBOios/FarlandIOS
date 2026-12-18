@@ -429,22 +429,24 @@ final class AndroidV1031Stage3Tests: XCTestCase {
         e.selectedUnit = hero
         e.battleSub = .magicPick
         ui.openMagicPicker(hero)
-        XCTAssertEqual(ui.magicPickerVisibleRows(), 5)          // default 1280x720 test surface
+        XCTAssertEqual(ui.magicPickerVisibleRows(), 6)          // Android v1.0.38: 6 rows on the 1280x720 test surface
         var canvas = Canvas()
         ui.render(canvas, 0)
+        XCTAssertTrue(canvas.texts.contains { $0.contains("8개") })   // title shows the total spell count
+        XCTAssertTrue(canvas.texts.contains { $0.hasPrefix("SPELL6") })   // 6th spell visible at once
         for _ in 0..<6 { XCTAssertTrue(ui.onActionDown(.down)) }
         XCTAssertEqual(ui.magicPickIdx, 6)
-        XCTAssertEqual(ui.scrollOffset, 2)
+        XCTAssertEqual(ui.scrollOffset, 1)
         canvas = Canvas()
         ui.render(canvas, 0)
-        XCTAssertEqual(ui.scrollOffset, 2)                      // render keeps the focused spell in view
+        XCTAssertEqual(ui.scrollOffset, 1)                      // render keeps the focused spell in view
         XCTAssertTrue(canvas.texts.contains { $0.hasPrefix("SPELL7") })
         XCTAssertTrue(ui.onActionDown(.left))
         XCTAssertEqual(ui.magicPickIdx, 0)
         XCTAssertEqual(ui.scrollOffset, 0)
         XCTAssertTrue(ui.onActionDown(.right))
-        XCTAssertEqual(ui.magicPickIdx, 3)
-        XCTAssertEqual(ui.scrollOffset, 3)
+        XCTAssertEqual(ui.magicPickIdx, 2)
+        XCTAssertEqual(ui.scrollOffset, 2)
     }
 
     func testUnitCardShowsMonsterSprite() throws {

@@ -92,6 +92,7 @@ final class GameHost: ObservableObject {
 
     /// "★ 리마스터 시작"
     func start(_ version: GameVfs.GameVersion) {
+        settings = LauncherSettings.load(platform)   // in-game changes (pad offsets etc.) must not be overwritten by a stale copy
         settings.save(platform)
         engine.config.load(platform)
         let tag = version == .ft1 ? "ft1" : "ft2"
@@ -118,6 +119,7 @@ final class GameHost: ObservableObject {
             notice = "게임 데이터 폴더 또는 ZIP을 먼저 선택해 주세요."
             return
         }
+        settings = LauncherSettings.load(platform)   // in-game changes (pad offsets etc.) must not be overwritten by a stale copy
         settings.save(platform)
         engine.config.load(platform)
         let tag = version == .ft1 ? "ft1" : "ft2"
@@ -127,6 +129,16 @@ final class GameHost: ObservableObject {
         header.append("공통 설정: \(settings)")
         FtLog.shared.beginSession(name: "orig-\(tag)", header: header)
         let runner = OrigRunner(version: version, sourcePath: path, settings: settings)
+        runner.onSettingsChanged = { [weak self] changed in
+            guard let self = self else { return }
+            var s = LauncherSettings.load(self.platform)   // merge only the in-game fields into the freshest copy
+            s.bgmEnabled = changed.bgmEnabled
+            s.sfxEnabled = changed.sfxEnabled
+            s.bgmVolumePct = changed.bgmVolumePct
+            s.padOffsets = changed.padOffsets   // original-mode pad customizer (shared groups sync with remaster)
+            self.settings = s
+            s.save(self.platform)
+        }
         runner.logPath = FtLog.shared.currentURL?.path
         runner.onFinished = { [weak self] in
             FtLog.shared.endSession("원본 실행 종료")

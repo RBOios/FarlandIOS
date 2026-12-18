@@ -22,9 +22,11 @@ extension CustomUi {
         (0..<80).filter { eng.bagItemIds[$0] > 0 && eng.bagItemCounts[$0] > 0 }
     }
 
+    /// Android v1.0.38: tighter reserves so 6 spells show at once (the 6th, e.g. Cheering, was hidden).
     func magicPickerVisibleRows() -> Int {
         let mh = min(Float(screenH) - dp(32), dp(600))
-        return max(1, Int((mh - dp(164) - dp(92)) / dp(58)))
+        let availH = max(dp(58), mh - dp(72) - dp(54) - dp(78))
+        return max(1, Int(availH / dp(58)))
     }
 
     func itemPickerVisibleRows() -> Int {
@@ -425,18 +427,23 @@ extension CustomUi {
         // magic picker
         if eng.battleSub == .magicPick, let unit = eng.selectedUnit, let gd = eng.data {
             let list = unit.getKnownMagics(gd)
-            let mw = min(sw - dp(32), dp(720))
+            let mw = modalWidth(720, 32)   // Android v1.0.38: keep clear of the virtual pad
             let mh = min(sh - dp(32), dp(600))
             let x = (sw - mw) / 2
             let y = (sh - mh) / 2
-            drawModalFrame(c, x, y, mw, mh, "마법 선택 (MP \(unit.curMp) / \(unit.maxMp))",
+            drawModalFrame(c, x, y, mw, mh, "마법 선택 (\(list.count)개 · MP \(unit.curMp) / \(unit.maxMp))",
                            closeAction: { [unowned self] in self.eng.cancelBattleSub() })
             if list.isEmpty {
                 c.drawText("사용 가능한 마법이 없습니다.", x + mw / 2, y + mh / 2, sp(24), argb(UiPal.muted), false, 1)
             } else {
                 let rowH = dp(58)
-                let descH = dp(92)
+                let descH = dp(78)
+                let listTop = y + dp(72)
                 let perPage = magicPickerVisibleRows()
+                magicListLeft = x + dp(14)
+                magicListRight = x + mw - dp(14)
+                magicListTop = listTop
+                magicListBottom = listTop + Float(perPage) * rowH
                 magicPickIdx = max(0, min(magicPickIdx, list.count - 1))
                 clampScroll(magicPickIdx, list.count, perPage)
                 var i = 0
@@ -459,13 +466,14 @@ extension CustomUi {
                             self.eng.beginMagicTarget(magic)
                         }
                     }
-                    drawMenuRow(c, x + dp(18), y + dp(76) + Float(i) * rowH, mw - dp(36), rowH - dp(6),
+                    drawMenuRow(c, x + dp(18), listTop + Float(i) * rowH, mw - dp(36), rowH - dp(5),
                                 "\(magic.name)   MP:\(magic.actualMpCost())  사거리:\(range)", magicPickIdx == idx, onTap)
                     i += 1
                 }
                 if magicPickIdx >= 0 && magicPickIdx < list.count {
-                    drawWrappedText(c, list[magicPickIdx].desc, x + dp(22), (((y + mh) - dp(62)) - descH) + sp(20),
-                                    mw - dp(44), descH, sp(20), UiPal.goldBright)
+                    let footerReserve: Float = list.count > perPage ? dp(54) : dp(12)
+                    drawWrappedText(c, list[magicPickIdx].desc, x + dp(22), y + mh - footerReserve - descH + sp(20),
+                                    mw - dp(44), descH, sp(19), UiPal.goldBright)
                 }
                 drawScrollFooter(c, x, (y + mh) - dp(48), mw, list.count, perPage,
                                  { [unowned self] in self.magicPickIdx = $0 })

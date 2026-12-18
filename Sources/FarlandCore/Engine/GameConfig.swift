@@ -1,7 +1,7 @@
 import Foundation
 
 /// Java `GameConfig`. Preference keys and defaults are copied verbatim from the Java source.
-/// Note: Java never loads/saves `walkBeforeAction`; that is preserved.
+/// Android v1.0.37: `walkBeforeAction` is now loaded/saved, and custom virtual-pad offsets were added.
 public final class GameConfig {
     public var voiceMode = true
     public var hardModeFt1 = false
@@ -47,6 +47,61 @@ public final class GameConfig {
     public var padScale: Float = 1.25
     public var virtualPadOpacity: Float = 0.72
 
+    // Android v1.0.37: custom virtual gamepad offsets (normalized fraction of screen width / surface height, -0.45...0.45).
+    // Group order: 0 dpad, 1 ABXY, 2 left shoulders (L1/L2), 3 right shoulders (R1/R2), 4 select (- cheat), 5 start (+ menu).
+    public var padDpadOffX: Float = 0, padDpadOffY: Float = 0
+    public var padAbxyOffX: Float = 0, padAbxyOffY: Float = 0
+    public var padLeftShOffX: Float = 0, padLeftShOffY: Float = 0
+    public var padRightShOffX: Float = 0, padRightShOffY: Float = 0
+    public var padSelOffX: Float = 0, padSelOffY: Float = 0
+    public var padStartOffX: Float = 0, padStartOffY: Float = 0
+
+    public static let padOffsetKeys = ["padDpadOffX", "padDpadOffY", "padAbxyOffX", "padAbxyOffY",
+                                       "padLeftShOffX", "padLeftShOffY", "padRightShOffX", "padRightShOffY",
+                                       "padSelOffX", "padSelOffY", "padStartOffX", "padStartOffY"]
+
+    public static func clampPadOffset(_ v: Float) -> Float {
+        if v.isNaN || v.isInfinite { return 0 }
+        return max(-0.45, min(0.45, v))
+    }
+
+    /// Offset of pad group `g` (0...5) as (x, y); out-of-range groups read as zero.
+    public func padOffset(_ g: Int) -> (x: Float, y: Float) {
+        switch g {
+        case 0: return (padDpadOffX, padDpadOffY)
+        case 1: return (padAbxyOffX, padAbxyOffY)
+        case 2: return (padLeftShOffX, padLeftShOffY)
+        case 3: return (padRightShOffX, padRightShOffY)
+        case 4: return (padSelOffX, padSelOffY)
+        case 5: return (padStartOffX, padStartOffY)
+        default: return (0, 0)
+        }
+    }
+
+    public func setPadOffset(_ g: Int, _ x: Float, _ y: Float) {
+        let cx = GameConfig.clampPadOffset(x), cy = GameConfig.clampPadOffset(y)
+        switch g {
+        case 0: padDpadOffX = cx; padDpadOffY = cy
+        case 1: padAbxyOffX = cx; padAbxyOffY = cy
+        case 2: padLeftShOffX = cx; padLeftShOffY = cy
+        case 3: padRightShOffX = cx; padRightShOffY = cy
+        case 4: padSelOffX = cx; padSelOffY = cy
+        case 5: padStartOffX = cx; padStartOffY = cy
+        default: break
+        }
+    }
+
+    public func hasCustomPadLayout() -> Bool {
+        (0...5).contains { g in
+            let o = padOffset(g)
+            return abs(o.x) > 0.002 || abs(o.y) > 0.002
+        }
+    }
+
+    public func resetPadLayout() {
+        for g in 0...5 { setPadOffset(g, 0, 0) }
+    }
+
     public init() {}
 
     private static func parseBool(_ s: String) -> Bool { s.lowercased() == "true" }   // Boolean.parseBoolean
@@ -78,6 +133,7 @@ public final class GameConfig {
         r2HoldMode = GameConfig.parseBool(p.getPreference("r2HoldMode", "true"))
         crispPixels = GameConfig.parseBool(p.getPreference("crispPixels", "true"))
         translucentWindows = GameConfig.parseBool(p.getPreference("translucentWindows", "false"))
+        walkBeforeAction = GameConfig.parseBool(p.getPreference("walkBeforeAction", "false"))
         originalUi = GameConfig.parseBool(p.getPreference("originalUi", "true"))
         hudUnitButton = GameConfig.parseBool(p.getPreference("hudUnitButton", "true"))
         restartStageOnWipe = GameConfig.parseBool(p.getPreference("restartStageOnWipe", "false"))
@@ -96,6 +152,11 @@ public final class GameConfig {
         uiScale = GameConfig.clampFloat(p.getPreference("uiScale", "1.0"), 0.8, 1.25, uiScale)
         padScale = GameConfig.clampFloat(p.getPreference("padScale", "1.25"), 0.75, 1.55, padScale)
         virtualPadOpacity = GameConfig.clampFloat(p.getPreference("virtualPadOpacity", "0.72"), 0.25, 0.95, virtualPadOpacity)
+        for g in 0...5 {
+            let x = Float(p.getPreference(GameConfig.padOffsetKeys[g * 2], "0")) ?? 0
+            let y = Float(p.getPreference(GameConfig.padOffsetKeys[g * 2 + 1], "0")) ?? 0
+            setPadOffset(g, x, y)
+        }
     }
 
     public func save(_ p: PlatformBridge?) {
@@ -117,6 +178,7 @@ public final class GameConfig {
         p.setPreference("r2HoldMode", String(r2HoldMode))
         p.setPreference("crispPixels", String(crispPixels))
         p.setPreference("translucentWindows", String(translucentWindows))
+        p.setPreference("walkBeforeAction", String(walkBeforeAction))
         p.setPreference("originalUi", String(originalUi))
         p.setPreference("hudUnitButton", String(hudUnitButton))
         p.setPreference("restartStageOnWipe", String(restartStageOnWipe))
@@ -135,6 +197,11 @@ public final class GameConfig {
         p.setPreference("uiScale", "\(uiScale)")
         p.setPreference("padScale", "\(padScale)")
         p.setPreference("virtualPadOpacity", "\(virtualPadOpacity)")
+        for g in 0...5 {
+            let o = padOffset(g)
+            p.setPreference(GameConfig.padOffsetKeys[g * 2], "\(GameConfig.clampPadOffset(o.x))")
+            p.setPreference(GameConfig.padOffsetKeys[g * 2 + 1], "\(GameConfig.clampPadOffset(o.y))")
+        }
     }
 
     /// "80%" style label shared by the launcher and the in-game settings.

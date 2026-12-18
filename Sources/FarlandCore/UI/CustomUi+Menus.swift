@@ -461,6 +461,7 @@ extension CustomUi {
             "이동 후 자동 공격 지정: " + (cfg.autoAttackAfterMove ? "켜짐 (원작처럼 바로 대상 선택)" : "꺼짐 (행동 메뉴부터)"),
             "FT2 전투 이동 속도: " + (cfg.ft2CalmRunPace ? "FT1과 같게 (편의)" : "원작 그대로"),
             "저장·불러오기 확인: " + (cfg.confirmSaveLoad ? "항상 묻기 (편의)" : "덮어쓸 때만 (원작)"),
+            "가상 패드 위치 커스텀: " + (cfg.hasCustomPadLayout() ? "사용자 지정 (터치 편집 ▶)" : "기본 위치 (터치 편집 ▶)"),
         ]
         let vis = max(1, Int((mh - dp(76) - dp(10)) / rowH + 0.0001))
         clampScroll(rows.count, vis)
@@ -530,7 +531,7 @@ extension CustomUi {
         ("음성 및 BGM, 효과음", [12, 13, 14, 15, 16, 17, 18]),
         ("아군 및 적군 연출 생략, 장애물 유닛 투시", [19, 20, 21]),
         ("상단 버튼", [22, 23, 24, 25, 26]),
-        ("컨트롤러 및 가상패드", [6, 7, 8, 4]),
+        ("컨트롤러 및 가상패드", [6, 7, 8, 4, 31]),
         ("배속 및 R2 가속 버튼 동작", [1, 2, 3]),
     ]
 
@@ -623,6 +624,10 @@ extension CustomUi {
     func toggleSetting(_ idx: Int) {
         eng.playWav("click", false)
         let cfg = eng.config
+        if idx == 31 {   // Android v1.0.37: virtual-pad position customizer
+            openPadCustomizer()
+            return
+        }
         if let which = Self.volumeRow(idx) {
             setVolumeLevel(which, GameConfig.cycleLevel(volumeLevel(which)), click: false)
             return

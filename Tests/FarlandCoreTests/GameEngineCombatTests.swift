@@ -29,17 +29,11 @@ final class GameEngineCombatTests: XCTestCase {
     }
 
     func testHealWithNoRecoveryEarnsNoExp() {
-        // Android v1.0.31: EXP is missed-driven. applySupportMagic marks a 0-recovery heal (and
-        // any other no-effect support cast) missed, so it earns no EXP, as in the original;
-        // buffs / successful cures (damage 0, not missed) still earn their support EXP.
-        for id in [22, 32, 40] {
-            XCTAssertFalse(GameEngine.spellResultEarnsExp(magicId: id, damage: 0, missed: true))
-            XCTAssertTrue(GameEngine.spellResultEarnsExp(magicId: id, damage: -12, missed: false))
-        }
-        XCTAssertTrue(GameEngine.spellResultEarnsExp(magicId: 3, damage: 0, missed: false))   // buffs still earn
-        XCTAssertTrue(GameEngine.spellResultEarnsExp(magicId: 13, damage: 0, missed: false))  // successful cure earns
-        XCTAssertFalse(GameEngine.spellResultEarnsExp(magicId: 13, damage: 0, missed: true))  // nothing to cure: no EXP
-        XCTAssertFalse(GameEngine.spellResultEarnsExp(magicId: 40, damage: -12, missed: true))
+        // Android v1.0.37/38: only a 0-HP heal earns nothing; status-cure / levitate / enemy
+        // status spells award support EXP on MISS as well as on success.
+        XCTAssertFalse(GameEngine.spellResultEarnsExp(missed: true, grantsSupportExpOnMiss: false))
+        XCTAssertTrue(GameEngine.spellResultEarnsExp(missed: true, grantsSupportExpOnMiss: true))
+        XCTAssertTrue(GameEngine.spellResultEarnsExp(missed: false, grantsSupportExpOnMiss: false))
     }
 
     func testOrderMayTargetAlliesButNotCaster() {

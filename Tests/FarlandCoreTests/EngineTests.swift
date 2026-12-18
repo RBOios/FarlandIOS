@@ -69,11 +69,12 @@ final class EngineTests: XCTestCase {
     func testGameConfigRoundTripAndClamping() {
         let p = MemPrefs()
         let a = GameConfig()
-        a.gameSpeed = 3; a.zoomMode = 2; a.voiceMode = false; a.uiScale = 1.15
+        a.gameSpeed = 3; a.zoomMode = 2; a.voiceMode = false; a.uiScale = 1.15; a.walkBeforeAction = true
         a.save(p)
         XCTAssertEqual(p.store["uiScale"], "1.15")
-        XCTAssertNil(p.store["walkBeforeAction"])            // Java never persists it
+        XCTAssertEqual(p.store["walkBeforeAction"], "true")   // Android v1.0.37 persists it
         let b = GameConfig(); b.load(p)
+        XCTAssertTrue(b.walkBeforeAction)
         XCTAssertEqual(b.gameSpeed, 3); XCTAssertEqual(b.zoomMode, 2)
         XCTAssertFalse(b.voiceMode); XCTAssertEqual(b.uiScale, 1.15)
 

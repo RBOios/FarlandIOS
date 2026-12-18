@@ -73,6 +73,10 @@ public final class CombatEngine {
         public var damage = 0
         public var killed = false
         public var missed = false
+        /// Android v1.0.37/38: original writes 0x15f96 (MISS) on status/utility spells, which still awards support EXP.
+        public var grantsSupportExpOnMiss = false
+        /// Android v1.0.38: original writes a status/effect code (>= 0x15f90), using the decaying 7,3,1... support EXP loop even on enemies.
+        public var usesSupportExp = false
         public var mpRestore = 0
         public var note = ""
         public let target: Unit
@@ -601,11 +605,13 @@ public final class CombatEngine {
 
     private func applySupportMagic(_ gd: GameData, _ unit: Unit, _ t: Unit, _ magic: GameData.MagicDef) -> ActionResult {
         let r = ActionResult(t)
+        r.usesSupportExp = true
         let effInt = unit.getEffInt(gd)
         let ft2 = gd.version == .ft2
-        // Android v1.0.31: a support spell that changes nothing (0 HP healed, no status to cure,
-        // levitate on a flying/afflicted target) is missed=true, so it earns no EXP — as in the
-        // original. Curing an incapacitating status restores the target's turn at once.
+        // Android v1.0.31 + v1.0.37/38: a support spell that changes nothing is missed=true. Only a
+        // 0-HP heal (#22/#32/#40, and #47 with nothing to cure) earns no EXP; status-cure / levitate
+        // spells (#2/#10/#13/#45/#35) still award support EXP on MISS, as in the original.
+        // Curing an incapacitating status restores the target's turn at once.
         switch magic.id {
         case 2:
             if t.status == 5 || t.status == 8 {
@@ -613,21 +619,21 @@ public final class CombatEngine {
                 t.status = 0
                 t.onStatusCured(wasHeld)
                 r.note = "상태회복!"
-            } else { r.missed = true; r.note = "효과 없음" }
+            } else { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "효과 없음" }
         case 3:
             let inc = (t.baseAtk / 10) + 1
             let cap = max(1, ft2 ? t.baseAtk / 4 : t.baseAtk / 2)
             t.buffAtk = min(cap, t.buffAtk + inc)
             r.note = "공격력 UP!"
         case 10:
-            if t.status == 2 { t.status = 0; r.note = "해독!" } else { r.missed = true; r.note = "효과 없음" }
+            if t.status == 2 { t.status = 0; r.note = "해독!" } else { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "효과 없음" }
         case 13, 45:
             if t.status != 0 && t.status != 1 {
                 let wasHeld = t.isPlayerUncontrollableStatus()
                 t.status = 0
                 t.onStatusCured(wasHeld)
                 r.note = "상태회복!"
-            } else { r.missed = true; r.note = "효과 없음" }
+            } else { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "효과 없음" }
         case 21:
             t.buffAgi = min(max(1, t.baseAgi / 2), t.buffAgi + (t.baseAgi / 10) + 1)
             r.note = "민첩성 UP!"
@@ -645,6 +651,7 @@ public final class CombatEngine {
                 r.note = "부유!"
             } else {
                 r.missed = true
+                r.grantsSupportExpOnMiss = true
                 r.note = "효과 없음"
             }
         case 44:
@@ -697,29 +704,35 @@ public final class CombatEngine {
             r.note = "일격필살!"
             return r
         }
-        func miss() { r.missed = true; r.note = "MISS" }
+        func miss() { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "MISS" }
         switch magic.id {
         case 23:
+            r.usesSupportExp = true
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 30, 1, 1) {
                 t.status = 6; t.aiState = 100; r.note = "침묵!"
             } else { miss() }
         case 24:
+            r.usesSupportExp = true
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 30, 1, 1) {
                 t.status = 3; t.aiState = 100; r.note = "수면!"
             } else { miss() }
         case 28:
+            r.usesSupportExp = true
             if !t.isBossOrNamed(gd) && !t.isImmobileStatus() {
                 t.status = 6; t.aiState = 100; r.note = "침묵!"
             } else { miss() }
         case 31:
+            r.usesSupportExp = true
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 60, 1, -1) {
                 t.dir = unit.dir; r.note = "방향 전환!"
             } else { miss() }
         case 52:
+            r.usesSupportExp = true
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 50, 2, -1) {
                 t.status = 7; t.aiState = 100; r.note = "혼란!"
             } else { miss() }
         case 82:
+            r.usesSupportExp = true
             r.note = "소환!"
         default:
             if (magic.id == 1 || magic.id == 9 || magic.id == 71) && t.status == 5 { t.status = 0 }

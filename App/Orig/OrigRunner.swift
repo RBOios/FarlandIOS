@@ -75,7 +75,7 @@ enum OrigPhase: Equatable {
 final class OrigRunner: ObservableObject {
     let version: GameVfs.GameVersion
     let sourcePath: String
-    let settings: LauncherSettings
+    private(set) var settings: LauncherSettings
 
     @Published var phase: OrigPhase = .preparing(0, "준비 중…")
     @Published var messageBox: OrigMessageBox?
@@ -87,9 +87,33 @@ final class OrigRunner: ObservableObject {
     @Published var infiniteActions = false
     @Published var exp5x = false
     @Published var statusLine: String?
+    /// Android OrigConfig.physicalGamepadConnected: hides the virtual pad while a pad is attached.
+    @Published var physicalGamepadConnected = false
+    /// R2 speed state (Java OrigConfig.r2Held / r2ToggleSpeed), driven by the virtual pad.
+    @Published var r2Held = false
+    @Published var r2ToggleSpeed = 1
+
+    var effectiveSpeed: Int {
+        OrigPadLayout.effectiveSpeed(fixed: settings.fixedSpeed, r2HoldMode: settings.r2HoldMode,
+                                     r2Held: r2Held, r2Speed: settings.r2Speed, r2ToggleSpeed: r2ToggleSpeed)
+    }
+    /// Java OrigConfig.shouldShowVirtualPad().
+    var showsVirtualPad: Bool { settings.controlMode == 0 && !physicalGamepadConnected }
 
     /// Called on the main thread when the session is over (quit / "런처로").
     var onFinished: (() -> Void)?
+    /// Android v1.0.37 parity: in-game original-mode settings are saved, not reset on relaunch.
+    var onSettingsChanged: ((LauncherSettings) -> Void)?
+
+    /// Settings page audio controls: apply now, keep in `settings`, and let the host persist them.
+    func updateAudioSettings(bgm: Bool, sfx: Bool, bgmVolumePct: Int) {
+        settings.bgmEnabled = bgm
+        settings.sfxEnabled = sfx
+        settings.bgmVolumePct = max(0, min(100, bgmVolumePct))
+        audio.setEnabled(bgm: bgm, sfx: sfx)
+        audio.setBgmVolume(settings.bgmVolumePct)
+        onSettingsChanged?(settings)
+    }
     /// Session log file (FtLog). The native player appends to the same file.
     var logPath: String?
 
@@ -241,7 +265,7 @@ final class OrigRunner: ObservableObject {
             var dt = Double(now - last) / 1_000_000
             last = now
             dt = min(50, max(1, dt))
-            let speed = Float(max(1, min(4, settings.fixedSpeed)))
+            let speed = Float(effectiveSpeed)
             stepLock.lock()
             let alive = ft_orig_step_frame(dt, speed)
             stepLock.unlock()
@@ -314,6 +338,25 @@ final class OrigRunner: ObservableObject {
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.045) { ft_orig_key(Int32(vk), 0) }
     }
     var cursor: (Int, Int) { (Int(ft_orig_cursor_x()), Int(ft_orig_cursor_y())) }
+
+    // MARK: virtual pad input (Java EmuSurfaceView.padListener)
+
+    /// D-pad tile step; the native side computes the height-adjusted tile center.
+    func tileStep(_ dx: Int, _ dy: Int) { ft_orig_tile_step(Int32(dx), Int32(dy)) }
+    /// Mouse press/release at the current native cursor (A = left, B = right).
+    func mouseButton(_ button: Int, down: Bool) {
+        let c = cursor
+        ft_orig_mouse_button(Int32(button), down ? 1 : 0, Int32(c.0), Int32(c.1))
+    }
+    func keyDown(_ vk: Int) { ft_orig_key(Int32(vk), 1) }
+    func keyUp(_ vk: Int) { ft_orig_key(Int32(vk), 0) }
+    /// R1: jump to the next unacted ally (native ends the turn when none are left).
+    func padNextUnacted() { if unactedAllies >= 0 { jumpNextUnactedAlly() } }
+    /// Persist customized pad offsets through the host (shared with the remaster groups 0...5).
+    func updatePadOffsets(_ offsets: [Float]) {
+        settings.padOffsets = offsets
+        onSettingsChanged?(settings)
+    }
     var unactedAllies: Int { Int(ft_orig_unacted_allies()) }
     func jumpNextUnactedAlly() { ft_orig_jump_next_unacted_ally() }
     /// Android v1.0.11: drag-to-scroll — moves the battle camera by (dx, dy) game pixels via the native SetCameraCenter.

@@ -414,20 +414,43 @@ extension CustomUi {
             c.drawText("습득한 마법이 없습니다.", x + w / 2, y + h / 2, sp(23), argb(UiPal.muted), false, 1)
             return
         }
-        let rh = dp(56)
-        let descH = dp(96)
-        let vis = max(1, Int((h - dp(64) - descH) / rh))
+        // Android v1.0.38: adaptive row height aiming at 8 rows, with prev/next scroll buttons when needed.
+        let descH = dp(80)
+        let availNoFooter = max(dp(44), h - dp(56) - descH)
+        let targetRows = max(1, min(8, spells.count))
+        let rh: Float = spells.count <= 5
+            ? dp(54)
+            : max(dp(40), min(dp(52), availNoFooter / Float(targetRows)))
+        var vis = max(1, Int(availNoFooter / rh))
+        let needFooter = spells.count > vis
+        if needFooter {
+            let availWithFooter = max(dp(44), h - dp(104) - descH)
+            vis = max(1, Int(availWithFooter / rh))
+        }
         sheetRow = max(0, min(sheetRow, spells.count - 1))
-        let start = max(0, sheetRow - vis + 1)
+        let start = max(0, min(spells.count - vis, sheetRow - vis + 1))
         var i = 0
         while i < vis && start + i < spells.count {
             let m = spells[start + i]
             let row = start + i
             let label = "\(m.name)  [MP \(m.actualMpCost()) | 사거리 \(m.minRange)~\(max(1, m.maxRange))]"
-            drawMenuRow(c, x + dp(16), y + dp(48) + Float(i) * rh, w - dp(32), rh - dp(6), label, start + i == sheetRow, { [unowned self] in
+            drawMenuRow(c, x + dp(16), y + dp(46) + Float(i) * rh, w - dp(32), rh - dp(5), label, start + i == sheetRow, { [unowned self] in
                 self.sheetRow = row
             })
             i += 1
+        }
+        if needFooter {
+            let fy = y + h - descH - dp(44)
+            let pageVis = vis
+            let curStart = start
+            let total = spells.count
+            drawPillButton(c, x + dp(16), fy, dp(126), dp(36), "▲ 이전", false) { [unowned self] in
+                self.sheetRow = max(0, curStart - pageVis)
+            }
+            c.drawText("\(start + 1) - \(min(total, start + vis)) / \(total)", x + w / 2, fy + dp(24), sp(17), argb(UiPal.ivory), false, 1)
+            drawPillButton(c, x + w - dp(142), fy, dp(126), dp(36), "다음 ▼", false) { [unowned self] in
+                self.sheetRow = min(total - 1, curStart + pageVis)
+            }
         }
         // The focused spell's full description (blog report: rows cut it with "…").
         drawWrappedText(c, spells[sheetRow].desc, x + dp(20), y + h - descH + sp(20), w - dp(40), descH - dp(8), sp(19), UiPal.ivory)

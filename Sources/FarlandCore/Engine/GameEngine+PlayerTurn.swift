@@ -265,6 +265,14 @@ extension GameEngine {
             let selfCenterRing = magic.aoeType == 3 && magic.maxRange > 0
                 && cursorX == unit.mapX && cursorY == unit.mapY
             guard selfCenterRing || isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
+            // Android v1.0.37: ally-only heal/buff magic (targetSide == 1, self-charge excluded)
+            // cannot be confirmed on an enemy / empty tile, or with no valid ally in range.
+            // Blocked before the confirm dialog, so MP and the action are not spent.
+            if let blockMessage = allyOnlyMagicBlockMessage(unit, magic) {
+                playWav("cancel", false)
+                showBanner(blockMessage, 1600)
+                return
+            }
             playHaptic(.confirm)
             let x = cursorX, y = cursorY
             ui?.confirmMagicCast { [weak self] in
@@ -288,6 +296,30 @@ extension GameEngine {
         case .actionMenu, .magicPick, .itemPick, .waitDir:
             break
         }
+    }
+
+    /// Android v1.0.37 `selectTileAtCursor` ally-only block: nil when the cast may proceed,
+    /// otherwise the banner text. Common-target magic (targetSide == 2, e.g. Order) is never blocked.
+    func allyOnlyMagicBlockMessage(_ unit: Unit, _ magic: GameData.MagicDef) -> String? {
+        guard magic.targetSide == 1 && !magic.isSelfChargeSkill() else { return nil }
+        let isRevive = magic.id == 41 || magic.id == 69
+        let singleTileTarget = magic.aoeType == 0
+            || (magic.aoeType == 1 && magic.aoeRadiusFor(unit) == 0)
+        let validAllyTarget: Bool
+        if singleTileTarget {
+            let direct = isRevive ? findRevivableAllyAt(unit, cursorX, cursorY) : findUnitAt(cursorX, cursorY)
+            validAllyTarget = direct != nil && unit.isSameSide(direct)
+                && (isRevive ? !direct!.isAlive() : direct!.isAlive())
+        } else {
+            validAllyTarget = combat.collectMagicTargets(currentMap, unit, magic, cursorX, cursorY, units)
+                .contains { unit.isSameSide($0) && (isRevive ? !$0.isAlive() : $0.isAlive()) }
+        }
+        if validAllyTarget { return nil }
+        if let occupant = findUnitAt(cursorX, cursorY), unit.isHostileTo(occupant) {
+            return "아군에게만 사용할 수 있는 마법입니다!"
+        }
+        if isRevive { return "범위 내에 부활시킬 아군이 없습니다!" }
+        return singleTileTarget ? "대상 아군을 선택하세요!" : "범위 내에 대상 아군이 없습니다!"
     }
 
     // MARK: - move planning

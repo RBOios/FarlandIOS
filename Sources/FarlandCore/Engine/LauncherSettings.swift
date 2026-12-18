@@ -40,6 +40,15 @@ public struct LauncherSettings: Equatable {
     public var screenOrientation = 0
     /// Android v1.0.13: false = every bold text request is drawn regular (default), true = bold honoured.
     public var fontBold = false
+    /// Android v1.0.37: custom virtual-pad offsets, 8 groups x (x, y) normalized to screen size.
+    /// Groups 0...5 are shared with the remaster (`GameConfig`); 6 (mouse stick) and 7 (turn end) are original-only.
+    public var padOffsets = [Float](repeating: 0, count: 16)
+
+    public static let padOffsetKeys = GameConfig.padOffsetKeys + ["padStickOffX", "padStickOffY", "padEndOffX", "padEndOffY"]
+
+    public var hasCustomPadLayout: Bool { padOffsets.contains { abs($0) > 0.002 } }
+
+    public mutating func resetPadLayout() { padOffsets = [Float](repeating: 0, count: 16) }
 
     public static let origPrefix = "orig."
 
@@ -184,6 +193,9 @@ public struct LauncherSettings: Equatable {
         s.unitSpriteZoom = bool(p, o + "unitSpriteZoom", true)
         s.screenOrientation = max(0, min(2, int(p, "screenOrientation") ?? 0))
         s.fontBold = bool(p, "fontBold", false)
+        for i in 0..<16 {
+            s.padOffsets[i] = GameConfig.clampPadOffset(float(p, LauncherSettings.padOffsetKeys[i]) ?? 0)
+        }
         FontPrefs.bold = s.fontBold
         // control mode: the remaster only knows pad on/off, so that value wins when it disagrees
         let padOn = bool(p, "virtualGamepadEnabled", p.isAndroid)
@@ -223,5 +235,8 @@ public struct LauncherSettings: Equatable {
         p.setPreference("r2HoldMode", String(r2HoldMode))
         p.setPreference("r2Speed", String(max(2, min(3, r2Speed))))
         p.setPreference("gameSpeed", String(max(1, min(3, fixedSpeed))))
+        for i in 0..<16 {
+            p.setPreference(LauncherSettings.padOffsetKeys[i], "\(GameConfig.clampPadOffset(padOffsets[i]))")
+        }
     }
 }

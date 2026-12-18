@@ -127,8 +127,11 @@ extension GameEngine {
                     u.bag[0] = bag0
                     u.bag[1] = bag1
                     initUnitStatsFromRace(u)
-                } else if raceId > 0 {
-                    u.raceId = raceId
+                } else {
+                    // Existing party hero keeps level/stats/equip; update race if promoted.
+                    if raceId > 0 { u.raceId = raceId }
+                    // Android v1.0.38: promotion (race change) must fill the learned-magic slots too.
+                    if let gd = data { u.syncPlayerLearnedMagics(gd, false) }
                 }
                 u.dir = dir
                 u.mapX = x

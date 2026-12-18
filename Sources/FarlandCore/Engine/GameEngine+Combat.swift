@@ -529,13 +529,12 @@ extension GameEngine {
         }
     }
 
-    /// Android v1.0.31: EXP is missed-driven, exactly like Android's presentPlayerSpellImpact.
-    /// CombatEngine.applySupportMagic marks a no-effect support cast missed (0 HP healed, no
-    /// status to cure, levitate that cannot apply), which subsumes the earlier pure-heal
-    /// (Aid 22 / Earth 32 / Healing 40) 0-recovery exclusion. Buffs and successful cures have
-    /// damage == 0 but are not missed, so they still earn their support EXP.
-    static func spellResultEarnsExp(magicId: Int, damage: Int, missed: Bool) -> Bool {
-        !missed
+    /// Android v1.0.37/38: EXP follows the original's result codes. A 0-HP heal (Aid 22 / Earth 32 /
+    /// Healing 40, and Summon Elysia 47 with nothing to cure) earns nothing, but status-cure,
+    /// levitate and enemy status spells (#2/#10/#13/#23/#24/#28/#31/#35/#45/#52/#82) award the
+    /// decaying support EXP (7, 3, 1...) on MISS as well as on success.
+    static func spellResultEarnsExp(missed: Bool, grantsSupportExpOnMiss: Bool) -> Bool {
+        !missed || grantsSupportExpOnMiss
     }
 
     func presentPlayerSpellImpact(_ unit: Unit, _ magic: GameData.MagicDef, _ results: [CombatEngine.ActionResult], _ skipAnim: Bool) {
@@ -558,8 +557,8 @@ extension GameEngine {
             if skipAnim {
                 showCombatPopup(r.target, r)
             }
-            let support = magic.isHealingOrSupport() || !unit.isHostileTo(r.target)
-            if GameEngine.spellResultEarnsExp(magicId: magic.id, damage: r.damage, missed: r.missed) {
+            let support = r.usesSupportExp || magic.isHealingOrSupport() || !unit.isHostileTo(r.target)
+            if GameEngine.spellResultEarnsExp(missed: r.missed, grantsSupportExpOnMiss: r.grantsSupportExpOnMiss) {
                 var halvings = 0
                 if support {
                     halvings = supportIndex

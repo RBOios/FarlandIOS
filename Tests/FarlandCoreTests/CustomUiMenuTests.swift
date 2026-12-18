@@ -353,8 +353,8 @@ final class CustomUiMenuTests: XCTestCase {
         ui.activateSettingRow(4)                                  // 4th member = flat 0
         XCTAssertEqual(e.config.crispPixels, !crisp)
         for g in 0..<CustomUi.settingGroups.count { ui.settingsOpenGroups.insert(g) }
-        XCTAssertEqual(ui.overlayItemCount(), 36)                 // all 30 settings + 6 headers
-        XCTAssertEqual(Set(CustomUi.settingGroups.flatMap { $0.members }).count, 26)
+        XCTAssertEqual(ui.overlayItemCount(), 37)                 // all settings + 6 headers (incl. pad customizer row)
+        XCTAssertEqual(Set(CustomUi.settingGroups.flatMap { $0.members }).count, 27)
     }
 
     func testSettingsRenderListsRows() {

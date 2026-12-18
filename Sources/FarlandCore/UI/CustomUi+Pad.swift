@@ -7,7 +7,19 @@ import Foundation
 extension CustomUi {
     private func argbWithAlpha(_ alpha: Int, _ rgb: UInt32) -> UInt32 { (UInt32(max(0, min(255, alpha))) << 24) | rgb }
 
-    func renderVirtualGamepad(_ c: UiCanvas) {
+    /// Android v1.0.37 pad customizer: pixel delta of group `g`, clamped so the group's base
+    /// bounds stay inside the screen (dp(6) margin). Records the drawn bounds for drag picking.
+    func padGroupDelta(_ g: Int, _ bx: Float, _ by: Float, _ bw: Float, _ bh: Float) -> (dx: Float, dy: Float) {
+        let o = eng.config.padOffset(g)
+        var dx = o.x * Float(screenW)
+        var dy = o.y * Float(surfaceH)
+        dx = max(dp(6) - bx, min(Float(screenW) - dp(6) - bw - bx, dx))
+        dy = max(dp(6) - by, min(Float(surfaceH) - dp(6) - bh - by, dy))
+        padGroupBounds[g] = [bx + dx, by + dy, bw, bh]
+        return (dx, dy)
+    }
+
+    func renderVirtualGamepad(_ c: UiCanvas, editMode: Bool = false) {
         let ps = padScale()
         let portrait = isPortrait
         let a = max(70, min(235, Int(eng.config.virtualPadOpacity * 255)))
@@ -43,10 +55,15 @@ extension CustomUi {
         let shY: Float = portrait ? Float(screenH) + dp(10) : dp(72)
         let secondTriggerY: Float = portrait ? shY : shY + shH + dp(10)
 
-        drawSleekTrigger(c, dp(14), shY, shW, shH, "L2", "화면비", glassFill, rimSub, false, "v_l2") { [unowned self] in
+        // Android v1.0.37: L1/L2 move as one group (group 2), R1/R2 as group 3.
+        let l1BaseX: Float = portrait ? dp(22) + shW : dp(14)
+        let leftShW = (portrait ? l1BaseX + shW : dp(14) + shW) - dp(14)
+        let leftShH = (portrait ? shH : secondTriggerY + shH - shY)
+        let lsh = padGroupDelta(2, dp(14), shY, leftShW, leftShH)
+        drawSleekTrigger(c, dp(14) + lsh.dx, shY + lsh.dy, shW, shH, "L2", "화면비", glassFill, rimSub, false, "v_l2") { [unowned self] in
             self.eng.onActionDown(.zoomToggle)
         }
-        drawSleekTrigger(c, portrait ? dp(22) + shW : dp(14), secondTriggerY, shW, shH, "L1", l1Sub, glassFill, rimSub, false, "v_l1") { [unowned self] in
+        drawSleekTrigger(c, l1BaseX + lsh.dx, secondTriggerY + lsh.dy, shW, shH, "L1", l1Sub, glassFill, rimSub, false, "v_l1") { [unowned self] in
             self.eng.onActionDown(.prevUnit)
         }
 
@@ -55,28 +72,39 @@ extension CustomUi {
         let r2Fill = fastOn ? argbWithAlpha(min(255, a + 35), 0x7A4B0E) : glassFill
         let r2Rim: UInt32 = fastOn ? 0xFFFFD86B : rimSilver
         let r2Sub = fastOn ? "배속 \(eng.getEffectiveSpeed())x" : (eng.config.r2HoldMode ? "배속" : "배속 1x")
-        drawSleekHoldTrigger(c, Float(screenW) - dp(14) - r2W, shY, r2W, shH, "R2", r2Sub, r2Fill, r2Rim, fastOn, "v_r2", { [unowned self] in
+        let r1BaseX = Float(screenW) - dp(14) - shW - (portrait ? r2W + dp(8) : 0)
+        let rightShX = min(Float(screenW) - dp(14) - r2W, r1BaseX)
+        let rightShW = Float(screenW) - dp(14) - rightShX
+        let rightShH = portrait ? shH : secondTriggerY + shH - shY
+        let rsh = padGroupDelta(3, rightShX, shY, rightShW, rightShH)
+        drawSleekHoldTrigger(c, Float(screenW) - dp(14) - r2W + rsh.dx, shY + rsh.dy, r2W, shH, "R2", r2Sub, r2Fill, r2Rim, fastOn, "v_r2", { [unowned self] in
             self.eng.onActionDown(.speedCycle)
         }, { [unowned self] in
             self.eng.onActionUp(.speedCycle)
         })
         let unactedCnt = (overlay == .none && eng.state == .battlePlayer) ? eng.countUnactedAllies() : 0
         let r1Sub = launcher ? "ZIP" : (unitSheet ? "다음 유닛" : (unactedCnt > 0 ? "미행동(\(unactedCnt))" : (fieldPad ? "다음" : "")))
-        let r1X = Float(screenW) - dp(14) - shW - (portrait ? r2W + dp(8) : 0)
-        drawSleekTrigger(c, r1X, secondTriggerY, shW, shH, "R1", r1Sub, glassFill, unactedCnt > 0 ? 0xFF66E8A0 : rimSub, false, "v_r1") { [unowned self] in
+        drawSleekTrigger(c, r1BaseX + rsh.dx, secondTriggerY + rsh.dy, shW, shH, "R1", r1Sub, glassFill, unactedCnt > 0 ? 0xFF66E8A0 : rimSub, false, "v_r1") { [unowned self] in
             self.eng.onActionDown(.nextUnit)
         }
 
         // --- bottom-left: cross D-pad + (-) capsule ---
         let arm = dp(60) * ps
         let crossR = arm * 1.5
-        let cx = padLeftCenter(ps)
-        let cy = Float(surfaceH) - crossR - dp(16)
+        let baseCx = padLeftCenter(ps)
+        let baseCy = Float(surfaceH) - crossR - dp(16)
+        let dpad = padGroupDelta(0, baseCx - crossR, baseCy - crossR, crossR * 2, crossR * 2)
+        let cx = baseCx + dpad.dx
+        let cy = baseCy + dpad.dy
 
         let sysW = dp(82) * min(1.2, ps)
         let sysH = dp(34) * min(1.2, ps)
         let cheat = fieldPad || overlay == .cheatMenu
-        drawSleekCapsule(c, cx - sysW / 2, cy - crossR - sysH - dp(14), sysW, sysH, cheat ? "−  치트" : "−", glassFill, rimSub, "v_sel") { [unowned self] in
+        // the (-) capsule moves independently of the dpad (group 4, from its default spot)
+        let selBaseX = baseCx - sysW / 2
+        let selBaseY = baseCy - crossR - sysH - dp(14)
+        let sel = padGroupDelta(4, selBaseX, selBaseY, sysW, sysH)
+        drawSleekCapsule(c, selBaseX + sel.dx, selBaseY + sel.dy, sysW, sysH, cheat ? "−  치트" : "−", glassFill, rimSub, "v_sel") { [unowned self] in
             if cheat { self.eng.onActionDown(.cheatMenu) }
         }
 
@@ -102,10 +130,18 @@ extension CustomUi {
         // --- bottom-right: ABXY diamond ---
         let btnR = dp(35) * ps
         let spread = dp(60) * ps
-        let rx = Float(screenW) - padRightInset(ps)
-        let ry = Float(surfaceH) - (spread + btnR) - dp(22)
+        let baseRx = Float(screenW) - padRightInset(ps)
+        let baseRy = Float(surfaceH) - (spread + btnR) - dp(22)
+        let abxyR = spread + btnR
+        let abxy = padGroupDelta(1, baseRx - abxyR, baseRy - abxyR, abxyR * 2, abxyR * 2)
+        let rx = baseRx + abxy.dx
+        let ry = baseRy + abxy.dy
 
-        drawSleekCapsule(c, rx - sysW / 2, ry - spread - btnR - sysH - dp(14), sysW, sysH, "+  메뉴", glassFill, rimSub, "v_sta") { [unowned self] in
+        // the (+) capsule moves independently of ABXY (group 5, from its default spot)
+        let staBaseX = baseRx - sysW / 2
+        let staBaseY = baseRy - spread - btnR - sysH - dp(14)
+        let sta = padGroupDelta(5, staBaseX, staBaseY, sysW, sysH)
+        drawSleekCapsule(c, staBaseX + sta.dx, staBaseY + sta.dy, sysW, sysH, "+  메뉴", glassFill, rimSub, "v_sta") { [unowned self] in
             self.eng.onActionDown(.menu)
         }
 
@@ -132,6 +168,50 @@ extension CustomUi {
         }
 
         c.drawText(eng.config.xboxControllerLayout ? "XBOX" : "SWITCH", rx, Float(surfaceH) - dp(6), sp(11), 0x88A8BCDF, true, 1)
+        if editMode { hitBoxes.removeAll { $0.id.hasPrefix("v_") } }
+    }
+
+    // MARK: - Android v1.0.37 pad position customizer
+
+    static let padGroupNames = ["십자키", "버튼 (ABXY)", "L1 / L2", "R1 / R2", "− 치트", "+ 메뉴"]
+
+    func openPadCustomizer() {
+        cancelPointer()
+        eng.clearHeldInputs()
+        overlay = .padCustomize
+    }
+
+    /// Drag delta in pixels -> normalized offset (x by screen width, y by surface height), clamped to +-0.45.
+    func applyPadGroupDragDelta(_ g: Int, _ dxPx: Float, _ dyPx: Float) {
+        let o = eng.config.padOffset(g)
+        eng.config.setPadOffset(g, o.x + dxPx / max(1, Float(screenW)), o.y + dyPx / max(1, Float(surfaceH)))
+    }
+
+    func renderPadCustomizerOverlay(_ c: UiCanvas) {
+        c.fillRect(0, 0, Float(screenW), Float(surfaceH), 0x66000000)
+        for g in 0..<6 {
+            let b = padGroupBounds[g]
+            let active = draggingPadGroup == g
+            c.strokeRoundRect(b[0] - dp(4), b[1] - dp(4), b[2] + dp(8), b[3] + dp(8), dp(12),
+                              active ? 3 : 1.8, active ? 0xFFFFD86B : 0xCC7AC1FF)
+            c.drawText(Self.padGroupNames[g], b[0] + b[2] / 2, b[1] - dp(10), sp(15), 0xFFFFFFFF, true, 1)
+        }
+        // toolbar: guidance + [위치 초기화] [저장 · 완료]
+        let barH = dp(58)
+        c.fillRoundRect(dp(10), dp(10), Float(screenW) - dp(20), barH, dp(14), 0xE61A2233)
+        c.strokeRoundRect(dp(10), dp(10), Float(screenW) - dp(20), barH, dp(14), 1.4, 0xFF8BA0C4)
+        c.drawText("버튼 그룹을 드래그해 위치를 옮기세요", dp(24), dp(10) + barH * 0.62, sp(17), 0xFFFFFFFF, false, 0)
+        let btnW = dp(132), btnH = dp(40), btnY = dp(10) + (barH - btnH) / 2
+        drawPillButton(c, Float(screenW) - dp(20) - btnW * 2 - dp(10), btnY, btnW, btnH, "위치 초기화", false) { [unowned self] in
+            self.eng.config.resetPadLayout()
+            self.eng.config.save(self.eng.platform)
+            self.eng.playWav("click", false)
+        }
+        drawPillButton(c, Float(screenW) - dp(20) - btnW, btnY, btnW, btnH, "저장 · 완료", true) { [unowned self] in
+            self.eng.config.save(self.eng.platform)
+            self.eng.playWav("click", false)
+            self.overlay = .settings
+        }
     }
 
     func drawSleekTrigger(_ c: UiCanvas, _ x: Float, _ y: Float, _ w: Float, _ h: Float, _ code: String, _ sub: String,
