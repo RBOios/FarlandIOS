@@ -390,7 +390,80 @@ void Win32Env::inject_key(int vk, bool down) {
 // setup (map redraw + 960 Lock/Unlock row clears) takes real time, so a tick always lands; here it runs
 // in zero virtual time and from the 2nd cast on the split ended after 1 frame (effect "disappears").
 // Skip that one gate so the shear runs to its own 4000ms end (0x413d79 elapsed > 40).
+// At the original AI's final physical-vs-spell branch the destination is known.
+// Recheck heals against living units. Only the AI path comes here, never manual casts.
+static bool select_heal(X86Cpu& c, bool ft2, uint32_t actor, uint32_t cell) {
+    const int spell = c.read16(cell + 6);
+    if (spell != 22 && spell != 32 && spell != 40) return true;
+    const uint32_t base = ft2 ? 0x469670 : 0x471e00;
+    if (actor < base || actor >= base + 50*124 || (actor-base)%124) return true;
+    const int level = c.read16(actor + 4);
+    const int radius = spell == 40 ? std::min(2, std::max(0, level - 1) / 10) : 0;
+    const int team = c.read16(actor + 18);
+    struct Wound { int x, y, priority; } wounds[50];
+    int count = 0;
+    for (uint32_t u = base; u < base + 50*124; u += 124) {
+        int side = c.read16(u + 18), status = c.read16(u + 16), race = c.read16(u + 2);
+        if (!c.read16(u) || side >= 7 || (side <= 1) != (team <= 1) || status == 1 ||
+            (ft2 && status == 9) || (!ft2 && race >= 68 && race <= 70)) continue;
+        int hp = int16_t(c.read16(u + 0x26)), maxHp = int16_t(c.read16(u + 0x24));
+        if (hp <= 0 || hp >= maxHp) continue;
+        wounds[count++] = {int(c.read16(u + 8)), int(c.read16(u + 12)), 1 + (maxHp-hp)*100/maxHp};
+    }
+    int best = -1, score = 0;
+    for (int i = 0; i < count; ++i) {
+        const auto& w = wounds[i];
+        int range = std::abs(w.x - int(c.read16(actor+8))) + std::abs(w.y - int(c.read16(actor+12)));
+        if (range > 6 || (range == 0 && spell == 22)) continue;
+        int sum = 0;
+        for (int j = 0; j < count; ++j)
+            if (std::abs(w.x-wounds[j].x) + std::abs(w.y-wounds[j].y) <= radius) sum += wounds[j].priority;
+        if (sum > score) { score = sum; best = i; }
+    }
+    if (best < 0) return false;
+    c.write32(cell+12, wounds[best].x);
+    c.write32(cell+16, wounds[best].y);
+    return true;
+}
+
+static void install_ai_heal_check(Win32Env& env) {
+    bool ft2 = env.is_ft2;
+    auto& cpu = env.cpu;
+    const uint32_t pc = ft2 ? 0x4226ea : 0x436c09;
+    const uint32_t fallback = ft2 ? 0x422772 : 0x436ce9;
+    constexpr uint32_t stub = CALLBACK_RET_ADDR - 16;
+    // Check the exact comparison and continuation. Reinstall on older quick saves too.
+    if (cpu.read32(pc+6) != (ft2 ? 0x14247c39u : 0x8b08458bu)) return;
+    if (cpu.read16(pc) == 0x8d0f && cpu.read32(pc+2) == fallback - pc - 6) {
+        cpu.write8(pc, 0xe9);
+        cpu.write32(pc+1, stub - pc - 5);
+        cpu.write8(pc+5, 0x90);
+    } else if (cpu.read8(pc) != 0xe9 || cpu.read32(pc+1) != stub - pc - 5) return;
+    // Aid (22) was dispatched to the offensive default. Share Earth's heal scoring.
+    uint32_t table = ft2 ? 0x423724 : 0x438453;
+    if (cpu.read8(table+9) == (ft2 ? 7 : 8) && cpu.read8(table+19) == 1 && cpu.read8(table+27) == 2)
+        cpu.write8(table+9, 1);
+    env.com_handlers[stub] = [ft2, pc, fallback](X86Cpu& c) {
+        const uint32_t actor = ft2 ? c.regs[REG_ESI] : c.read32(c.regs[REG_EBP]+8);
+        const uint32_t cell = ft2 ? c.regs[REG_EBX] : c.read32(c.regs[REG_EBP]-12);
+        bool cast = int16_t(c.read16(cell+2)) < int16_t(c.read16(cell+4));
+        // Moving units get a fresh decision after their move in the original engine.
+        bool stationary = ft2 ? (c.read32(c.regs[REG_ESP]+0x14) == c.regs[REG_EDI] &&
+                                  c.read32(c.regs[REG_ESP]+0x10) == c.regs[REG_EBP])
+                             : (c.read32(c.regs[REG_EBP]-4) == c.read32(actor+8) &&
+                                c.read32(c.regs[REG_EBP]-8) == c.read32(actor+12));
+        if (cast && stationary) cast = select_heal(c, ft2, actor, cell);
+        c.eip = cast ? pc + 6 : fallback;
+    };
+}
+
 bool Win32Env::apply_exe_timing_fixes() {
+    install_ai_heal_check(*this);
+    // FT2's CP949 speaker table lives in the guest image, including in quick saves.
+    if (is_ft2 && cpu.read32(0x4489ac) == 0x4488d8 &&
+        std::memcmp(cpu.mem + 0x4488d8, "\xb7\xa1\xb5\xf0\xbd\xac", 7) == 0)
+        std::memcpy(cpu.mem + 0x4488d8, "\xb6\xf3\xb5\xf7\xbd\xb4", 6); // 라딧슈
+
     if (is_ft2) return false;
     static const int16_t sig[] = {0xE8,-1,-1,-1,-1, 0x85,0xC0, 0x0F,0x84,-1,-1,-1,-1,
                                   0x8B,0x45,0x08, 0x2B,0x05,-1,-1,-1,-1, 0xB9,0x64,0x00,0x00,0x00};
@@ -681,6 +754,32 @@ uint32_t Win32Env::create_modeless_dialog(uint16_t dlg_id, uint32_t parent_hwnd,
     return hwnd;
 }
 
+// The PC portrait sheets are bottom-up indexed BMPs, with a 16-pixel strip below the portrait.
+// Use the registered game's own palette. Dialog work surfaces can contain a previous animation.
+bool Win32Env::load_dialog_face(int id, UiDialogControl& out) {
+    if (id < 1 || id > 27) return false;
+    char path[40];
+    std::snprintf(path, sizeof(path), "BMP/FACE%02dA.BMP", id);
+    std::vector<uint8_t> bmp;
+    if (!vfs.read_file(path, bmp, true) || bmp.size() < 1078 || bmp[0] != 'B' || bmp[1] != 'M') return false;
+    auto word = [&](int p) { return uint32_t(bmp[p]) | (uint32_t(bmp[p+1]) << 8); };
+    auto dword = [&](int p) { return word(p) | (word(p+2) << 16); };
+    const size_t offset = dword(10);
+    if (dword(14) != 40 || dword(18) != 240 || dword(22) != 192 || word(26) != 1 ||
+        word(28) != 8 || dword(30) != 0 || offset < 1078 || offset + 240*192 > bmp.size()) return false;
+    const int step = is_ft2 ? 2 : 1;
+    out.img_w = 240 / step;
+    out.img_h = 176 / step;
+    out.image.resize(out.img_w * out.img_h);
+    for (int y = 0; y < out.img_h; ++y) {
+        for (int x = 0; x < out.img_w; ++x) {
+            int idx = bmp[offset + (191 - y * step) * 240 + x * step];
+            out.image[y * out.img_w + x] = 0xff000000u | (dword(54 + idx * 4) & 0xffffff);
+        }
+    }
+    return true;
+}
+
 uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint32_t dlgproc, uint32_t lparam) {
     uint32_t hwnd = create_modeless_dialog(dlg_id, parent_hwnd, dlgproc, lparam);
 
@@ -819,6 +918,41 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
             uc.owner_hwnd = d_hwnd;
             uc.x = cw.x; uc.y = cw.y; uc.w = cw.w; uc.h = cw.h;
             uc.cls = cw.cls;
+            if (is_ft2 && d_id == 162) {
+                // A row is keyed by party slot, not the displayed name or control order.
+                // WM_DRAWITEM (0x404880) uses the same EXP, pending share and common scale.
+                if (cw.ctrl_id >= 1114 && cw.ctrl_id <= 1120) {
+                    int slot = cw.ctrl_id - 1114;
+                    uint32_t unit = 0x469670 + slot * 0x7c;
+                    int id = cpu.read16(unit);
+                    if (id >= 1 && id <= 7) {
+                        static const char* names[] = {"", "카린", "알", "앨리스", "사라", "라딧슈", "소피아", "루루"};
+                        uc.cls = "EXP";
+                        uc.text_utf8 = names[id];
+                        uc.exp_current = cpu.read16(unit + 0x2c);
+                        uc.exp_added = int32_t(cpu.read32(0x44c290 + slot * 4));
+                        uc.exp_scale = std::max(1, int32_t(cpu.read32(0x44c288)));
+                        load_dialog_face(id, uc);
+                        out.push_back(std::move(uc));
+                        continue;
+                    }
+                }
+                if ((cw.ctrl_id >= 1121 && cw.ctrl_id <= 1134) ||
+                    (cw.ctrl_id >= 1104 && cw.ctrl_id <= 1107) ||
+                    (cw.ctrl_id >= 1111 && cw.ctrl_id <= 1113)) continue;
+            }
+            if (!is_ft2 && cw.ctrl_id == 1011 && (d_id == 117 || d_id == 145)) {
+                uint32_t u = cpu.read32(d_id == 117 ? 0x453b38 : 0x461638);
+                if (u && cpu.valid_addr(u, 4)) {
+                    int id = cpu.read16(u), race = cpu.read16(u + 2);
+                    if (((id == 25 && race == 66) || (id == 26 && race == 71) || (id == 27 && race == 72))
+                            && load_dialog_face(id, uc)) {
+                        uc.cls = "IMAGE";
+                        out.push_back(std::move(uc));
+                        continue;
+                    }
+                }
+            }
             if (cw.cls == "BUTTON") {
                 uint32_t bs = cw.style & 0x0Fu;
                 if (bs == 2 || bs == 3) uc.cls = "CHECKBOX";

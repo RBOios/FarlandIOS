@@ -23,6 +23,7 @@ final class IosPlatform: NSObject, PlatformBridge, UIDocumentPickerDelegate {
     var onToast: ((String) -> Void)?
     var onExit: (() -> Void)?
     var onSourcePicked: ((URL, GameVfs.GameVersion) -> Void)?
+    var onEditFaces: (() -> Void)?
 
     private let defaults = UserDefaults.standard
     private let prefix = "ft_port_prefs."
@@ -64,6 +65,12 @@ final class IosPlatform: NSObject, PlatformBridge, UIDocumentPickerDelegate {
 
     func requestExit() {
         DispatchQueue.main.async { self.onExit?() }
+    }
+
+    func editFaces() -> Bool {
+        guard onEditFaces != nil else { return false }
+        DispatchQueue.main.async { self.onEditFaces?() }
+        return true
     }
 
     func showToast(_ message: String) {

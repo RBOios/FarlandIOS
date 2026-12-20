@@ -206,6 +206,7 @@ struct OrigGameScreen: View {
     @State private var slotSave = true
     @State private var padCustomize = false
     @State private var shareLog: ShareItems?
+    @State private var showFaces = false
 
     var body: some View {
         ZStack {
@@ -258,6 +259,11 @@ struct OrigGameScreen: View {
         }
         .font(OrigFont.make(.body))      // default for every overlay text without its own font (custom TTF + weight option)
         .sheet(item: $shareLog) { ShareSheet(items: $0.items) }
+        .sheet(isPresented: $showFaces) {
+            FaceLayoutSheet(virtual: runner.settings.virtualFace, physical: runner.settings.physicalFace) { v, p in
+                runner.updateFaces(virtual: v, physical: p)
+            }
+        }
         .onAppear {
             bgmOn = runner.settings.bgmEnabled; sfxOn = runner.settings.sfxEnabled; bgmVol = Double(runner.settings.bgmVolumePct)
             runner.start()
@@ -398,6 +404,7 @@ struct OrigGameScreen: View {
                 Text("BGM 볼륨 \(Int(bgmVol))%")
                 Slider(value: Binding(get: { bgmVol }, set: { bgmVol = $0; runner.updateAudioSettings(bgm: bgmOn, sfx: sfxOn, bgmVolumePct: Int($0)) }), in: 0...100)
             }.padding(.horizontal, 16).padding(.vertical, 8)
+            row("패드 배열: \(runner.settings.faceSummary) · 버튼 지정 ▶") { showFaces = true }
             row("가상 패드 위치 커스텀") {
                 runner.setMenuOpen(false)
                 padCustomize = true
@@ -599,6 +606,32 @@ struct OrigDialogView: View {
                 }
             } else {
                 TextField(clean(c.text), text: $editText).textFieldStyle(.roundedBorder)
+            }
+        case "EXP":
+            // Android v1.0.39: FT2 experience distribution row — face, name, current (+added), two-colour bar.
+            HStack(spacing: 10) {
+                if let img = c.image {
+                    Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+                        .frame(width: 60, height: 44)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(clean(c.text)).font(OrigFont.make(.subheadline, bold: true))
+                        Spacer()
+                        Text("\(c.expCurrent) (+\(c.expAdded))").font(OrigFont.make(.subheadline))
+                    }
+                    GeometryReader { geo in
+                        let scale = Double(max(1, c.expScale))
+                        let curW = geo.size.width * min(1, Double(max(0, c.expCurrent)) / scale)
+                        let addW = geo.size.width * min(1 - min(1, Double(max(0, c.expCurrent)) / scale),
+                                                       Double(max(0, c.expAdded)) / scale)
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(Color.gray.opacity(0.25))
+                            Rectangle().fill(Color.yellow).frame(width: curW)
+                            Rectangle().fill(Color.green).frame(width: addW).offset(x: curW)
+                        }
+                    }.frame(height: 8)
+                }
             }
         case "IMAGE":
             if let img = c.image {

@@ -57,6 +57,9 @@ final class OrigVirtualPadView: UIView {
     private var dragTouch: ObjectIdentifier?
     private var dragLast = CGPoint.zero
     private var observers: [NSObjectProtocol] = []
+    /// Android v1.0.39: physical pad routing (was connection detection only).
+    private var physicalHeld: [String: OrigPadButton] = [:]
+    private var physicalStick = false
 
     init(runner: OrigRunner) {
         self.runner = runner
@@ -85,11 +88,75 @@ final class OrigVirtualPadView: UIView {
     }
 
     private func refreshPhysicalPad() {
-        let connected = GCController.controllers().contains { $0.extendedGamepad != nil }
+        let pads = GCController.controllers().compactMap { $0.extendedGamepad }
+        let connected = !pads.isEmpty
         if runner.physicalGamepadConnected != connected {
             runner.physicalGamepadConnected = connected
-            if connected { clearAll() }
+            if connected { clearAll() } else { releasePhysical() }
             setNeedsDisplay()
+        }
+        for pad in pads { attachPhysical(pad) }
+    }
+
+    private func releasePhysical() {
+        for btn in physicalHeld.values { buttonUp(btn) }
+        physicalHeld.removeAll()
+        physicalStick = false
+        if stickTouch == nil { stickNorm = (0, 0) }
+    }
+
+    /// Java OrigActivity.mapKeyToPadButton: face positions follow `physicalFace`, the rest is fixed.
+    /// GameController reports positions (A below, B right, X left, Y above), like Android key codes.
+    private func attachPhysical(_ pad: GCExtendedGamepad) {
+        func bind(_ button: GCControllerButtonInput?, _ key: String, _ resolve: @escaping () -> OrigPadButton) {
+            button?.pressedChangedHandler = { [weak self] _, _, pressed in
+                guard let self = self, self.runner.phase == .running, !self.customize else { return }
+                if pressed {
+                    guard !self.overlayOpen, self.physicalHeld[key] == nil else { return }
+                    let btn = resolve()
+                    self.physicalHeld[key] = btn
+                    self.buttonDown(btn)
+                } else if let btn = self.physicalHeld.removeValue(forKey: key) {
+                    self.buttonUp(btn)
+                }
+            }
+        }
+        func face(_ position: Int) -> OrigPadButton {
+            switch FaceLayout.action(at: position, in: runner.settings.physicalFace) {
+            case "B": return .b
+            case "X": return .x
+            case "Y": return .y
+            default: return .a
+            }
+        }
+        bind(pad.buttonA, "a") { face(0) }
+        bind(pad.buttonB, "b") { face(1) }
+        bind(pad.buttonX, "x") { face(2) }
+        bind(pad.buttonY, "y") { face(3) }
+        bind(pad.dpad.up, "up") { .up }
+        bind(pad.dpad.down, "down") { .down }
+        bind(pad.dpad.left, "left") { .left }
+        bind(pad.dpad.right, "right") { .right }
+        bind(pad.leftShoulder, "l1") { .l1 }
+        bind(pad.rightShoulder, "r1") { .r1 }
+        bind(pad.leftTrigger, "l2") { .l2 }
+        bind(pad.rightTrigger, "r2") { .r2 }
+        bind(pad.buttonOptions, "select") { .cheat }
+        bind(pad.buttonMenu, "start") { .menu }
+        pad.leftThumbstick.valueChangedHandler = { [weak self] _, x, y in
+            guard let self = self, self.runner.phase == .running, !self.overlayOpen, !self.customize else { return }
+            self.physicalStick = hypot(x, y) > 0.12
+            if self.stickTouch == nil {
+                self.stickNorm = (x, -y)   // GameController Y grows up, the mouse stick grows down
+                if self.physicalStick {
+                    if self.cursorPos == nil {
+                        let c = self.runner.cursor
+                        self.cursorPos = (Double(c.0), Double(c.1))
+                        self.lastStickTick = ProcessInfo.processInfo.systemUptime
+                    }
+                    if !self.stickTicking { self.tickStick() }
+                }
+            }
         }
     }
 
@@ -119,7 +186,7 @@ final class OrigVirtualPadView: UIView {
         let s = runner.settings
         layout = OrigPadLayout.compute(width: Float(bounds.width), height: Float(bounds.height),
                                        safeTop: Float(safeAreaInsets.top), padScale: s.padScale,
-                                       xboxLayout: s.xboxLayout, offsets: s.padOffsets)
+                                       virtualFace: s.virtualFace, offsets: s.padOffsets)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
@@ -352,7 +419,7 @@ final class OrigVirtualPadView: UIView {
     }
 
     private func tickStick() {
-        guard stickTouch != nil else { cursorPos = nil; stickTicking = false; return }
+        guard stickTouch != nil || physicalStick else { cursorPos = nil; stickTicking = false; return }
         stickTicking = true
         let now = ProcessInfo.processInfo.systemUptime
         let dt = min(0.05, max(0.001, now - lastStickTick))
@@ -520,7 +587,7 @@ final class OrigVirtualPadView: UIView {
         drawFace(ctx, .b, "B", "우클릭", UIColor(red: 1, green: 0x5C / 255, blue: 0x6C / 255, alpha: 0.93), glass)
         drawFace(ctx, .x, "X", "유닛", UIColor(red: 0x58 / 255, green: 0xA6 / 255, blue: 1, alpha: 0.93), glass)
         drawFace(ctx, .y, "Y", "지도", UIColor(red: 1, green: 0xCB / 255, blue: 0x52 / 255, alpha: 0.93), glass)
-        drawLabel(ctx, runner.settings.xboxLayout ? "XBOX" : "SWITCH", rx, ry + outer + 12, 10,
+        drawLabel(ctx, FaceLayout.name(runner.settings.virtualFace), rx, ry + outer + 12, 10,
                   UIColor(red: 0xA8 / 255, green: 0xBC / 255, blue: 0xDF / 255, alpha: 0.53))
 
         if customize { drawCustomizer(ctx) }

@@ -19,6 +19,9 @@ public final class GameConfig {
     public var showHiddenBehindObstacles = true
     public var virtualGamepadEnabled = true
     public var xboxControllerLayout = false
+    /// Android v1.0.39: face-button orders (South/East/West/North), virtual and physical separately.
+    public var virtualOrder = FaceLayout.nintendo
+    public var physicalOrder = FaceLayout.nintendo
     public var r2HoldMode = true
     public var crispPixels = true
     public var translucentWindows = false
@@ -130,6 +133,8 @@ public final class GameConfig {
         showHiddenBehindObstacles = GameConfig.parseBool(p.getPreference("showHiddenBehindObstacles", "true"))
         virtualGamepadEnabled = GameConfig.parseBool(p.getPreference("virtualGamepadEnabled", (p.isAndroid ? "true" : "false")))
         xboxControllerLayout = GameConfig.parseBool(p.getPreference("xboxControllerLayout", "false"))
+        virtualOrder = FaceLayout.valid(p.getPreference("virtualFace", ""), xbox: xboxControllerLayout)
+        physicalOrder = FaceLayout.valid(p.getPreference("physicalFace", ""), xbox: xboxControllerLayout)
         r2HoldMode = GameConfig.parseBool(p.getPreference("r2HoldMode", "true"))
         crispPixels = GameConfig.parseBool(p.getPreference("crispPixels", "true"))
         translucentWindows = GameConfig.parseBool(p.getPreference("translucentWindows", "false"))
@@ -175,6 +180,8 @@ public final class GameConfig {
         p.setPreference("showHiddenBehindObstacles", String(showHiddenBehindObstacles))
         p.setPreference("virtualGamepadEnabled", String(virtualGamepadEnabled))
         p.setPreference("xboxControllerLayout", String(xboxControllerLayout))
+        p.setPreference("virtualFace", virtualFace())
+        p.setPreference("physicalFace", physicalFace())
         p.setPreference("r2HoldMode", String(r2HoldMode))
         p.setPreference("crispPixels", String(crispPixels))
         p.setPreference("translucentWindows", String(translucentWindows))
@@ -221,7 +228,15 @@ public final class GameConfig {
         default: return "보통"
         }
     }
-    public func getControllerLayoutName() -> String { xboxControllerLayout ? "Xbox 배열" : "닌텐도 스위치 배열" }
+    public func virtualFace() -> String { FaceLayout.valid(virtualOrder, xbox: xboxControllerLayout) }
+    public func physicalFace() -> String { FaceLayout.valid(physicalOrder, xbox: xboxControllerLayout) }
+    public func faceSummary() -> String { FaceLayout.summary(virtual: virtualFace(), physical: physicalFace()) }
+    public func setFaces(virtual: String, physical: String) {
+        virtualOrder = FaceLayout.valid(virtual, xbox: false)
+        physicalOrder = FaceLayout.valid(physical, xbox: false)
+        xboxControllerLayout = virtualOrder == FaceLayout.xbox
+    }
+    public func getControllerLayoutName() -> String { faceSummary() + " · 버튼 지정 ▶" }
     public func getFixedSpeedName() -> String {
         if gameSpeed == 2 { return "2x 고정" }
         return gameSpeed == 3 ? "3x 고정" : "해제 (1x 기본)"

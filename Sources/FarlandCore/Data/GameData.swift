@@ -281,7 +281,8 @@ public final class GameData {
                 let name = TextCodec.decodeCp949Z(d, off, 20)
                 var v = [Int](repeating: 0, count: 18)
                 for k in 0..<18 { v[k] = Bytes.s16(d, off + 20 + k * 2) }
-                let desc = (i < itemCom.count ? itemCom[i] : nil) ?? ""
+                var desc = (i < itemCom.count ? itemCom[i] : nil) ?? ""
+                if version == .ft2 { desc = desc.replacingOccurrences(of: "래디쉬", with: GameData.FT2_CHAR_NAMES[5]) }
                 items.append(ItemDef(id: i, name: name, desc: desc, v: v))
             }
         }

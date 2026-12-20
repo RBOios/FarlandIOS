@@ -70,6 +70,7 @@ extension GameEngine {
         if enemyStepPhase == 2 {
             if j < animResumeAtMs { return }
             guard let unit = activeEnemyUnit, let decision = activeEnemyDecision else { return }
+            Ft1NativeAI.validateHeal(decision, unit, units)
             let speed = max(1, getEffectiveSpeed())
             let skip = config.skipEnemyBattleAnim
             if let target = decision.attackTarget, target.isAlive() {

@@ -19,6 +19,8 @@ final class GamepadInput {
     private var observers: [NSObjectProtocol] = []
     private var lx: Float = 0, ly: Float = 0, rx: Float = 0, ry: Float = 0
     private var heldKeys: [GCKeyCode: (action: InputAction, next: TimeInterval)] = [:]
+    /// Android v1.0.39: face position -> action chosen at press time, so a remap mid-press still releases the same action.
+    private var heldFace: [Int: InputAction] = [:]
 
     private static let repeatDelay: TimeInterval = 0.35
     private static let repeatInterval: TimeInterval = 0.08
@@ -49,6 +51,7 @@ final class GamepadInput {
     /// App went to the background: release everything (Java: clearHeldInputs on pause).
     func releaseAll() {
         heldKeys.removeAll()
+        heldFace.removeAll()
         lx = 0; ly = 0; rx = 0; ry = 0
         engine?.onAnalogSticks(0, 0, 0, 0)
     }
@@ -73,11 +76,32 @@ final class GamepadInput {
         }
     }
 
+    /// GameController normalizes by position (A below, B right, X left, Y above), matching
+    /// Android's reported-key positions; `physicalFace` decides which function each position runs.
+    private func bindFace(_ button: GCControllerButtonInput?, position: Int) {
+        button?.pressedChangedHandler = { [weak self] _, _, pressed in
+            guard let self = self, let engine = self.engine else { return }
+            if pressed {
+                let action: InputAction
+                switch FaceLayout.action(at: position, in: engine.config.physicalFace()) {
+                case "B": action = .cancel
+                case "X": action = .unitList
+                case "Y": action = .minimap
+                default: action = .confirm
+                }
+                self.heldFace[position] = action
+                engine.onActionDown(action)
+            } else if let action = self.heldFace.removeValue(forKey: position) {
+                engine.onActionUp(action)
+            }
+        }
+    }
+
     private func attach(_ pad: GCExtendedGamepad) {
-        bind(pad.buttonA, .confirm)
-        bind(pad.buttonB, .cancel)
-        bind(pad.buttonX, .unitList)
-        bind(pad.buttonY, .minimap)
+        bindFace(pad.buttonA, position: 0)
+        bindFace(pad.buttonB, position: 1)
+        bindFace(pad.buttonX, position: 2)
+        bindFace(pad.buttonY, position: 3)
         bind(pad.leftShoulder, .prevUnit)
         bind(pad.rightShoulder, .nextUnit)
         bind(pad.leftTrigger, .zoomToggle)

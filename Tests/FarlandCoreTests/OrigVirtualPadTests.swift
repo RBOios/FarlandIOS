@@ -7,7 +7,7 @@ final class OrigVirtualPadTests: XCTestCase {
     private func layout(_ w: Float, _ h: Float, offsets: [Float] = [Float](repeating: 0, count: 16),
                         xbox: Bool = false, scale: Float = 1.25) -> OrigPadLayout {
         OrigPadLayout.compute(width: w, height: h, safeTop: 0, padScale: scale,
-                              xboxLayout: xbox, offsets: offsets)
+                              virtualFace: xbox ? FaceLayout.xbox : FaceLayout.nintendo, offsets: offsets)
     }
 
     func testLandscapeLayoutHasAllGroupsInsideScreen() {

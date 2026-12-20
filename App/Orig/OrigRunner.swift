@@ -45,6 +45,7 @@ struct OrigDialogControl: Identifiable {
     var rangeMin: Int? = nil   // UpDown buddy range (shop quantity etc.)
     var rangeMax: Int? = nil
     var image: UIImage? = nil  // cls IMAGE: FT1 unit-list portrait / element icon (owner-drawn picture)
+    var expCurrent = 0, expAdded = 0, expScale = 0  // cls EXP: FT2 DLG 162 experience row
 }
 
 struct OrigDialog: Identifiable {
@@ -353,6 +354,12 @@ final class OrigRunner: ObservableObject {
     /// R1: jump to the next unacted ally (native ends the turn when none are left).
     func padNextUnacted() { if unactedAllies >= 0 { jumpNextUnactedAlly() } }
     /// Persist customized pad offsets through the host (shared with the remaster groups 0...5).
+    /// Android v1.0.39: face orders edited in original-mode settings (persisted via the host).
+    func updateFaces(virtual: String, physical: String) {
+        settings.setFaces(virtual: virtual, physical: physical)
+        objectWillChange.send()
+        onSettingsChanged?(settings)
+    }
     func updatePadOffsets(_ offsets: [Float]) {
         settings.padOffsets = offsets
         onSettingsChanged?(settings)
@@ -609,7 +616,8 @@ final class OrigRunner: ObservableObject {
                                      enabled: o["en"] == nil ? true : bool(o["en"]), checked: bool(o["ck"]),
                                      selected: o["sel"] == nil ? -1 : int(o["sel"]), text: jsonText(o), items: items,
                                      rangeMin: o["rmin"] == nil ? nil : int(o["rmin"]),
-                                     rangeMax: o["rmax"] == nil ? nil : int(o["rmax"]), image: picture)
+                                     rangeMax: o["rmax"] == nil ? nil : int(o["rmax"]), image: picture,
+                                     expCurrent: int(o["exp"]), expAdded: int(o["share"]), expScale: int(o["scale"]))
         }
     }
 

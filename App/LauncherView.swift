@@ -64,6 +64,7 @@ struct LauncherView: View {
     let appVersion: String
     let onDiagnose: (GameVfs.GameVersion) -> Void
     @State private var showSettings = false
+    @State private var showFaces = false
     @State private var showLogs = false
     @State private var importChoice = false
     @State private var importVersion: GameVfs.GameVersion = .ft1
@@ -88,6 +89,11 @@ struct LauncherView: View {
         }
         .background(LC.rootBg.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { SettingsSheet(host: host, isPresented: $showSettings) }
+        .sheet(isPresented: $showFaces) {
+            FaceLayoutSheet(virtual: host.settings.virtualFace, physical: host.settings.physicalFace) { v, p in
+                host.applyFaces(virtual: v, physical: p)
+            }
+        }
         .sheet(isPresented: $showLogs) { LogsSheet(isPresented: $showLogs) }
         .confirmationDialog("이전 세이브 가져오기", isPresented: $importChoice, titleVisibility: .visible) {
             Button("파랜드 택틱스 1") { importVersion = .ft1; showImporter = true }
@@ -163,7 +169,7 @@ struct LauncherView: View {
             Spacer().frame(height: 12)
             HStack(spacing: 6) {
                 tab("음성: " + (s.voiceMode ? "ON" : "OFF"), s.voiceMode) { host.mutate { $0.voiceMode.toggle() } }
-                tab("패드: " + (s.xboxLayout ? "Xbox" : "스위치"), false) { host.mutate { $0.xboxLayout.toggle() } }
+                tab("패드: " + s.faceSummary, false) { showFaces = true }
                 tab("FT1 하드: " + (s.hardModeFt1 ? "ON" : "OFF"), s.hardModeFt1) { host.mutate { $0.hardModeFt1.toggle() } }
             }
             Spacer().frame(height: 7)
@@ -280,6 +286,7 @@ struct SettingsSheet: View {
     @ObservedObject var host: GameHost
     @Binding var isPresented: Bool
     @State private var showFontPicker = false
+    @State private var showFaces = false
     @State private var fontName: String? = CustomFontManager.activeName
     @State private var fontMessage: String? = nil
 
@@ -290,7 +297,7 @@ struct SettingsSheet: View {
         let s = host.settings
         var r: [Row] = []
         r.append(("조작 모드: " + s.controlModeName, { $0.cycleControlMode() }))
-        r.append(("패드 배열: " + (s.xboxLayout ? "Xbox 배열" : "닌텐도 스위치 배열 (기본)"), { $0.xboxLayout.toggle() }))
+        r.append(("패드 배열: " + s.faceSummary + " · 버튼 지정 ▶", { _ in }))
         r.append(("가상패드 크기: " + percent(s.padScale), { $0.cyclePadScale() }))
         r.append(("가상패드 투명도: " + percent(s.padOpacity), { $0.cyclePadOpacity() }))
         r.append(("마우스 감도 (원본): " + s.sensitivityName, { $0.cycleMouseSensitivity() }))
@@ -388,7 +395,7 @@ struct SettingsSheet: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(0..<list.count, id: \.self) { i in
-                            Button { host.mutate(list[i].change) } label: {
+                            Button { if i == 1 { showFaces = true } else { host.mutate(list[i].change) } } label: {
                                 Text(list[i].title).font(.system(size: 15)).foregroundColor(LC.ivory)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 16).padding(.vertical, 13)
@@ -408,6 +415,11 @@ struct SettingsSheet: View {
             }
             .rpgBox([-14921058, -16047794], radius: 10, stroke: LC.gold, lineWidth: 2)
             .padding(14)
+        }
+        .sheet(isPresented: $showFaces) {
+            FaceLayoutSheet(virtual: host.settings.virtualFace, physical: host.settings.physicalFace) { v, p in
+                host.applyFaces(virtual: v, physical: p)
+            }
         }
         .fileImporter(isPresented: $showFontPicker, allowedContentTypes: [.font, .data], allowsMultipleSelection: false) { res in
             guard case .success(let urls) = res, let url = urls.first else { return }

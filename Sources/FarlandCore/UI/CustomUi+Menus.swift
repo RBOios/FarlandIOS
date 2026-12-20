@@ -434,7 +434,7 @@ extension CustomUi {
             "R2 버튼 동작: " + cfg.getR2ModeName(),
             "진동 세기: " + cfg.getHapticStrengthName(),
             "대사창: " + (cfg.originalUi ? "원본 그대로" : (cfg.translucentWindows ? "크게 · 반투명" : "크게 · 기본")),
-            "컨트롤러 배열: " + cfg.getControllerLayoutName() + (cfg.xboxControllerLayout ? " (하A/우B)" : " (우A/하B)"),
+            "컨트롤러 배열: " + cfg.getControllerLayoutName(),
             "가상 패드 크기: " + cfg.getPadScaleName(),
             "가상 패드 투명도: " + cfg.getPadOpacityName(),
             eng.physicalGamepadConnected
@@ -659,7 +659,10 @@ extension CustomUi {
         case 3:
             cfg.r2HoldMode.toggle()
             eng.clearHeldInputs()
-        case 4: cfg.xboxControllerLayout.toggle()
+        case 4:
+            if eng.platform.editFaces() { return }
+            cfg.setFaces(virtual: cfg.virtualFace() == FaceLayout.xbox ? FaceLayout.nintendo : FaceLayout.xbox,
+                         physical: cfg.physicalFace() == FaceLayout.xbox ? FaceLayout.nintendo : FaceLayout.xbox)
         case 5: cfg.cyclePadScale()
         case 6: cfg.cyclePadOpacity()
         case 7:

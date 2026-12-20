@@ -147,7 +147,10 @@ std::string serialize_dialog_controls(const std::vector<UiDialogControl>& ctrls)
         if (c.has_range) oss << ",\"rmin\":" << c.range_min << ",\"rmax\":" << c.range_max;
         if (is_cp949) oss << ",\"hex\":\"" << hex_encode(c.text_utf8.substr(1)) << "\"";
         else oss << ",\"txt\":\"" << json_esc(c.text_utf8) << "\"";
-        if (c.cls == "IMAGE" && c.img_w > 0 && c.img_h > 0 && c.image.size() == size_t(c.img_w) * c.img_h) {
+        if (c.cls == "EXP") {
+            oss << ",\"exp\":" << c.exp_current << ",\"share\":" << c.exp_added << ",\"scale\":" << c.exp_scale;
+        }
+        if ((c.cls == "IMAGE" || c.cls == "EXP") && c.img_w > 0 && c.img_h > 0 && c.image.size() == size_t(c.img_w) * c.img_h) {
             uint64_t h = 1469598103934665603ULL ^ (uint64_t(c.img_w) << 32 | uint32_t(c.img_h));
             for (uint32_t px : c.image) { h ^= px; h *= 1099511628211ULL; }
             char idbuf[24];

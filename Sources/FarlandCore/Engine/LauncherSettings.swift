@@ -15,6 +15,9 @@ import Foundation
 public struct LauncherSettings: Equatable {
     public var controlMode = 0                 // 0 virtual pad, 1 direct touch, 2 touchpad
     public var xboxLayout = false
+    /// Android v1.0.39: face-button orders, virtual and physical separately.
+    public var virtualOrder = FaceLayout.nintendo
+    public var physicalOrder = FaceLayout.nintendo
     public var padScale: Float = 1.25
     public var padOpacity: Float = 0.72
     public var mouseSensitivity: Float = 1.0   // original binary only
@@ -47,6 +50,15 @@ public struct LauncherSettings: Equatable {
     public static let padOffsetKeys = GameConfig.padOffsetKeys + ["padStickOffX", "padStickOffY", "padEndOffX", "padEndOffY"]
 
     public var hasCustomPadLayout: Bool { padOffsets.contains { abs($0) > 0.002 } }
+
+    public var virtualFace: String { FaceLayout.valid(virtualOrder, xbox: xboxLayout) }
+    public var physicalFace: String { FaceLayout.valid(physicalOrder, xbox: xboxLayout) }
+    public var faceSummary: String { FaceLayout.summary(virtual: virtualFace, physical: physicalFace) }
+    public mutating func setFaces(virtual: String, physical: String) {
+        virtualOrder = FaceLayout.valid(virtual, xbox: false)
+        physicalOrder = FaceLayout.valid(physical, xbox: false)
+        xboxLayout = virtualOrder == FaceLayout.xbox
+    }
 
     public mutating func resetPadLayout() { padOffsets = [Float](repeating: 0, count: 16) }
 
@@ -166,6 +178,8 @@ public struct LauncherSettings: Equatable {
         let o = origPrefix
         // shared with the remaster: its keys are the source of truth
         s.xboxLayout = bool(p, "xboxControllerLayout", false)
+        s.virtualOrder = FaceLayout.valid(rawValue(p, "virtualFace"), xbox: s.xboxLayout)
+        s.physicalOrder = FaceLayout.valid(rawValue(p, "physicalFace"), xbox: s.xboxLayout)
         s.voiceMode = bool(p, "voiceMode", true)
         s.hardModeFt1 = bool(p, "hardModeFt1", false)
         s.newDataFt2 = bool(p, "newDataFt2", false)
@@ -219,6 +233,8 @@ public struct LauncherSettings: Equatable {
         FontPrefs.bold = fontBold
         p.setPreference("virtualGamepadEnabled", String(controlMode == 0))
         p.setPreference("xboxControllerLayout", String(xboxLayout))
+        p.setPreference("virtualFace", virtualFace)
+        p.setPreference("physicalFace", physicalFace)
         p.setPreference("voiceMode", String(voiceMode))
         p.setPreference("hardModeFt1", String(hardModeFt1))
         p.setPreference("newDataFt2", String(newDataFt2))

@@ -153,21 +153,19 @@ extension CustomUi {
         let ringX: UInt32 = 0xEE58A6FF   // cobalt   = unit sheet
         let ringY: UInt32 = 0xEEFFCB52   // amber    = minimap
 
-        if !eng.config.xboxControllerLayout {
-            // Switch layout: right=A, bottom=B, top=X, left=Y
-            drawSleekFaceBtn(c, rx + spread, ry, btnR, "A", aRole, glassFill, ringA, ps, "v_a") { [unowned self] in self.eng.onActionDown(.confirm) }
-            drawSleekFaceBtn(c, rx, ry + spread, btnR, "B", bRole, glassFill, ringB, ps, "v_b") { [unowned self] in self.eng.onActionDown(.cancel) }
-            drawSleekFaceBtn(c, rx, ry - spread, btnR, "X", xRole, glassFill, ringX, ps, "v_x") { [unowned self] in self.eng.onActionDown(.unitList) }
-            drawSleekFaceBtn(c, rx - spread, ry, btnR, "Y", yRole, glassFill, ringY, ps, "v_y") { [unowned self] in self.eng.onActionDown(.minimap) }
-        } else {
-            // Xbox layout: bottom=A, right=B, left=X, top=Y
-            drawSleekFaceBtn(c, rx, ry + spread, btnR, "A", aRole, glassFill, ringA, ps, "v_a") { [unowned self] in self.eng.onActionDown(.confirm) }
-            drawSleekFaceBtn(c, rx + spread, ry, btnR, "B", bRole, glassFill, ringB, ps, "v_b") { [unowned self] in self.eng.onActionDown(.cancel) }
-            drawSleekFaceBtn(c, rx - spread, ry, btnR, "X", xRole, glassFill, ringX, ps, "v_x") { [unowned self] in self.eng.onActionDown(.unitList) }
-            drawSleekFaceBtn(c, rx, ry - spread, btnR, "Y", yRole, glassFill, ringY, ps, "v_y") { [unowned self] in self.eng.onActionDown(.minimap) }
+        let order = Array(eng.config.virtualFace())
+        for i in 0..<4 {
+            let x = rx + (i == 1 ? spread : i == 2 ? -spread : 0)
+            let y = ry + (i == 0 ? spread : i == 3 ? -spread : 0)
+            switch order[i] {
+            case "A": drawSleekFaceBtn(c, x, y, btnR, "A", aRole, glassFill, ringA, ps, "v_a") { [unowned self] in self.eng.onActionDown(.confirm) }
+            case "B": drawSleekFaceBtn(c, x, y, btnR, "B", bRole, glassFill, ringB, ps, "v_b") { [unowned self] in self.eng.onActionDown(.cancel) }
+            case "X": drawSleekFaceBtn(c, x, y, btnR, "X", xRole, glassFill, ringX, ps, "v_x") { [unowned self] in self.eng.onActionDown(.unitList) }
+            default: drawSleekFaceBtn(c, x, y, btnR, "Y", yRole, glassFill, ringY, ps, "v_y") { [unowned self] in self.eng.onActionDown(.minimap) }
+            }
         }
 
-        c.drawText(eng.config.xboxControllerLayout ? "XBOX" : "SWITCH", rx, Float(surfaceH) - dp(6), sp(11), 0x88A8BCDF, true, 1)
+        c.drawText(FaceLayout.name(eng.config.virtualFace()), rx, Float(surfaceH) - dp(6), sp(11), 0x88A8BCDF, true, 1)
         if editMode { hitBoxes.removeAll { $0.id.hasPrefix("v_") } }
     }
 

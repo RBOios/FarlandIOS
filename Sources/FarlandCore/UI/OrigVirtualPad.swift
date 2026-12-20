@@ -72,7 +72,7 @@ public struct OrigPadLayout: Equatable {
     /// shoulder/capsule buttons already cover those actions). `offsets` is 16 normalized values
     /// (8 groups x/y), `safeTop` the top safe-area inset in points.
     public static func compute(width w: Float, height h: Float, safeTop: Float,
-                               padScale ps: Float, xboxLayout: Bool, offsets: [Float]) -> OrigPadLayout {
+                               padScale ps: Float, virtualFace: String, offsets: [Float]) -> OrigPadLayout {
         var l = OrigPadLayout()
         guard w > 0, h > 0 else { return l }
         let off: (Int) -> (x: Float, y: Float) = { g in
@@ -230,10 +230,11 @@ public struct OrigPadLayout: Equatable {
         let bottom = OrigPadRect(abxyCx - btnR, abxyCy + spread - btnR, btnR * 2, btnR * 2)
         let top = OrigPadRect(abxyCx - btnR, abxyCy - spread - btnR, btnR * 2, btnR * 2)
         let left = OrigPadRect(abxyCx - spread - btnR, abxyCy - btnR, btnR * 2, btnR * 2)
-        if !xboxLayout {
-            l.rects[.a] = right; l.rects[.b] = bottom; l.rects[.x] = top; l.rects[.y] = left
-        } else {
-            l.rects[.a] = bottom; l.rects[.b] = right; l.rects[.x] = left; l.rects[.y] = top
+        // Android v1.0.39: positions are South/East/West/North; the letter at each is the function.
+        let positions = [bottom, right, left, top]
+        let buttons: [Character: OrigPadButton] = ["A": .a, "B": .b, "X": .x, "Y": .y]
+        for (i, letter) in FaceLayout.valid(virtualFace, xbox: false).enumerated() {
+            if let btn = buttons[letter] { l.rects[btn] = positions[i] }
         }
         l.rects[.l1] = l1; l.rects[.l2] = l2; l.rects[.r1] = r1; l.rects[.r2] = r2
         l.rects[.cheat] = cheatCap; l.rects[.menu] = menuCap; l.rects[.endTurn] = endCap

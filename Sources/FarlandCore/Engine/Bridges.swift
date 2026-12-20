@@ -45,6 +45,8 @@ public protocol PlatformBridge: AnyObject {
     func requestPickGameData(_ version: GameVfs.GameVersion, _ flag: Bool)
     func showToast(_ message: String)
     func vibrate(_ a: Int, _ b: Int)
+    /// Android v1.0.39: open the face-button layout editor; false = caller falls back to the legacy toggle.
+    func editFaces() -> Bool
 }
 
 public extension PlatformBridge {
@@ -52,6 +54,7 @@ public extension PlatformBridge {
     func getLauncherIcon(_ flag: Bool) -> [UInt32]? { nil }
     func vibrate(_ a: Int, _ b: Int) {}
     func onReturnToLauncher() -> Bool { false }
+    func editFaces() -> Bool { false }
 }
 
 /// Android v1.0.36 voice loudness handling, kept in FarlandCore so the thresholds are unit-testable.

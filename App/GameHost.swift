@@ -24,6 +24,8 @@ final class GameHost: ObservableObject {
     @Published var notice: String? = nil
     /// Running original-binary session (◆ 원본 시작), nil while the launcher / remaster is shown.
     @Published var orig: OrigRunner? = nil
+    /// Android v1.0.39 face-button editor, opened from launcher / in-game settings.
+    @Published var showFaceEditor = false
 
     static var appVersion: String {
         let d = Bundle.main.infoDictionary
@@ -53,6 +55,7 @@ final class GameHost: ObservableObject {
         SoftwareRenderer.traceSink = writeTrace
         platform.onToast = { [weak self] message in self?.engine.showBanner(message, 2400) }
         platform.onExit = { [weak self] in self?.engine.returnToLauncher() }
+        platform.onEditFaces = { [weak self] in self?.showFaceEditor = true }
         platform.onSourcePicked = { [weak self] url, version in
             _ = self?.engine.registerGameSource(url, version, true)
             self?.syncState()
@@ -136,6 +139,7 @@ final class GameHost: ObservableObject {
             s.sfxEnabled = changed.sfxEnabled
             s.bgmVolumePct = changed.bgmVolumePct
             s.padOffsets = changed.padOffsets   // original-mode pad customizer (shared groups sync with remaster)
+            s.setFaces(virtual: changed.virtualFace, physical: changed.physicalFace)
             self.settings = s
             s.save(self.platform)
         }
@@ -146,6 +150,13 @@ final class GameHost: ObservableObject {
             self?.syncState()
         }
         orig = runner
+    }
+
+    /// Face editor save: clear held inputs first (Android RemasterActivity), then persist both orders.
+    func applyFaces(virtual: String, physical: String) {
+        engine.clearHeldInputs()
+        mutate { $0.setFaces(virtual: virtual, physical: physical) }
+        orig?.updateFaces(virtual: virtual, physical: physical)
     }
 
     func pickFolder(_ version: GameVfs.GameVersion) { platform.requestPickGameData(version, false) }
@@ -323,5 +334,10 @@ struct GameScreen: View {
         .onAppear { UIApplication.shared.isIdleTimerDisabled = true }       // no auto-lock while playing
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .sheet(isPresented: $showDiag) { DiagnosticsView(diag: diag, vfs: diagVfs) }
+        .sheet(isPresented: $host.showFaceEditor) {
+            FaceLayoutSheet(virtual: host.settings.virtualFace, physical: host.settings.physicalFace) { v, p in
+                host.applyFaces(virtual: v, physical: p)
+            }
+        }
     }
 }

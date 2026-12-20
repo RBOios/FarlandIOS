@@ -1,4 +1,5 @@
 // Generated from the string tables in com.ftport.core.data.GameData (do not edit by hand).
+// Android v1.0.39: FT2_CHAR_NAMES[5] synced to 라딧슈 (was 래디쉬).
 
 extension GameData {
     public static let FT1_CHAR_NAMES: [String] = [
@@ -9,7 +10,7 @@ extension GameData {
         "글렌", "텔러호크", "텔러카논", "텔러카논", "엘레나", "하녀",
     ]
     public static let FT2_CHAR_NAMES: [String] = [
-        "", "카린", "알", "앨리스", "사라", "래디쉬",
+        "", "카린", "알", "앨리스", "사라", "라딧슈",
         "소피아", "루루", "", "？？？", "Ｔ.Ｔ.", "손",
         "마크도갈", "가스톤", "", "마스터", "근육 아저씨", "샵언니",
         "화난 카린", "곤란한 앨리스", "카트린느", "베헤모스", "듀마", "존",

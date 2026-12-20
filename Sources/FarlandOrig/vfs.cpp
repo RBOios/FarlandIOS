@@ -282,6 +282,15 @@ bool GameVfs::read_file(const std::string& win_path, std::vector<uint8_t>& out, 
     if (auto_szdd) {
         out = decompress_szdd(out);
     }
+    // FT2 New Data item descriptions use a different spelling than the dialogue.
+    // Both names occupy six CP949 bytes. Keep offsets and registered files intact.
+    if (to_lower_ascii(normalize_rel(win_path)) == "data/itemcom.ndt") {
+        static const uint8_t from[] = {0xb7,0xa1,0xb5,0xf0,0xbd,0xac};
+        static const uint8_t to[] = {0xb6,0xf3,0xb5,0xf7,0xbd,0xb4};
+        for (size_t i = 1024; i + 6 <= out.size(); ++i) {
+            if (std::memcmp(out.data()+i, from, 6) == 0) std::memcpy(out.data()+i, to, 6);
+        }
+    }
     return true;
 }
 

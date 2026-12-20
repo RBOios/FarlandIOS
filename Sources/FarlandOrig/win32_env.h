@@ -203,6 +203,7 @@ struct UiDialogControl {
     int range_min = 0;
     int range_max = 0;
     std::vector<std::string> list_items_utf8;
+    int exp_current = 0, exp_added = 0, exp_scale = 0; // FT2 DLG 162 only
     std::vector<uint32_t> image; // ARGB, cls == "IMAGE" (owner-drawn BS_OWNERDRAW picture box)
     int img_w = 0, img_h = 0;
 };
@@ -443,6 +444,7 @@ public:
     void handle_gdi_stretchblt(uint32_t dst_hdc, int dx, int dy, int dw, int dh,
                                uint32_t src_hdc, int sx, int sy, int sw, int sh);
 
+    bool load_dialog_face(int id, UiDialogControl& out);
     uint32_t run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint32_t dlgproc, uint32_t lparam);
     uint32_t create_modeless_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint32_t dlgproc, uint32_t lparam);
     uint32_t find_dlg_item(uint32_t dlg_hwnd, uint16_t ctrl_id) const;

@@ -20,7 +20,7 @@ final class CustomUiPadTests: XCTestCase {
         for id in ["v_l2", "v_l1", "v_r2", "v_r1", "v_up", "v_dn", "v_lt", "v_rt", "v_a", "v_b", "v_x", "v_y", "v_sel", "v_sta"] {
             XCTAssertNotNil(box(ui, id), id)
         }
-        XCTAssertTrue(canvas.texts.contains("SWITCH"))
+        XCTAssertTrue(canvas.texts.contains("닌텐도"))
         XCTAssertTrue(canvas.texts.contains("A"))
     }
 
@@ -28,17 +28,17 @@ final class CustomUiPadTests: XCTestCase {
         let (_, ui, canvas) = make(pad: false)
         ui.render(canvas, 0)
         XCTAssertNil(box(ui, "v_a"))
-        XCTAssertFalse(canvas.texts.contains("SWITCH"))
+        XCTAssertFalse(canvas.texts.contains("닌텐도"))
     }
 
     func testXboxLayoutSwapsAAndB() {
         let (e, ui, canvas) = make()
         ui.render(canvas, 0)
         let switchA = box(ui, "v_a")!
-        e.config.xboxControllerLayout = true
+        e.config.setFaces(virtual: FaceLayout.xbox, physical: FaceLayout.xbox)
         ui.render(canvas, 0)
         let xboxA = box(ui, "v_a")!
-        XCTAssertTrue(canvas.texts.contains("XBOX"))
+        XCTAssertTrue(canvas.texts.contains("Xbox"))
         XCTAssertGreaterThan(switchA.x, xboxA.x)      // Switch: A on the right; Xbox: A at the bottom (same x as the centre)
         XCTAssertLessThan(switchA.y, xboxA.y)
     }

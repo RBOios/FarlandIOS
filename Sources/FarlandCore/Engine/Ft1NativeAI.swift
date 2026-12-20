@@ -39,7 +39,41 @@ public final class Ft1NativeAI {
     private var tblScore = [Int](repeating: 0, count: 50)
     private var tblUnit = [Unit?](repeating: nil, count: 50)
 
-    public init() {}
+    // Keep the PC score transcription available for the historical replay vectors.
+    private let gameplay: Bool
+    public init(gameplay: Bool = true) { self.gameplay = gameplay }
+
+    /// Android v1.0.39: resolve a heal from the caster's real tile after walking.
+    /// Never spend MP on an empty or stale tile; cancel when no wounded ally is in range.
+    public static func validateHeal(_ d: EnemyAI.Decision, _ caster: Unit, _ units: [Unit?]) {
+        guard let spell = d.castMagic, spell.id == 22 || spell.id == 32 || spell.id == 40 else { return }
+        let radius = spell.aoeRadiusFor(caster)
+        var bestScore = 0
+        var best: Unit? = nil
+        for center in units {
+            guard let center = center, woundedAlly(caster, center) else { continue }
+            let range = dist(caster.mapX, caster.mapY, center.mapX, center.mapY)
+            if range < spell.minRange || range > spell.maxRange { continue }
+            var score = 0
+            for u in units {
+                if let u = u, woundedAlly(caster, u),
+                   dist(center.mapX, center.mapY, u.mapX, u.mapY) <= radius {
+                    score += 1 + (u.maxHp - u.curHp) * 100 / u.maxHp
+                }
+            }
+            if score > bestScore { bestScore = score; best = center }
+        }
+        if let best = best {
+            d.magicTargetX = best.mapX
+            d.magicTargetY = best.mapY
+        } else {
+            d.castMagic = nil
+        }
+    }
+
+    private static func woundedAlly(_ caster: Unit, _ u: Unit) -> Bool {
+        u.visible && u.status != 9 && u.isAlive() && u.curHp < u.maxHp && caster.isSameSide(u)
+    }
 
     @inline(__always) private static func s16(_ v: Int) -> Int { Int(Int16(truncatingIfNeeded: v)) }
     private static func idx(_ x: Int, _ y: Int) -> Int { ((y + 10) * 21) + x + 10 }
@@ -443,8 +477,9 @@ public final class Ft1NativeAI {
         }
     }
 
-    private func scoreSpellUnit(_ acc: Int, _ id: Int, _ u: Unit, _ tx: Int, _ ty: Int, _ mode: Int) -> Int {
+    private func scoreSpellUnit(_ acc: Int, _ sid: Int, _ u: Unit, _ tx: Int, _ ty: Int, _ mode: Int) -> Int {
         var v = acc
+        let id = (gameplay && sid == 22) ? 32 : sid   // Aid shares Earth's ally healing score
         let hostile = Ft1NativeAI.hostile(selfUnit, u)
         let onCenter = u.mapX == tx && u.mapY == ty
         switch id {
