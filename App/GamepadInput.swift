@@ -32,7 +32,11 @@ final class GamepadInput {
             observers.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refreshControllers() })
         }
         observers.append(nc.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in self?.attachKeyboard() })
-        observers.append(nc.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in self?.heldKeys.removeAll() })
+        observers.append(nc.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+            // Android v1.0.40: last-device disconnect resets held direction/trigger state.
+            self?.heldKeys.removeAll()
+            self?.engine?.clearHeldInputs()
+        })
         refreshControllers()
         attachKeyboard()
     }
@@ -62,6 +66,9 @@ final class GamepadInput {
         let pads = GCController.controllers().compactMap { $0.extendedGamepad }
         engine?.setPhysicalGamepadConnected(!pads.isEmpty)
         if pads.isEmpty {
+            // Last physical pad gone (Java RemasterActivity: prevHat/prevL2/prevR2 reset
+            // + clearHeldInputs). heldFace is the iOS prev-trigger state.
+            heldFace.removeAll()
             lx = 0; ly = 0; rx = 0; ry = 0
             engine?.onAnalogSticks(0, 0, 0, 0)
             engine?.clearHeldInputs()

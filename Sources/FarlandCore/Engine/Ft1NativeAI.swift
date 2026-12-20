@@ -43,31 +43,39 @@ public final class Ft1NativeAI {
     private let gameplay: Bool
     public init(gameplay: Bool = true) { self.gameplay = gameplay }
 
-    /// Android v1.0.39: resolve a heal from the caster's real tile after walking.
-    /// Never spend MP on an empty or stale tile; cancel when no wounded ally is in range.
+    /// Android v1.0.39/40: resolve a heal from the caster's real tile after walking.
+    /// Only spend MP when at least one wounded ally is reached; cancel otherwise.
     public static func validateHeal(_ d: EnemyAI.Decision, _ caster: Unit, _ units: [Unit?]) {
         guard let spell = d.castMagic, spell.id == 22 || spell.id == 32 || spell.id == 40 else { return }
         let radius = spell.aoeRadiusFor(caster)
         var bestScore = 0
-        var best: Unit? = nil
-        for center in units {
-            guard let center = center, woundedAlly(caster, center) else { continue }
-            let range = dist(caster.mapX, caster.mapY, center.mapX, center.mapY)
+        var bestX = 0, bestY = 0
+        // Prefer a wounded unit on ties. A legal area aim from the map search can
+        // cover a cluster or reach beyond cast range even if the center is empty.
+        for i in 0..<(units.count + (radius > 0 ? 1 : 0)) {
+            var x = d.magicTargetX, y = d.magicTargetY
+            if i < units.count {
+                guard let center = units[i], woundedAlly(caster, center) else { continue }
+                x = center.mapX
+                y = center.mapY
+            }
+            if x < 0 || y < 0 { continue }
+            let range = dist(caster.mapX, caster.mapY, x, y)
             if range < spell.minRange || range > spell.maxRange { continue }
             var score = 0
             for u in units {
                 if let u = u, woundedAlly(caster, u),
-                   dist(center.mapX, center.mapY, u.mapX, u.mapY) <= radius {
+                   dist(x, y, u.mapX, u.mapY) <= radius {
                     score += 1 + (u.maxHp - u.curHp) * 100 / u.maxHp
                 }
             }
-            if score > bestScore { bestScore = score; best = center }
+            if score > bestScore { bestScore = score; bestX = x; bestY = y }
         }
-        if let best = best {
-            d.magicTargetX = best.mapX
-            d.magicTargetY = best.mapY
-        } else {
+        if bestScore == 0 {
             d.castMagic = nil
+        } else {
+            d.magicTargetX = bestX
+            d.magicTargetY = bestY
         }
     }
 

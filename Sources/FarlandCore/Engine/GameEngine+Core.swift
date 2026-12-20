@@ -56,10 +56,16 @@ extension GameEngine {
     }
 
     func restoreSavedSources() {
+        // Android v1.0.40: never restore a staged ZIP-extraction tmp folder as the
+        // game source (an interrupted unzip may hold the EXE but lack later assets).
         let p1 = platform.getPreference("ft1_path", "")
         let p2 = platform.getPreference("ft2_path", "")
-        if !p1.isEmpty { _ = registerGameSource(URL(fileURLWithPath: p1), .ft1, false) }
-        if !p2.isEmpty { _ = registerGameSource(URL(fileURLWithPath: p2), .ft2, false) }
+        if !p1.isEmpty && !OrigStagedGamePath.hasStagedComponent(path: p1) {
+            _ = registerGameSource(URL(fileURLWithPath: p1), .ft1, false)
+        }
+        if !p2.isEmpty && !OrigStagedGamePath.hasStagedComponent(path: p2) {
+            _ = registerGameSource(URL(fileURLWithPath: p2), .ft2, false)
+        }
     }
 
     public func autoScanDirectories(_ dirs: [URL]?) {
@@ -69,7 +75,10 @@ extension GameEngine {
             if isDirectory(dir), let children = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                 for child in children {
                     let name = child.lastPathComponent
+                    // Android v1.0.40: skip the app's staged unzip tmp folders during
+                    // discovery (Java MainActivity.isStagedSource).
                     if !name.hasPrefix(".") && name != "port" && name != "src" && name != "saves"
+                        && !OrigStagedGamePath.isStagedTmpName(name)
                         && (isDirectory(child) || name.lowercased().hasSuffix(".zip")) {
                         checkCandidate(child)
                     }

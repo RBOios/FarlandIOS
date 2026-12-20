@@ -282,6 +282,17 @@ bool GameVfs::read_file(const std::string& win_path, std::vector<uint8_t>& out, 
     if (auto_szdd) {
         out = decompress_szdd(out);
     }
+    // Older remaster saves carried EVENT26 variable a only in the FTC1 trailer.
+    // Repair the read buffer only for a confirmed chapter 26 battle checkpoint.
+    constexpr size_t checkpoint = 0x194 + 50 * 124;
+    if (out.size() >= checkpoint + 131 && out[4] == 26 &&
+        std::memcmp(out.data(), "\x94\x01\0\0\x1a\0", 6) == 0 && !out[8] && !out[9] &&
+        std::memcmp(out.data()+checkpoint, "FTC1\0", 5) == 0 &&
+        std::memcmp(out.data()+checkpoint+13, "\0\0\0\1", 4) == 0 &&
+        std::memcmp(out.data()+out.size()-8, "FTM2\0\0\0\2", 8) == 0 &&
+        to_lower_ascii(normalize_rel(win_path)).rfind("save/save", 0) == 0) {
+        out[8] = 1;
+    }
     // FT2 New Data item descriptions use a different spelling than the dialogue.
     // Both names occupy six CP949 bytes. Keep offsets and registered files intact.
     if (to_lower_ascii(normalize_rel(win_path)) == "data/itemcom.ndt") {

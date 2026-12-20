@@ -525,7 +525,10 @@ bool Win32Env::dispatch_audio_api(const ImportEntry& ie) {
 
             if (match) {
                 cpu.write32(ck_va + 0, ckid);
-                cpu.write32(ck_va + 4, cksz);
+                // Three original FT2 voice files have sample bytes in the RIFF/data
+                // length fields. Never pass a size beyond the enclosing chunk to DirectSound.
+                const size_t available = end_limit - data_off;
+                cpu.write32(ck_va + 4, uint32_t(std::min<size_t>(cksz, available)));
                 cpu.write32(ck_va + 8, fcc);
                 // Win32 mmioDescend: dwDataOffset is ALWAYS offset right after the 8-byte chunk header
                 // (so for RIFF/LIST it points to the 4-byte fccType; callers do dwDataOffset + 4 to skip fccType!),

@@ -36,6 +36,9 @@ enum OrigDataPrep {
         if names.contains(where: { $0.lowercased() == exe }) { return top }
         if depth <= 0 { return nil }
         for n in names.sorted() {
+            // Android v1.0.40: an interrupted unzip's staging folder may already hold
+            // the EXE; never treat it as the game root during discovery.
+            if OrigStagedGamePath.isStagedTmpName(n) { continue }
             let child = top.appendingPathComponent(n, isDirectory: true)
             var d: ObjCBool = false
             if fm.fileExists(atPath: child.path, isDirectory: &d), d.boolValue,

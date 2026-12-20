@@ -410,19 +410,22 @@ static bool select_heal(X86Cpu& c, bool ft2, uint32_t actor, uint32_t cell) {
         if (hp <= 0 || hp >= maxHp) continue;
         wounds[count++] = {int(c.read16(u + 8)), int(c.read16(u + 12)), 1 + (maxHp-hp)*100/maxHp};
     }
-    int best = -1, score = 0;
-    for (int i = 0; i < count; ++i) {
-        const auto& w = wounds[i];
-        int range = std::abs(w.x - int(c.read16(actor+8))) + std::abs(w.y - int(c.read16(actor+12)));
+    // Include the original map-validated area aim last, preferring unit tiles on ties.
+    int score = 0, bestX = 0, bestY = 0;
+    for (int i = 0; i < count + (radius > 0); ++i) {
+        int x = i < count ? wounds[i].x : int(c.read32(cell+12));
+        int y = i < count ? wounds[i].y : int(c.read32(cell+16));
+        if (x < 0 || y < 0 || x >= 0xffff || y >= 0xffff) continue;
+        int range = std::abs(x - int(c.read16(actor+8))) + std::abs(y - int(c.read16(actor+12)));
         if (range > 6 || (range == 0 && spell == 22)) continue;
         int sum = 0;
         for (int j = 0; j < count; ++j)
-            if (std::abs(w.x-wounds[j].x) + std::abs(w.y-wounds[j].y) <= radius) sum += wounds[j].priority;
-        if (sum > score) { score = sum; best = i; }
+            if (std::abs(x-wounds[j].x) + std::abs(y-wounds[j].y) <= radius) sum += wounds[j].priority;
+        if (sum > score) { score = sum; bestX = x; bestY = y; }
     }
-    if (best < 0) return false;
-    c.write32(cell+12, wounds[best].x);
-    c.write32(cell+16, wounds[best].y);
+    if (!score) return false;
+    c.write32(cell+12, bestX);
+    c.write32(cell+16, bestY);
     return true;
 }
 

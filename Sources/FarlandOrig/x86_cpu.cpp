@@ -735,14 +735,25 @@ void X86Cpu::exec_fpu(uint8_t op, bool addr16, uint32_t seg_base) {
         else if (a < b) fpu.sw |= 0x0100u;
         else if (a == b) fpu.sw |= 0x4000u;
     };
-    auto round_fpu = [&](double v) -> int64_t {
-        int rc = (fpu.cw >> 10) & 3;
-        switch (rc) {
-            case 0: return int64_t(std::nearbyint(v));
-            case 1: return int64_t(std::floor(v));
-            case 2: return int64_t(std::ceil(v));
-            default: return int64_t(std::trunc(v));
+    auto round_fpu = [&](double v) {
+        switch ((fpu.cw >> 10) & 3) {
+            case 0: return std::nearbyint(v);
+            case 1: return std::floor(v);
+            case 2: return std::ceil(v);
+            default: return std::trunc(v);
         }
+    };
+    auto fist = [&](double v, int bits) -> uint64_t {
+        const double rounded = round_fpu(v);
+        const uint64_t indefinite = uint64_t(1) << (bits - 1);
+        const double limit = double(indefinite);
+        // Masked x87 invalid conversion stores the destination's integer indefinite.
+        // Compare against the exclusive upper bound, as INT64_MAX rounds to 2^63.
+        if (!(rounded >= -limit && rounded < limit)) {
+            fpu.sw |= 1;
+            return indefinite;
+        }
+        return uint64_t(int64_t(rounded));
     };
     auto read_f32 = [&](uint32_t ea) -> double {
         uint32_t u = read32(ea); float f; std::memcpy(&f, &u, 4); return double(f);
@@ -801,8 +812,8 @@ void X86Cpu::exec_fpu(uint8_t op, bool addr16, uint32_t seg_base) {
             case 0xDB:
                 switch (reg) {
                     case 0: fpu.push(double(int32_t(read32(ea)))); break; // FILD m32
-                    case 2: write32(ea, uint32_t(int32_t(round_fpu(fpu.reg(0))))); break; // FIST m32
-                    case 3: write32(ea, uint32_t(int32_t(round_fpu(fpu.pop())))); break;  // FISTP m32
+                    case 2: write32(ea, uint32_t(fist(fpu.reg(0), 32))); break; // FIST m32
+                    case 3: write32(ea, uint32_t(fist(fpu.pop(), 32))); break;  // FISTP m32
                     case 5: { // FLD m80 (approximate from 80-bit extended)
                         uint64_t mant = read64(ea);
                         uint16_t exp_s = read16(ea + 8);
@@ -855,10 +866,10 @@ void X86Cpu::exec_fpu(uint8_t op, bool addr16, uint32_t seg_base) {
             case 0xDF:
                 switch (reg) {
                     case 0: fpu.push(double(int16_t(read16(ea)))); break; // FILD m16
-                    case 2: write16(ea, uint16_t(int16_t(round_fpu(fpu.reg(0))))); break;
-                    case 3: write16(ea, uint16_t(int16_t(round_fpu(fpu.pop())))); break;
+                    case 2: write16(ea, uint16_t(fist(fpu.reg(0), 16))); break;
+                    case 3: write16(ea, uint16_t(fist(fpu.pop(), 16))); break;
                     case 5: fpu.push(double(int64_t(read64(ea)))); break; // FILD m64
-                    case 7: write64(ea, uint64_t(round_fpu(fpu.pop()))); break; // FISTP m64
+                    case 7: write64(ea, fist(fpu.pop(), 64)); break; // FISTP m64
                     default: break;
                 }
                 return;
@@ -911,7 +922,7 @@ void X86Cpu::exec_fpu(uint8_t op, bool addr16, uint32_t seg_base) {
                 case 0xF3: { double x = fpu.pop(); fpu.reg(0) = std::atan2(fpu.reg(0), x); return; } // FPATAN
                 case 0xFA: fpu.reg(0) = std::sqrt(fpu.reg(0)); return; // FSQRT
                 case 0xFB: { double a = fpu.reg(0); fpu.reg(0) = std::sin(a); fpu.push(std::cos(a)); return; } // FSINCOS
-                case 0xFC: fpu.reg(0) = double(round_fpu(fpu.reg(0))); return; // FRNDINT
+                case 0xFC: fpu.reg(0) = round_fpu(fpu.reg(0)); return; // FRNDINT
                 case 0xFD: fpu.reg(0) = std::ldexp(fpu.reg(0), int(std::trunc(fpu.reg(1)))); return; // FSCALE
                 case 0xFE: fpu.reg(0) = std::sin(fpu.reg(0)); return; // FSIN
                 case 0xFF: fpu.reg(0) = std::cos(fpu.reg(0)); return; // FCOS

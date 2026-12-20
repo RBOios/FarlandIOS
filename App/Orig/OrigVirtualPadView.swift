@@ -60,6 +60,11 @@ final class OrigVirtualPadView: UIView {
     /// Android v1.0.39: physical pad routing (was connection detection only).
     private var physicalHeld: [String: OrigPadButton] = [:]
     private var physicalStick = false
+    /// Android v1.0.40: virtual and physical presses are tracked separately, and a
+    /// release reaches the game only when its press was forwarded there (Java
+    /// EmuSurfaceView.PadListener), so opening/closing an overlay mid-press can
+    /// neither stick a button nor invent a release.
+    private var tracker = OrigPadPressTracker()
 
     init(runner: OrigRunner) {
         self.runner = runner
@@ -73,6 +78,12 @@ final class OrigVirtualPadView: UIView {
                 self?.refreshPhysicalPad()
             })
         }
+        // Android v1.0.40 OrigActivity.onPause: release both pads and clear the
+        // direction/trigger state so nothing sticks across a background trip.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.pauseRelease()
+        })
         refreshPhysicalPad()
         // Keep dynamic labels (R1 미행동 count, R2 speed) fresh like the Java render loop.
         redrawTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
@@ -99,10 +110,43 @@ final class OrigVirtualPadView: UIView {
     }
 
     private func releasePhysical() {
-        for btn in physicalHeld.values { buttonUp(btn) }
+        for btn in physicalHeld.values { releaseButton(.physical, btn) }
         physicalHeld.removeAll()
         physicalStick = false
         if stickTouch == nil { stickNorm = (0, 0) }
+        if !held.contains(.r2) { runner.r2Held = false }
+    }
+
+    /// Java EmuSurfaceView.setActivityPaused(true).
+    private func pauseRelease() {
+        releasePhysical()
+        clearAll()
+        heldDirection = nil
+        repeatTimer?.invalidate(); repeatTimer = nil
+        runner.r2Held = false
+        stickNorm = (0, 0)
+    }
+
+    private func pressButton(_ source: OrigPadSource, _ btn: OrigPadButton) {
+        switch tracker.press(source, btn, overlayOpen: overlayOpen) {
+        case .ignore:
+            break
+        case .overlay:
+            haptic(false)
+            if btn.isDirection { heldDirection = btn; startRepeat() }
+            runner.overlayPad(btn)
+        case .forward:
+            buttonDown(btn)
+        }
+    }
+
+    private func releaseButton(_ source: OrigPadSource, _ btn: OrigPadButton) {
+        let sendUp = tracker.release(source, btn)
+        if btn.isDirection && heldDirection == btn && !tracker.isHeld(btn) {
+            heldDirection = nil
+            repeatTimer?.invalidate(); repeatTimer = nil
+        }
+        if sendUp { buttonUp(btn) }
     }
 
     /// Java OrigActivity.mapKeyToPadButton: face positions follow `physicalFace`, the rest is fixed.
@@ -110,14 +154,16 @@ final class OrigVirtualPadView: UIView {
     private func attachPhysical(_ pad: GCExtendedGamepad) {
         func bind(_ button: GCControllerButtonInput?, _ key: String, _ resolve: @escaping () -> OrigPadButton) {
             button?.pressedChangedHandler = { [weak self] _, _, pressed in
-                guard let self = self, self.runner.phase == .running, !self.customize else { return }
+                guard let self = self else { return }
                 if pressed {
-                    guard !self.overlayOpen, self.physicalHeld[key] == nil else { return }
+                    guard self.runner.phase == .running, !self.customize,
+                          self.physicalHeld[key] == nil else { return }
                     let btn = resolve()
                     self.physicalHeld[key] = btn
-                    self.buttonDown(btn)
+                    // Overlay open: pressButton routes to list navigation (v1.0.40).
+                    self.pressButton(.physical, btn)
                 } else if let btn = self.physicalHeld.removeValue(forKey: key) {
-                    self.buttonUp(btn)
+                    self.releaseButton(.physical, btn)
                 }
             }
         }
@@ -190,7 +236,9 @@ final class OrigVirtualPadView: UIView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard runner.phase == .running, !overlayOpen else { return nil }
+        // The pad stays usable over an open overlay for list navigation (v1.0.40);
+        // only the pad controls themselves take touches, the rest reaches the overlay.
+        guard runner.phase == .running else { return nil }
         if customize { return self }
         if padVisible {
             let x = Float(point.x), y = Float(point.y)
@@ -315,10 +363,10 @@ final class OrigVirtualPadView: UIView {
         for btn in OrigPadButton.allCases {
             if now.contains(btn) && !held.contains(btn) {
                 held.insert(btn)
-                buttonDown(btn)
+                pressButton(.virtual, btn)
             } else if !now.contains(btn) && held.contains(btn) {
                 held.remove(btn)
-                buttonUp(btn)
+                releaseButton(.virtual, btn)
             }
         }
         setNeedsDisplay()
@@ -373,7 +421,8 @@ final class OrigVirtualPadView: UIView {
     private func buttonUp(_ btn: OrigPadButton) {
         switch btn {
         case .up, .down, .left, .right:
-            if heldDirection == btn {
+            // Keep repeating while the other source still holds the direction.
+            if heldDirection == btn && !tracker.isHeld(btn) {
                 heldDirection = nil
                 repeatTimer?.invalidate(); repeatTimer = nil
             }
@@ -384,25 +433,35 @@ final class OrigVirtualPadView: UIView {
         case .l1:
             runner.keyUp(0x1B)
         case .r2:
-            if runner.settings.r2HoldMode { runner.r2Held = false }
+            runner.r2Held = false   // Android v1.0.40: unconditional
         default:
             break
         }
     }
 
     /// D-pad auto-repeat: first repeat after 260ms, then every 135ms (Java emuLoop).
+    /// While an overlay is open the repeat drives list navigation, otherwise tile
+    /// steps — including when the overlay opens/closes mid-hold, like the Java loop.
     private func startRepeat() {
         repeatTimer?.invalidate()
         let first = Timer(timeInterval: 0.260, repeats: false) { [weak self] _ in
-            guard let self = self, let dir = self.heldDirection, let d = dir.tileDelta else { return }
-            self.runner.tileStep(d.dx, d.dy)
+            guard let self = self, let dir = self.heldDirection else { return }
+            self.repeatDirection(dir)
             self.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.135, repeats: true) { [weak self] _ in
-                guard let self = self, let dir = self.heldDirection, let d = dir.tileDelta else { return }
-                self.runner.tileStep(d.dx, d.dy)
+                guard let self = self, let dir = self.heldDirection else { return }
+                self.repeatDirection(dir)
             }
         }
         RunLoop.main.add(first, forMode: .common)
         repeatTimer = first
+    }
+
+    private func repeatDirection(_ dir: OrigPadButton) {
+        if overlayOpen {
+            runner.overlayPad(dir)
+        } else if let d = dir.tileDelta {
+            runner.tileStep(d.dx, d.dy)
+        }
     }
 
     // MARK: analog stick mouse (Java updateAnalogMouseMotion, driven by a display timer)

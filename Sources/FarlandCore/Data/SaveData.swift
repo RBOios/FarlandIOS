@@ -156,6 +156,11 @@ public final class SaveData {
         } else {
             SaveData.put16(&b, 6, max(0, turn - 1))
             for i in 0..<24 { SaveData.put16(&b, i * 2 + 8, flags[i]) }
+            // Android v1.0.41: EVENT26 restart tests variable a at +8. Zero replays the
+            // second-part introduction instead of resuming the battle on map 2.
+            if hasCheckpoint && stageId == 26 && mapId == 2 && eventVars[0] == 1 {
+                SaveData.put16(&b, 8, 1)
+            }
         }
         let o = ft2 ? 90 : 58
         let cal = Calendar.current

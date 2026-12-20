@@ -134,8 +134,8 @@ static bool map_tile_to_world(const X86Cpu& cpu, const MapAddrs& A, int tx, int 
     if (!map_get_tile_height(cpu, A, tx, ty, h, require_selectable)) return false;
     int32_t ox = int32_t(mem_r32(cpu, A.orig_x_va));
     int32_t oy = int32_t(mem_r32(cpu, A.orig_y_va));
-    wx = ((tx - ty) << 5) + ox;
-    wy = ((tx + ty) << 4) + oy - (h << 3);
+    wx = (tx - ty) * 32 + ox;
+    wy = (tx + ty) * 16 + oy - h * 8;
     return true;
 }
 
@@ -174,8 +174,8 @@ static bool map_orig_screen_to_tile_exact(const X86Cpu& cpu, const MapAddrs& A, 
             if (!cpu.valid_addr(tile_ptr, 4)) continue;
             if (cpu.mem[tile_ptr + 2] != 0 || cpu.mem[tile_ptr + 3] != 0) continue;
             int h = int16_t(mem_r16(cpu, tile_ptr));
-            int tsx = ((tx - ty) << 5) + ox - cam_x;
-            int tsy = ((tx + ty) << 4) + oy - (h << 3) - cam_y;
+            int tsx = (tx - ty) * 32 + ox - cam_x;
+            int tsy = (tx + ty) * 16 + oy - h * 8 - cam_y;
             if (std::abs(sx - tsx) + std::abs(sy - tsy) * 2 <= 32) {
                 out_tx = tx; out_ty = ty;
                 return true;
@@ -240,8 +240,8 @@ static bool map_screen_to_tile(const X86Cpu& cpu, const MapAddrs& A, int sx, int
             if (cpu.mem[tile_ptr + 2] != 0 || cpu.mem[tile_ptr + 3] != 0) continue;
 
             int h = int16_t(mem_r16(cpu, tile_ptr));
-            int tsx = ((tx - ty) << 5) + ox - cam_x;
-            int tsy = ((tx + ty) << 4) + oy - (h << 3) - cam_y;
+            int tsx = (tx - ty) * 32 + ox - cam_x;
+            int tsy = (tx + ty) * 16 + oy - h * 8 - cam_y;
             int adx = std::abs(sx - tsx);
             int ady = std::abs(sy - tsy);
             // Strict interior diamond (< 32) so neighboring tile corner tips don't hijack center!

@@ -93,6 +93,15 @@ final class OrigRunner: ObservableObject {
     /// R2 speed state (Java OrigConfig.r2Held / r2ToggleSpeed), driven by the virtual pad.
     @Published var r2Held = false
     @Published var r2ToggleSpeed = 1
+    /// Android v1.0.40: pad presses while an overlay (system menu / dialog / popup /
+    /// message box) is open are routed here for list navigation instead of the game
+    /// (Java RpgOverlayUi.handlePadButton). Views observe the sequence counter.
+    @Published var overlayPadSeq = 0
+    private(set) var overlayPadButton: OrigPadButton = .a
+    func overlayPad(_ btn: OrigPadButton) {
+        overlayPadButton = btn
+        overlayPadSeq += 1
+    }
 
     var effectiveSpeed: Int {
         OrigPadLayout.effectiveSpeed(fixed: settings.fixedSpeed, r2HoldMode: settings.r2HoldMode,

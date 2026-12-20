@@ -47,6 +47,9 @@ final class IosAudio: AudioBridge {
     /// Java `voicePlayer`: ONE MediaPlayer for dialogue voices and big one-shots. A new clip cuts the previous one off
     /// (otherwise tapping through a conversation layers the characters' voices on top of each other).
     private var voicePlayer: AVAudioPlayer?
+    /// Length-clamped temp copy backing `voicePlayer` when the original WAV header was
+    /// oversized (Android v1.0.42); removed with the player in `stopVoicePlayer`.
+    private var voicePlayerTempURL: URL?
     /// The shared one-shot player carries dialogue voices AND big sound effects; which gain applies depends on the clip.
     private var voicePlayerIsVoice = true
     /// Dedicated dialogue node so normalized float PCM can exceed the shared AVAudioPlayer's unity ceiling.
@@ -381,7 +384,15 @@ final class IosAudio: AudioBridge {
         // Java playVoiceMediaPlayer: the previous voice is stopped BEFORE the new one is created, so a clip that fails to open
         // still silences the old line.
         stopVoicePlayer()
-        guard let player = try? AVAudioPlayer(contentsOf: url) else { return }
+        var player = try? AVAudioPlayer(contentsOf: url)
+        if player == nil, let tmp = sanitizedTempURL(for: url) {
+            // Keep the clamped copy alive while the player may still read it;
+            // stopVoicePlayer removes it together with the player.
+            player = try? AVAudioPlayer(contentsOf: tmp)
+            if player != nil { voicePlayerTempURL = tmp }
+            else { try? FileManager.default.removeItem(at: tmp) }
+        }
+        guard let player = player else { return }
         player.volume = isVoice ? voiceGain : sfxGain
         player.prepareToPlay()
         player.play()
@@ -392,6 +403,10 @@ final class IosAudio: AudioBridge {
     private func stopVoicePlayer() {
         voicePlayer?.stop()
         voicePlayer = nil
+        if let tmp = voicePlayerTempURL {
+            try? FileManager.default.removeItem(at: tmp)
+            voicePlayerTempURL = nil
+        }
     }
 
     /// AudioBridge.stopVoice: the player advanced the dialogue — cut the voice immediately (BGM and loop SFX untouched).
@@ -421,8 +436,28 @@ final class IosAudio: AudioBridge {
         return b
     }
 
+    /// Android v1.0.42: three FT2 voice WAVs carry sample bytes in their RIFF/data length
+    /// fields. Android clamps chunk sizes to the bytes that remain; AVAudioFile may instead
+    /// reject the file, so on failure retry once with a length-clamped copy (the original
+    /// file is never modified). Returns nil when no clamp was needed or writing failed.
+    private func sanitizedTempURL(for url: URL) -> URL? {
+        guard let raw = try? Data(contentsOf: url),
+              let fixed = WavChunkSanitizer.sanitizedCopy(raw) else { return nil }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ft-wav-fixed-\(UUID().uuidString).wav")
+        do { try fixed.write(to: tmp) } catch { return nil }
+        return tmp
+    }
+
     /// Any WAV AVAudioFile understands -> 44.1 kHz stereo float PCM (Java: WavNormalizer targets 44.1 kHz PCM16).
     private func decode(_ url: URL) -> AVAudioPCMBuffer? {
+        if let buf = decodeFile(url) { return buf }
+        guard let tmp = sanitizedTempURL(for: url) else { return nil }
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        return decodeFile(tmp)
+    }
+
+    private func decodeFile(_ url: URL) -> AVAudioPCMBuffer? {
         guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
         let src = file.processingFormat
         guard let input = AVAudioPCMBuffer(pcmFormat: src, frameCapacity: AVAudioFrameCount(file.length)) else { return nil }
