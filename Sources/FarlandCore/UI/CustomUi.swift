@@ -244,6 +244,15 @@ public final class CustomUi: GameUi {
         guard eng.currentMap != nil else { return }
         minimapX = clampMapCoordinate(eng.cursorX)
         minimapY = clampMapCoordinate(eng.cursorY)
+        // Android v1.0.43: if the cursor rests on empty sky/decoration, start on the first ally.
+        if !eng.isCursorTile(minimapX, minimapY) {
+            for case let ally? in eng.units
+            where ally.visible && ally.isPlayerControlled() && eng.isCursorTile(ally.mapX, ally.mapY) {
+                minimapX = ally.mapX
+                minimapY = ally.mapY
+                break
+            }
+        }
         overlay = .minimap
     }
 
@@ -487,7 +496,7 @@ public final class CustomUi: GameUi {
         case .townMenu: renderTownMenu(canvas)
         case .systemMenu: renderSystemMenu(canvas)
         case .unitSheet: renderUnitSheet(canvas)
-        case .minimap: renderMinimap(canvas)
+        case .minimap: renderMinimap(canvas, nowMs)
         case .saveLoad: renderSaveLoad(canvas)
         case .shop: renderShop(canvas)
         case .expDist: renderExpDistribution(canvas)

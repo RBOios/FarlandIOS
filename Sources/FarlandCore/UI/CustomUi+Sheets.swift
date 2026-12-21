@@ -515,7 +515,7 @@ extension CustomUi {
 
     // MARK: - minimap
 
-    func renderMinimap(_ c: UiCanvas) {
+    func renderMinimap(_ c: UiCanvas, _ nowMs: Int64) {
         guard let m = eng.currentMap else {
             closeAllOverlays()
             return
@@ -557,16 +557,22 @@ extension CustomUi {
             let p = m.tileToMapPixel(pv?.x ?? u.mapX, pv?.y ?? u.mapY)
             let px = (Float(p.x - ov.cropX) * k) + ox
             let py = (Float(p.y - ov.cropY) * k) + oy
+            // Android v1.0.44: event reserves can be active at off-map coordinates; keep their
+            // markers out of the HUD.
+            if px < ox || px >= ox + dw || py < oy || py >= oy + dh { continue }
             c.fillCircle(px, py, dot + 2, 0xFF000000)
             c.fillCircle(px, py, dot, col)
         }
-        // Treasures still lying on the map (gold diamonds; hidden finds are not revealed).
+        // Android v1.0.43: solid gold for discovered loot, pulsing white centre for a hidden cache.
         for u in eng.units {
-            guard let u = u, eng.isVisibleTreasure(u) else { continue }
+            guard let u = u else { continue }
+            let hidden = eng.isHiddenTreasure(u)
+            guard hidden || eng.isVisibleTreasure(u) else { continue }
             let p = m.tileToMapPixel(u.mapX, u.mapY)
             let px = ox + (Float(p.x - ov.cropX) * k)
             let py = oy + (Float(p.y - ov.cropY) * k)
-            let tr = dot + dp(1)
+            if px < ox || px >= ox + dw || py < oy || py >= oy + dh { continue }
+            let tr = dot + dp(1) + (hidden ? dp(2) * SoftwareRenderer.treasurePulse(nowMs) : 0)
             var w = tr + 2
             while w >= tr {
                 let col: UInt32 = w > tr ? 0xFF000000 : 0xFFFFC107
@@ -576,7 +582,7 @@ extension CustomUi {
                 c.drawLine(px, py + w, px - w, py, 3, col)
                 w -= 2
             }
-            c.fillCircle(px, py, tr * 0.45, 0xFFFFE082)
+            c.fillCircle(px, py, tr * 0.45, hidden ? 0xFFFFFFFF : 0xFFFFE082)
         }
         if showsPadFocus {
             let p = m.tileToMapPixel(minimapX, minimapY)
@@ -592,19 +598,13 @@ extension CustomUi {
         hitBoxes.append(HitBox(ox, oy, dw, dh, "minimap", { [unowned self] in
             let mpx = JavaMath.round((self.lastPtrX - ox) / k) + ov.cropX
             let mpy = JavaMath.round((self.lastPtrY - oy) / k) + ov.cropY
-            var tile = m.mapPixelToTile(mpx, mpy)
+            // Android v1.0.43: real floor first; an off-floor tap only counts on an occupied or
+            // highlighted tile (isCursorTile) — empty sky/decoration no longer snaps to the nearest
+            // walkable tile, and the tap is ignored instead of moving the camera there.
+            var tile = m.mapPixelToTile(mpx, mpy, terrainOnly: true)
             if tile == nil {
-                // Off the floor: use the nearest walkable tile (screen y counts double like the tiles' 2:1 iso shape).
-                var best = Int64.max
-                for ty in 0..<m.gridSize {
-                    for tx in 0..<m.gridSize {
-                        guard let t = m.getTile(tx, ty), t.blockA == 0 else { continue }
-                        let q = m.tileToMapPixel(tx, ty)
-                        let dx = Int64(q.x - mpx), dy = Int64(q.y - mpy)
-                        let d = dx * dx + dy * 4 * dy
-                        if d < best { best = d; tile = (tx, ty) }
-                    }
-                }
+                tile = m.mapPixelToTile(mpx, mpy, terrainOnly: false)
+                guard let t = tile, self.eng.isCursorTile(t.x, t.y) else { return }
             }
             if let t = tile {
                 self.minimapX = self.clampMapCoordinate(t.x)
@@ -619,6 +619,7 @@ extension CustomUi {
     }
 
     func confirmMinimapPosition() {
+        if !eng.isCursorTile(minimapX, minimapY) { return }
         eng.cursorX = minimapX
         eng.cursorY = minimapY
         eng.centerCameraOnTile(minimapX, minimapY)
@@ -633,10 +634,10 @@ extension CustomUi {
             return
         }
         switch action {
-        case .up: minimapY = clampMapCoordinate(minimapY - 1)
-        case .down: minimapY = clampMapCoordinate(minimapY + 1)
-        case .left: minimapX = clampMapCoordinate(minimapX - 1)
-        case .right: minimapX = clampMapCoordinate(minimapX + 1)
+        case .up: if eng.isCursorTile(minimapX, minimapY - 1) { minimapY -= 1 }
+        case .down: if eng.isCursorTile(minimapX, minimapY + 1) { minimapY += 1 }
+        case .left: if eng.isCursorTile(minimapX - 1, minimapY) { minimapX -= 1 }
+        case .right: if eng.isCursorTile(minimapX + 1, minimapY) { minimapX += 1 }
         case .confirm: confirmMinimapPosition()
         default: break
         }

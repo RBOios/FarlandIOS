@@ -182,7 +182,6 @@ bool Win32Env::load_game(const std::string& game_root, const std::string& save_r
 
     vfs.set_roots(game_root, save_root);
     load_inmm_ini();
-    load_item_stat_tags(hard_or_newdata);
 
     std::string exe_name = ft2 ? "FT2.EXE" : "FT.EXE";
     std::vector<uint8_t> exe_bytes;
@@ -196,6 +195,8 @@ bool Win32Env::load_game(const std::string& game_root, const std::string& save_r
         return false;
     }
     is_ft2 = ft2;
+    // Pick ITEM.NDT only after identifying this game, even on a cold start.
+    load_item_stat_tags(hard_or_newdata);
     apply_exe_timing_fixes();
 
     // Build Doogie-compatible command line
@@ -995,14 +996,21 @@ uint32_t Win32Env::run_modal_dialog(uint16_t dlg_id, uint32_t parent_hwnd, uint3
                     cpu.call_stdcall(d_proc, {d_hwnd, 0x002Bu, uint32_t(cw.ctrl_id), dis_va}); // WM_DRAWITEM
                     capturing_drawitem = prev_cap;
                     drawitem_texts.clear();
-                    gdi_dcs.erase(cap_hdc);
+                    // A wide sprite can use a higher-resolution capture at the
+                    // same display aspect. Read it back after WM_DRAWITEM.
+                    auto captured = gdi_dcs.find(cap_hdc);
+                    if (captured != gdi_dcs.end()) {
+                        uc.img_w = captured->second.cap_w;
+                        uc.img_h = captured->second.cap_h;
+                        gdi_dcs.erase(captured);
+                    }
                     guest_free(dis_va);
+                    if (uc.img_w <= 0 || uc.img_h <= 0 || size_t(uc.img_w) * uc.img_h != img.size()) continue;
                     bool any = false;
                     for (uint32_t px : img) if (px) { any = true; break; }
                     if (!any) continue;
                     uc.cls = "IMAGE";
                     uc.image = std::move(img);
-                    uc.img_w = iw; uc.img_h = ih;
                     out.push_back(std::move(uc));
                     continue;
                 }

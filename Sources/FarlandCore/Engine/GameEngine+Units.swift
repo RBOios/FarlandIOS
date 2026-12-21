@@ -355,6 +355,10 @@ extension GameEngine {
             case "w": x -= 1
             default: continue          // smali: unknown characters are skipped without queuing a step
             }
+            // Android v1.0.43 (EVENT03 / VOICE03): the last south step would put the guard (99) on Palm
+            // in Abi's office (map 92); stop the walk at (13, 22) instead of stepping to (13, 23).
+            if !isFt2() && currentStage == 3 && currentMap?.mapId == 92
+                && unit.unitId == 99 && x == 13 && y == 23 && c == "s" { break }
             unit.walkQueue.append([x, y])
         }
         if !unit.walkQueue.isEmpty {

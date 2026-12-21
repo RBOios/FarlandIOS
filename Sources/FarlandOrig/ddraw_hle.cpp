@@ -1035,7 +1035,20 @@ void Win32Env::handle_gdi_stretchblt(uint32_t dst_hdc, int dx, int dy, int dw, i
                 }
             }
             int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-            if (x1 >= 0 && cnt[bg] * 10 >= sw * sh * 6 && bw <= cw && bh <= ch) {
+            // FT2 DLG 144 draws 71x63 Vikings and 87x91 Demons into a 70x100
+            // control. Give the capture more pixels at the same 7:10 aspect
+            // ratio, so neither the edges nor thin weapon pixels are lost.
+            // Limit this to isolated sprites, never a full scene or a face.
+            bool isolated = x1 >= 0 && cnt[bg] * 10 >= sw * sh * 6;
+            if (isolated && is_ft2 && cw == 70 && ch == 100 &&
+                    sw == 640 && sh == 480 && (bw > cw || bh > ch) &&
+                    bw <= 2 * cw && bh <= 2 * ch) {
+                int units = std::max((bw + 6) / 7, (bh + 9) / 10);
+                dcit->second.cap_w = cw = units * 7;
+                dcit->second.cap_h = ch = units * 10;
+                img.resize(size_t(cw) * ch);
+            }
+            if (isolated && bw <= cw && bh <= ch) {
                 int k = std::max(1, std::min(cw / bw, ch / bh));
                 uint32_t bgc = 0xFF000000u | (pal->entries[bg] & 0x00FFFFFFu);
                 std::fill(img.begin(), img.end(), bgc);

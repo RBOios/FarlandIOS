@@ -659,6 +659,16 @@ extension GameEngine {
             units[i] = u
             u.slotIndex = i
             u.ft2Unit = isFt2()
+            // Android v1.0.43: older remaster saves retained visibility but lost hiddenUntilFound, so a
+            // still-hidden treasure loaded as a plain invisible object with no sparkle hint. Original
+            // saves encode a hidden object with the placement status instead. Either way it is hidden
+            // again here; discovery, inventory and collision still use the original object state.
+            if u.isActive() && u.team == Unit.TEAM_OBJECT && u.status != Unit.STATUS_DEAD
+                && (u.status == hiddenPlacementStatus() || (!u.visible && hasTreasure(u))) {
+                u.status = Unit.STATUS_NORMAL
+                u.visible = false
+                u.hiddenUntilFound = true
+            }
             if u.isActive() && u.isPlayerControlled() {
                 // Android v1.0.5: repair broken EXP of older saves (hero exp below the level's floor).
                 if u.level > 1 {

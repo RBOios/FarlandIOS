@@ -46,11 +46,20 @@ extension GameEngine {
 
     // MARK: - cursor
 
+    /// Android v1.0.43: empty sky and decorative cells do not take cursor focus. A real floor tile, a
+    /// highlighted move destination (flight landings over sky included), or any occupied tile does.
+    public func isCursorTile(_ x: Int, _ y: Int) -> Bool {
+        guard let map = currentMap, let t = map.getTile(x, y) else { return false }
+        if t.blockA == 0 && t.terrain != 0 { return true }
+        if battleSub == .moveSelect && isTileInList(moveHighlightTiles, x, y) { return true }
+        return findAnyUnitOrObjectAt(x, y) != nil
+    }
+
     func moveCursor(_ dx: Int, _ dy: Int) {
         guard let map = currentMap else { return }
         let x = max(0, min(map.gridSize - 1, cursorX + dx))
         let y = max(0, min(map.gridSize - 1, cursorY + dy))
-        if map.inBounds(x, y) {
+        if isCursorTile(x, y) {
             cursorX = x
             cursorY = y
             keepCursorInView()
@@ -708,10 +717,14 @@ extension GameEngine {
                     break
                 }
             }
-            if !snapped && !isTileInList(actionHighlightTiles, cursorX, cursorY),
-               let first = actionHighlightTiles?.first {
-                cursorX = first[0]
-                cursorY = first[1]
+            if !snapped && !isTileInList(actionHighlightTiles, cursorX, cursorY) {
+                // Android v1.0.43: the first highlighted tile may be empty sky; snap to the first
+                // highlighted tile the cursor can actually rest on.
+                for t in actionHighlightTiles ?? [] where isCursorTile(t[0], t[1]) {
+                    cursorX = t[0]
+                    cursorY = t[1]
+                    break
+                }
             }
         }
         updateAoePreviewForCursor()

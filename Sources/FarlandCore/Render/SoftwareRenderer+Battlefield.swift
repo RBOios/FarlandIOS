@@ -36,6 +36,7 @@ extension SoftwareRenderer {
         dash = engine.getDashPresentation(nowMs)
         guard let map = engine.currentMap else {
             ft1PaletteStep = step
+            behindTerrainActive = false
             clear(argb(-16117990))
             worldScaleX = 1
             worldScaleY = 1
@@ -62,7 +63,7 @@ extension SoftwareRenderer {
             camY += amp / 2
         }
 
-        beginMap(map, camX: camX, camY: camY, ft1Step: step)
+        beginMap(map, camX: camX, camY: camY, ft1Step: step, isFt2: engine.isFt2())
 
         let grid = map.gridSize
         let lastDiag = grid * 2 - 2
@@ -71,6 +72,15 @@ extension SoftwareRenderer {
         // Android v1.0.10: during FT1 Death Fault the caster is drawn last (on top of the sheared map) instead of in the depth pass.
         let deathFaultActive = (engine.activeSpellSequence?.isDeathFault ?? false) && nowMs < engine.activeEffectEndMs
         let deathFaultCaster: Unit? = deathFaultActive ? engine.activeSpellSequence?.deathFaultCaster : nil
+        // Android v1.0.43: FT1 gets obstacle transparency too (same option, default ON, a stored OFF
+        // stays OFF). FT1 maps carry tall pass-0 terrain and distant scenery, so instead of the FT2
+        // after-the-fact ghost, each unit's silhouette is kept in painter order and only opaque map
+        // pixels painted in front of it blend the unit through (see BmpImage.blit behindTerrain).
+        behindTerrainActive = !engine.isFt2() && engine.config.showHiddenBehindObstacles && inBattle
+            && !deathFaultActive
+        if behindTerrainActive {
+            for i in 0..<behindTerrain.count { behindTerrain[i] = 0 }
+        }
 
         var list: [Unit] = []
         for case let u? in engine.units
@@ -125,7 +135,10 @@ extension SoftwareRenderer {
             next += 1
         }
 
-        if engine.config.showHiddenBehindObstacles && inBattle && !deathFaultActive {
+        behindTerrainActive = false
+        // Android v1.0.43: hidden treasures sparkle on the battlefield in both remasters.
+        if inBattle && !deathFaultActive { drawTreasureHints(engine, map, camX, camY, nowMs) }
+        if engine.isFt2() && engine.config.showHiddenBehindObstacles && inBattle && !deathFaultActive {
             for u in list where u.isPlayerControlled() || u.isEnemy() {
                 if isUnitBehindMapObstacle(engine, map, u, list) {
                     drawUnitSprite(engine, map, u, camX, camY, nowMs, 58)
@@ -457,6 +470,14 @@ extension SoftwareRenderer {
             sheet.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: px + flash, y: py - Int(JavaMath.round(unit.flightLift)), anim: clip, timeMs: time,
                                  loop: unit.animLoop, flip: flipped, applyMove: applyMove, alpha: drawAlpha,
                                  eventStep: ft1PaletteStep)
+            // Android v1.0.43: keep the actual silhouette in painter order so only opaque map pixels
+            // in front reveal the unit (FT1 obstacle transparency; allies and enemies, alive only).
+            if behindTerrainActive && unit.isAlive() && (unit.isAllySide() || unit.isEnemy()) {
+                sheet.drawAnimAtTime(&behindTerrain, dstW: 640, dstH: 480, x: px + flash,
+                                     y: py - Int(JavaMath.round(unit.flightLift)), anim: clip, timeMs: time,
+                                     loop: unit.animLoop, flip: flipped, applyMove: applyMove, alpha: 255,
+                                     eventStep: ft1PaletteStep)
+            }
         } else {
             drawAlphaRect((px - 10) + flash, pos.y - 26, 20, 26,
                           unit.isPlayerControlled() ? UiColor.mpBlue : argb(-42406), drawAlpha)
@@ -492,6 +513,33 @@ extension SoftwareRenderer {
         // FT.EXE 0x42a4e4: the status clip is positioned at the unit's tile point minus 0x38 (56 px), i.e. over the head.
         system.drawAnimAtTime(&fb, dstW: 640, dstH: 480, x: sx, y: sy - SoftwareRenderer.statusOverlayLiftY, anim: clip, timeMs: now, loop: true, flip: false,
                               applyMove: true, alpha: drawAlpha, eventStep: ft1PaletteStep)
+    }
+
+    // MARK: - hidden treasure hints (Android v1.0.43)
+
+    /// Triangle pulse over 1200 ms: 0 at multiples of 1200, 1 at +600 (Java `treasurePulse`).
+    public static func treasurePulse(_ nowMs: Int64) -> Float {
+        1.0 - Float(abs(nowMs % 1200 - 600)) / 600.0
+    }
+
+    private func drawTreasureHints(_ engine: GameEngine, _ map: Fm2Map, _ camX: Int, _ camY: Int, _ nowMs: Int64) {
+        for case let item? in engine.units {
+            guard engine.isHiddenTreasure(item), map.inBounds(item.mapX, item.mapY) else { continue }
+            let p = map.tileToMapPixel(item.mapX, item.mapY)
+            let x = p.x - camX, y = p.y - camY
+            if x < -24 || x > 640 + 24 || y < -20 || y > 480 + 20 { continue }
+            let pulse = SoftwareRenderer.treasurePulse(nowMs + Int64(item.mapX * 97 + item.mapY * 53))
+            let radius = 4 + Int(JavaMath.round(5 * pulse))
+            // Four-point glint on the cell, with a dark rim on snow or light floors.
+            for dy in -radius...radius {
+                let edge = abs(dy)
+                let half = edge == 0 ? radius : max(0, radius / (edge + 1) - 1)
+                drawAlphaRect(x - half - 1, y + dy, half * 2 + 3, 1, 0xFF64_370C, 180)
+                drawAlphaRect(x - half, y + dy, half * 2 + 1, 1, 0xFFFF_CA28, 245)
+            }
+            drawAlphaRect(x - 1, y - 2, 3, 5, 0xFFFF_FFFF, 255)
+            drawAlphaRect(x - 2, y - 1, 5, 3, 0xFFFF_FFFF, 255)
+        }
     }
 
     // MARK: - battle effects, arrows, numbers, facing arrows

@@ -24,6 +24,11 @@ public final class SoftwareRenderer {
     var depthNowMs: Int64 = 0
     /// Per-tile highlight bits for the current frame: 1 move, 2 action, 4 AoE preview, 8 cursor (Java `highlightMask`).
     var highlightMask = [UInt8]()
+    /// Android v1.0.43 FT1 obstacle transparency: silhouette of the ally/enemy sprites painted so far
+    /// this frame (Java reuses its zoom scratch frame; iOS keeps a dedicated buffer). Active only
+    /// during the FT1 battlefield diagonal sweep, cleared before the treasure hints / FT2 ghosts.
+    var behindTerrain = [UInt32](repeating: 0, count: 640 * 480)
+    var behindTerrainActive = false
     public var worldLeft: Float = 0
     public var worldTop: Float = 0
     public var worldScaleX: Float = 1
@@ -138,23 +143,24 @@ public final class SoftwareRenderer {
     /// Background + all tiles of `map` with the camera at (camX, camY). Returns nothing; draws into fb.
     /// Mirrors renderBattlefield: back layer, tile pass 1 (parts with offY >= -32), tile pass 2 (tall parts).
     /// Step 4 inserts highlights and units between the two tile passes.
-    public func renderMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int = 0) {
-        beginMap(map, camX: camX, camY: camY, ft1Step: ft1Step)
+    public func renderMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int = 0, isFt2: Bool = false) {
+        beginMap(map, camX: camX, camY: camY, ft1Step: ft1Step, isFt2: isFt2)
         drawMapTiles(map, camX: camX, camY: camY, tallParts: false)
         drawMapTiles(map, camX: camX, camY: camY, tallParts: true)
     }
 
-    public func beginMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int) {
+    public func beginMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int, isFt2: Bool = false) {
         ft1PaletteStep = ft1Step
+        behindTerrainActive = false
         clear(argb(-16117990))
         worldScaleX = 1; worldScaleY = 1
         worldLeft = Float(camX); worldTop = Float(camY)
-        drawMapBackground(map, camX: camX, camY: camY)
+        drawMapBackground(map, camX: camX, camY: camY, isFt2: isFt2)
     }
 
     @inline(__always) private func floorMod(_ a: Int, _ b: Int) -> Int { ((a % b) + b) % b }
 
-    private func drawMapBackground(_ map: Fm2Map, camX i: Int, camY i2: Int) {
+    private func drawMapBackground(_ map: Fm2Map, camX i: Int, camY i2: Int, isFt2: Bool) {
         guard let bg = map.bgBmp else { return }
         let w = bg.width, h = bg.height
         let rx = i - map.camMinX
@@ -179,13 +185,28 @@ public final class SoftwareRenderer {
         } else {
             let px = map.bgScrollX > 0 ? rx / map.bgScrollX : 0
             let py = map.bgScrollY > 0 ? ry / map.bgScrollY : 0
-            if w >= 640 && h >= 480 {
+            if isFt2 && map.mapId == 69 && h < 480 && w >= 640 && h > 0 {
+                // Android v1.0.44: St69A is the entire final arena, shorter than the battle window.
+                // Preserve its aspect ratio while covering the full window (no black band below),
+                // keeping the original horizontal parallax at the centre.
+                let span = max(1, 640 * h / 480)
+                let left = max(0, min(w - span, px + (640 - span) / 2))
+                for y in 0..<480 {
+                    let src = (y * h / 480) * w + left
+                    let dst = y * 640
+                    for x in 0..<640 { fb[dst + x] = bg.argb[src + x * span / 640] }
+                }
+            } else if w >= 640 && h >= 480 {
                 bg.blit(&fb, dstW: 640, dstH: 480, dx: 0, dy: 0,
                         sx: max(0, min(w - 640, px)), sy: max(0, min(h - 480, py)), w: 640, h: 480,
                         keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255, eventStep: step)
             } else {
                 let dx = w < 640 ? (640 - w) / 2 : -max(0, min(w - 640, px))
-                let dy = h < 480 ? 0 : -max(0, min(h - 480, py))
+                var dy = h < 480 ? 0 : -max(0, min(h - 480, py))
+                // FT2.EXE 0x42c64f (map 26): St26B is pinned to the BOTTOM of the view; the lake cut
+                // out of St26E shows it. Drawing it at the top left the lake black. (Android had this
+                // before v1.0.42; iOS was missing it — found while porting the v1.0.44 map-26 overview.)
+                if isFt2 && map.mapId == 26 && h < 480 { dy = 480 - h }
                 bg.blit(&fb, dstW: 640, dstH: 480, dx: dx, dy: dy, sx: 0, sy: 0, w: w, h: h,
                         keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255, eventStep: step)
             }
@@ -239,7 +260,8 @@ public final class SoftwareRenderer {
                 img.blit(&fb, dstW: 640, dstH: 480, dx: x + p.offX, dy: y + p.offY, sx: p.srcLeft, sy: p.srcTop,
                          w: p.srcRight - p.srcLeft, h: p.srcBottom - p.srcTop, keyIndex: -1, flipH: false,
                          useTopLeft: true, alpha: alpha, eventStep: ft1PaletteStep,
-                         waterMode: mapWaterMode, waterMs: mapWaterMs)
+                         waterMode: mapWaterMode, waterMs: mapWaterMs,
+                         behindTerrain: behindTerrainActive ? behindTerrain : nil)
             }
         }
     }

@@ -394,6 +394,19 @@ extension GameEngine {
             || (isFt2() && (o.raceId == 8 || o.raceId == 9))
     }
 
+    /// Android v1.0.43: loot still carried by a map object (item, gold, or a weapon in the equip slot).
+    func hasTreasure(_ o: Unit) -> Bool {
+        o.bag[0] > 0 || o.bag[1] > 0 || o.equipWeapon > 0
+    }
+
+    /// Android v1.0.43: a hint only — the battlefield sparkle and the pulsing overview diamond.
+    /// Discovery, inventory and collision still use the original object state (`checkTreasureAt`).
+    public func isHiddenTreasure(_ o: Unit?) -> Bool {
+        guard let o = o else { return false }
+        return o.isActive() && o.hiddenUntilFound && !o.visible
+            && o.team == Unit.TEAM_OBJECT && o.status != Unit.STATUS_DEAD && hasTreasure(o)
+    }
+
     /// A treasure still on the map that the player can see (hidden finds stay hidden until discovered).
     public func isVisibleTreasure(_ o: Unit?) -> Bool {
         guard let o = o else { return false }

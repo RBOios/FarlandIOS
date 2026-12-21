@@ -36,11 +36,40 @@ extension SoftwareRenderer {
             }
         }
         if minX == Int.max { return nil }
-        let cropX = max(0, minX), cropY = max(0, minY)
-        let fullW = Float(max(1, maxX - cropX)), fullH = Float(max(1, maxY - cropY))
-        let scale = min(1.0, min(Float(maxW) / fullW, Float(maxH) / fullH))
-        let outW = max(1, Int((fullW * scale).rounded(.up)))
-        let outH = max(1, Int((fullH * scale).rounded(.up)))
+        minX = max(0, minX); minY = max(0, minY)
+        // Android v1.0.43/44: a parallax backdrop shorter than a battle window still fills the overview.
+        // St26B is the reflection below the shore (bottom-aligned), St52E is sky above the terrain
+        // (top-aligned), St69A fills the entire arena (centred); a full-size backdrop (FT1 stage 02's
+        // sky) projects the same way. Map 54's composed mine backdrop is cropped to the camera bounds.
+        let bg = map.bgBmp
+        let lake = map.mapId == 26 && map.bgBmpName.lowercased() == "st26b.bmp"
+        let sky = map.mapId == 52 && map.bgBmpName.lowercased() == "st52e.bmp"
+        let finale = map.mapId == 69 && map.bgBmpName.lowercased() == "st69a.bmp"
+        let project = bg != nil && bg!.width >= 640 && (bg!.height >= 480 || lake || sky || finale)
+            && (map.bgScrollX != 1 || map.bgScrollY != 1)
+        if map.mapId == 54 && bg != nil && map.bgBmpName.isEmpty && map.hasExplicitCamBounds {
+            minX = map.camMinX; minY = map.camMinY
+            maxX = map.camMaxX; maxY = map.camMaxY
+        }
+        if lake && map.hasExplicitCamBounds {
+            minX = max(minX, map.camMinX)
+            maxX = min(maxX, map.camMaxX)
+        }
+        let cropX = minX, cropY = minY
+        let srcW = max(1, maxX - minX), srcH = max(1, maxY - minY)
+        // A single projection spans all chunks, with the lake bottom-aligned and the sky top-aligned.
+        var ratio: Float = project ? Float(bg!.width) / Float(srcW) : 0
+        if project && !lake && !sky { ratio = min(ratio, Float(bg!.height) / Float(srcH)) }
+        let projLeft: Float = project ? (Float(bg!.width) - Float(srcW) * ratio) * 0.5 : 0
+        let projTop: Float = project
+            ? (Float(bg!.height) - Float(srcH) * ratio) * (lake ? 1.0 : sky ? 0.0 : 0.5) : 0
+        let scale = min(1.0, min(Float(maxW) / Float(srcW), Float(maxH) / Float(srcH)))
+        var outW = max(1, Int((Float(srcW) * scale).rounded(.up)))
+        var outH = max(1, Int((Float(srcH) * scale).rounded(.up)))
+        if project {
+            outW = max(1, min(maxW, Int((Float(srcW) * scale).rounded())))
+            outH = max(1, min(maxH, Int((Float(srcH) * scale).rounded())))
+        }
         let n = outW * outH
         var sum = [Int64](repeating: 0, count: n * 3)
         var cnt = [Int](repeating: 0, count: n)
@@ -50,6 +79,17 @@ extension SoftwareRenderer {
             var cx = cropX
             while cx < maxX {
                 for i in 0..<chunk.count { chunk[i] = 0 }
+                if project, let bg = bg {
+                    for y in 0..<512 where cy + y < maxY {
+                        let sy = projTop + Float(cy + y - cropY) * ratio
+                        if sy < 0 || sy >= Float(bg.height) { continue }
+                        let row = Int(sy) * bg.width
+                        for x in 0..<512 where cx + x < maxX {
+                            let sx = min(bg.width - 1, Int(projLeft + Float(cx + x - cropX) * ratio))
+                            chunk[y * 512 + x] = bg.argb[row + sx]
+                        }
+                    }
+                }
                 drawMapChunk(map, &chunk, 512, cx, cy)
                 let cw = min(512, maxX - cx), ch = min(512, maxY - cy)
                 for yy in 0..<ch {
@@ -73,7 +113,9 @@ extension SoftwareRenderer {
         let fullCover = 1.0 / max(1.0e-6, scale * scale)      // source pixels that fall in one output pixel
         for i in 0..<n where cnt[i] != 0 {
             let a = min(255, Int((Float(cnt[i]) * 255.0 / fullCover).rounded()))
-            if a >= 96 {
+            // Android v1.0.44: on a projected (textured) background even a single sample is opaque;
+            // discarding it created regularly spaced holes at non-integer zoom factors.
+            if project || a >= 96 {
                 let c = Int64(cnt[i])
                 let r = UInt32(sum[i * 3] / c), gg = UInt32(sum[i * 3 + 1] / c), b = UInt32(sum[i * 3 + 2] / c)
                 out[i] = 0xFF000000 | (r << 16) | (gg << 8) | b
@@ -112,7 +154,7 @@ extension SoftwareRenderer {
                     if let tile = map.getTile(x, y) {
                         let sx = (((x - y) * 32) + map.originX) - ox
                         let sy = ((((y + x) * 16) + map.originY) - (tile.height * 8)) - oy
-                        if sx >= -200 && sx <= size + 200 && sy >= -400 && sy <= size + 260 {
+                        if !tile.offScreen(sx, sy, size, size) {
                             for p in tile.parts where p.layerPass == pass && p.bmpIndex >= 0 {
                                 if p.bmpIndex < map.layerBmps.count, let img = map.layerBmps[p.bmpIndex] {
                                     img.blit(&buf, dstW: size, dstH: size, dx: p.offX + sx, dy: p.offY + sy,

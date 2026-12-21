@@ -269,6 +269,37 @@ std::vector<uint8_t> GameVfs::decompress_szdd(const std::vector<uint8_t>& src) {
     return out;
 }
 
+// Remaster town saves store the current set of accessible locations in
+// the checkpoint trailer. FT2.EXE reads 15 DWORDs from its extra block
+// (0x449bc8 - 0x449b70). Restore them in memory only, without touching
+// the event variables controlling the shop inventory or the file on disk.
+static void restore_ft2_town_access(std::vector<uint8_t>& data) {
+    constexpr size_t extra = 0x1d4 + 50 * 124;
+    constexpr size_t cp = extra + 180;
+    constexpr size_t count = cp + 13 + 26 * 4;
+    if (data.size() < count + 2 + 12 || data[4] < 1 || data[4] > 17 || data[5] ||
+        std::memcmp(data.data(), "\xd4\x01\0\0", 4) ||
+        data[0x26] != 0xff || data[0x27] != 0xff ||
+        std::memcmp(data.data()+extra, "\xb4\0\0\0", 4) ||
+        std::memcmp(data.data()+cp, "FTC1\1", 5)) return;
+    const size_t tail = data.size() - 12;
+    if (std::memcmp(data.data()+tail+4, "FTM2\xff\xff\xff\xff", 8)) return;
+    // DataOutputStream writes the event count, UTF lengths and mask big endian.
+    auto word = [&](size_t i) { return (unsigned(data[i]) << 8) | data[i+1]; };
+    size_t pos = count + 2;
+    for (unsigned n = word(count); n; --n) {
+        if (pos + 2 > tail) return;
+        pos += 2 + word(pos);
+    }
+    if (pos != tail || word(tail) || word(tail+2) > 0x7fff) return;
+    unsigned mask = word(tail+2);
+    for (unsigned i = 0; i < 15; ++i) {
+        size_t field = extra + 88 + 4 * i;
+        data[field] = (mask >> i) & 1;
+        data[field+1] = data[field+2] = data[field+3] = 0;
+    }
+}
+
 bool GameVfs::read_file(const std::string& win_path, std::vector<uint8_t>& out, bool auto_szdd) const {
     std::string p = resolve_read_path(win_path);
     if (p.empty()) return false;
@@ -282,6 +313,9 @@ bool GameVfs::read_file(const std::string& win_path, std::vector<uint8_t>& out, 
     if (auto_szdd) {
         out = decompress_szdd(out);
     }
+    if (out.size() >= 6848 && out[0] == 0xd4 &&
+        to_lower_ascii(normalize_rel(win_path)).rfind("save/save", 0) == 0)
+        restore_ft2_town_access(out);
     // Older remaster saves carried EVENT26 variable a only in the FTC1 trailer.
     // Repair the read buffer only for a confirmed chapter 26 battle checkpoint.
     constexpr size_t checkpoint = 0x194 + 50 * 124;

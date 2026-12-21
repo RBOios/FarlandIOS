@@ -139,6 +139,27 @@ public final class BmpImage {
         return BmpImage(width: width, height: newH, bpp: bpp, indices: nil, palette: palette, argb: out, topLeftIndex: topLeftIndex)
     }
 
+    /// Android v1.0.44: FT2 map 54's mine-cart backdrop — the St54D canyon sheet cropped to the fixed
+    /// 640x480 camera (the cart's wheels sit near (300, 280)) with the St54C trestle sheet tiled over it
+    /// along the bridge slope (each 192px repeat steps 96px up), keyed on its top-left index.
+    static func mineBackdrop(_ valley: BmpImage?, _ trestle: BmpImage?) -> BmpImage? {
+        guard let valley = valley, let trestle = trestle,
+              valley.width == 1024, valley.height == 1408,
+              trestle.width == 192, trestle.height == 480 else { return nil }
+        var pixels = [UInt32](repeating: 0, count: 640 * 480)
+        valley.blit(&pixels, dstW: 640, dstH: 480, dx: 0, dy: 0, sx: 160, sy: 440, w: 640, h: 480,
+                    keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255)
+        var x = 0
+        while x < 640 {
+            trestle.blit(&pixels, dstW: 640, dstH: 480, dx: x, dy: 284 - x / 2, sx: 0, sy: 0,
+                         w: trestle.width, h: trestle.height,
+                         keyIndex: -1, flipH: false, useTopLeft: true, alpha: 255)
+            x += trestle.width
+        }
+        return BmpImage(width: 640, height: 480, bpp: 32, indices: nil, palette: valley.palette,
+                        argb: pixels, topLeftIndex: -1)
+    }
+
     // MARK: - decode
 
     public static func decode(_ b: [UInt8]?) -> BmpImage? {
@@ -280,10 +301,14 @@ public final class BmpImage {
     /// dst: destination ARGB buffer (dstW x dstH). Source rect (sx, sy, w, h) is drawn at (dx, dy).
     /// keyIndex: palette index treated as transparent (-1 = none). useTopLeft: use topLeftIndex as key.
     /// alpha 1...255. eventStep: FT1 event palette dimming step (0 = off).
+    /// `behindTerrain` (Android v1.0.43, FT1 obstacle transparency): a same-size silhouette buffer of the
+    /// units painted so far in painter order. Where it is non-zero, an opaque terrain texel is blended
+    /// 3/8 silhouette + 5/8 terrain instead of covering the unit, so only map pixels actually in front
+    /// of a unit reveal it. Transparent texels are skipped before the blend, as in Java.
     public func blit(_ dst: inout [UInt32], dstW: Int, dstH: Int,
                      dx: Int, dy: Int, sx: Int, sy: Int, w: Int, h: Int,
                      keyIndex: Int, flipH: Bool, useTopLeft: Bool, alpha: Int, eventStep: Int = 0,
-                     waterMode: Int = 0, waterMs: Int = 0) {
+                     waterMode: Int = 0, waterMs: Int = 0, behindTerrain: [UInt32]? = nil) {
         if w <= 0 || h <= 0 || alpha <= 0 { return }
         let key = useTopLeft ? topLeftIndex : keyIndex
         let keyColor: UInt32 = (key < 0 || key >= 256) ? 0xFFFF_FFFF : palette[key]  // -1 sentinel, as in Java
@@ -294,7 +319,7 @@ public final class BmpImage {
         if x0 >= x1 || y0 >= y1 { return }
         let ev = resolveAnimColors(eventStep, waterMode, waterMs)
 
-        if ev == nil && key < 0 && !flipH && alpha >= 255 {
+        if behindTerrain == nil && ev == nil && key < 0 && !flipH && alpha >= 255 {
             let cx0 = max(x0, dx - sx)
             let cx1 = min(x1, width + dx - sx)
             let cy1 = min(y1, height + dy - sy)
@@ -323,9 +348,15 @@ public final class BmpImage {
                     if srcX >= 0 && srcX < width {
                         let p = srcX + rowBase
                         if indices == nil || key < 0 || Int(indices![p]) != key {
-                            let c: UInt32 = ev == nil ? argb[p] : ev![Int(indices![p])]
+                            var c: UInt32 = ev == nil ? argb[p] : ev![Int(indices![p])]
                             if indices != nil || keyColor == 0xFFFF_FFFF || c != keyColor {
                                 if alpha >= 255 {
+                                    if let behind = behindTerrain, behind[dstBase + x] != 0 {
+                                        let actor = behind[dstBase + x]
+                                        let rb = ((actor & 0xFF00FF) * 3 + (c & 0xFF00FF) * 5) >> 3
+                                        let g = ((actor & 0x00FF00) * 3 + (c & 0x00FF00) * 5) >> 3
+                                        c = 0xFF00_0000 | (rb & 0xFF00FF) | (g & 0x00FF00)
+                                    }
                                     dst[dstBase + x] = c
                                 } else {
                                     let d = dst[dstBase + x]

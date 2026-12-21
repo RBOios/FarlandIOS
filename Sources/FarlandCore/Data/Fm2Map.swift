@@ -21,11 +21,29 @@ public final class Fm2Map {
         public let blockB: Int
         public let terrain: Int
         public let parts: [TilePart]
+        /// Pixel bounds of every part relative to the tile anchor (Java `Tile.minDx` etc.), seeded with
+        /// the 64x32 ground diamond so a part-less tile still has its diamond.
+        public let minDx: Int, minDy: Int, maxDx: Int, maxDy: Int
         init(height: Int, blockA: Int, blockB: Int, terrain: Int, parts: [TilePart]) {
             self.height = height; self.blockA = blockA; self.blockB = blockB
             self.terrain = terrain; self.parts = parts
+            var x0 = 0, y0 = 0, x1 = 64, y1 = 32
+            for p in parts {
+                x0 = min(x0, p.offX)
+                y0 = min(y0, p.offY)
+                x1 = max(x1, p.offX + p.srcRight - p.srcLeft)
+                y1 = max(y1, p.offY + p.srcBottom - p.srcTop)
+            }
+            minDx = x0; minDy = y0; maxDx = x1; maxDy = y1
         }
         public func isWalkableBase() -> Bool { blockA == 0 && blockB == 0 && terrain > 0 }
+
+        /// True when no part of this tile can reach the frame (Java `Tile.offScreen`). FT2 STAGE26 hangs
+        /// its four 480x368 ground sheets on single anchor tiles, so fixed culling margins dropped whole
+        /// quarters of the field; the overview chunk sweep uses this since Android v1.0.44.
+        public func offScreen(_ tx: Int, _ ty: Int, _ fbW: Int, _ fbH: Int) -> Bool {
+            tx + maxDx < 0 || tx + minDx > fbW || ty + maxDy < 0 || ty + minDy > fbH
+        }
     }
 
     public let mapId: Int
@@ -184,7 +202,17 @@ public final class Fm2Map {
             }
         }
 
-        let bg: BmpImage? = bgName.isEmpty ? nil : loadMapBmp(vfs, bgName)
+        var bg: BmpImage? = bgName.isEmpty ? nil : loadMapBmp(vfs, bgName)
+        // Android v1.0.44: STAGE54 defines the cart only. Its separate canyon (St54D) and bridge (St54C)
+        // sheets have no FM2 layers, so compose them into the background and pin it to the camera origin.
+        if mapId == 54 && bg == nil && vfs.version == .ft2
+            && layerNames.count == 1 && layerNames[0].lowercased() == "st54a.bmp" {
+            bg = BmpImage.mineBackdrop(loadMapBmp(vfs, "St54D.bmp"), loadMapBmp(vfs, "St54C.bmp"))
+            if bg != nil {
+                hdr[2] = 0
+                hdr[3] = 0
+            }
+        }
         var layerBmps = [BmpImage?](repeating: nil, count: nLayers)
         for k in 0..<nLayers { layerBmps[k] = loadMapBmp(vfs, layerNames[k]) }
 
@@ -274,7 +302,11 @@ public final class Fm2Map {
     }
 
     /// Test seam (not used by the game): a synthetic `grid` x `grid` map. `tile(x, y)` returns nil for holes.
-    static func synthetic(grid g: Int, layerBmps: [BmpImage?] = [], _ tile: (Int, Int) -> Tile?) -> Fm2Map {
+    /// `mapId` / `bgBmpName` / `bgBmp` / `hdr` default to the old empty-background map; the v1.0.43/44
+    /// overview tests pass a backdrop and header to reach the projection paths.
+    static func synthetic(grid g: Int, layerBmps: [BmpImage?] = [], mapId: Int = 0, bgBmpName: String = "",
+                          bgBmp: BmpImage? = nil, hdr: [Int] = [Int](repeating: 0, count: 8),
+                          _ tile: (Int, Int) -> Tile?) -> Fm2Map {
         var tiles: [Tile?] = []
         var index = [Int](repeating: -1, count: g * g)
         for y in 0..<g {
@@ -285,7 +317,7 @@ public final class Fm2Map {
                 }
             }
         }
-        return Fm2Map(mapId: 0, w: g, h: 1, bgBmpName: "", layerBmpNames: [], bgBmp: nil, layerBmps: layerBmps,
-                      tiles: tiles, gridToTile: index, hdr: [Int](repeating: 0, count: 8))
+        return Fm2Map(mapId: mapId, w: g, h: 1, bgBmpName: bgBmpName, layerBmpNames: [], bgBmp: bgBmp,
+                      layerBmps: layerBmps, tiles: tiles, gridToTile: index, hdr: hdr)
     }
 }

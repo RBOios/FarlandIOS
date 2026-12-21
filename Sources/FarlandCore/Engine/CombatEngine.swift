@@ -805,6 +805,14 @@ public final class CombatEngine {
             target.animLoop = true
             target.curHp = min(target.maxHp, max(20, item.hpBonus))
             r.damage = -target.curHp
+            target.dyingUntilMs = 0
+            // Android v1.0.43: a KO can retain either or both spent flags, including after a save/load;
+            // a revived ally gets its move and action back this turn.
+            if target.isPlayerControlled() {
+                target.canMove = true
+                target.canAct = true
+                target.turnHeldByStatus = false
+            }
             r.note = "부활!"
             return r
         }

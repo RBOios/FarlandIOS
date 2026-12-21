@@ -3,6 +3,10 @@
 //
 // Threads
 //   * main        : UI, input forwarding (the native input functions only touch queues)
+//   * engine queue: Android v1.0.46 ENGINE_IO parity — one serial queue owns data prep, callback install,
+//                   ft_orig_load_game, the voice-pack check, ft_orig_close_game and callback clearing, so a
+//                   replaced session's close always runs before the next session's load and the main thread
+//                   never blocks reading the game data directory.
 //   * emu thread  : loops ft_orig_step_frame(); native modal callbacks (message box / popup / dialog) are called ON this thread and
 //                   block here until the SwiftUI layer answered (DispatchSemaphore). Shutdown answers them with the cancel default.
 
@@ -130,9 +134,22 @@ final class OrigRunner: ObservableObject {
     let audio = OrigAudio()
     private let rasterizer = OrigTextRasterizer()
 
+    /// Android v1.0.46: dedicated single-thread executor for load / voice check / close.
+    private static let engineQueue = DispatchQueue(label: "ft.orig.load", qos: .userInitiated)
+    /// Android sEngineOwner: only the owning session may close the shared native engine;
+    /// a newer session retires the older one first (its close queues ahead of the new load).
+    private static weak var engineOwner: OrigRunner?
+    private static let ownerLock = NSLock()
+
     private var gameRoot: URL?
     private var emuThread: Thread?
     private let threadDone = DispatchSemaphore(value: 0)
+    /// Guards startClaimed / shutdownClaimed / emuThread and makes the final
+    /// "start the emu thread" decision atomic against shutdown (Android cleanedUp).
+    private let stateLock = NSLock()
+    private var startClaimed = false
+    private var shutdownClaimed = false
+    private let cancelled = AtomicFlag()
     private let running = AtomicFlag()
     private let paused = AtomicFlag()
     private let stepLock = NSLock()
@@ -159,27 +176,51 @@ final class OrigRunner: ObservableObject {
 
     // MARK: start / stop
 
+    /// Android v1.0.46 loading label, shown until the native load finishes.
+    private var loadingText: String {
+        "파랜드 택틱스 \(version == .ft2 ? "2" : "1")\n원본 데이터를 불러오는 중입니다…"
+    }
+
     func start() {
+        // SwiftUI onAppear may fire again (sheet / re-appear): one session loads once.
+        stateLock.lock()
+        if startClaimed { stateLock.unlock(); return }
+        startClaimed = true
+        stateLock.unlock()
+        // Retire the previous owner first so its close is queued before this load.
+        Self.ownerLock.lock()
+        let previous = Self.engineOwner
+        Self.engineOwner = self
+        Self.ownerLock.unlock()
+        if let previous = previous, previous !== self { previous.shutdown() }
         FtLog.shared.i("orig", "원본 실행 준비 시작: \(version.rawValue) 원본경로=\(sourcePath)")
+        phase = .preparing(0, loadingText)
         let version = self.version, path = self.sourcePath
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        Self.engineQueue.async { [weak self] in
+            guard let self = self, !self.cancelled.get() else { return }
+            var prepareFraction = 0.0
             do {
                 let root = try OrigDataPrep.prepare(version: version, sourcePath: path) { f, text in
-                    DispatchQueue.main.async { self?.phase = .preparing(f, text) }
+                    prepareFraction = f
+                    DispatchQueue.main.async { if !self.cancelled.get() { self.phase = .preparing(f, text) } }
                 }
-                guard let self = self else { return }
+                if self.cancelled.get() { return }
+                let fraction = prepareFraction, text = self.loadingText
+                DispatchQueue.main.async { if !self.cancelled.get() { self.phase = .preparing(fraction, text) } }
                 self.launchNative(root)
             } catch let f as OrigDataPrep.Failure {
                 FtLog.shared.e("orig", "데이터 준비 실패: \(f.message)")
-                DispatchQueue.main.async { self?.phase = .failed(f.message) }
+                DispatchQueue.main.async { if !self.cancelled.get() { self.phase = .failed(f.message) } }
             } catch {
                 FtLog.shared.e("orig", "데이터 준비 중 오류: \(error)")
-                DispatchQueue.main.async { self?.phase = .failed("\(error)") }
+                DispatchQueue.main.async { if !self.cancelled.get() { self.phase = .failed("\(error)") } }
             }
         }
     }
 
+    /// Runs on engineQueue only (callback install + native load + voice check stay serialized with close).
     private func launchNative(_ root: URL) {
+        if cancelled.get() { return }
         gameRoot = root
         FtLog.shared.i("orig", "데이터 준비 완료: 게임 루트=\(root.path)")
         let fm = IosPlatform.documentsDir.appendingPathComponent("saves_orig", isDirectory: true)
@@ -198,25 +239,37 @@ final class OrigRunner: ObservableObject {
         let ok = ft_orig_load_game(root.path, fm.path, ft2, settings.voiceMode ? 1 : 0, hardOrNew,
                                    settings.debugMode ? 1 : 0, &err, Int32(err.count))
         if ok == 0 {
+            // Android finishLoading: a session closed/replaced during load never surfaces its result.
+            if cancelled.get() { return }
             let msg = String(cString: err)
-            DispatchQueue.main.async { self.phase = .failed(msg.isEmpty ? "원본 게임을 불러오지 못했어요." : msg) }
+            DispatchQueue.main.async { if !self.cancelled.get() { self.phase = .failed(msg.isEmpty ? "원본 게임을 불러오지 못했어요." : msg) } }
             return
         }
-        running.set(true)
+        if cancelled.get() { return }   // shutdown queued the close behind this load on engineQueue
+        // Android v1.0.46: voice-pack check also runs on the load thread, before the UI starts the game.
+        let missingVoice = settings.voiceMode && !Self.hasVoiceData(root)
         let thread = Thread { [weak self] in self?.emuLoop() }
         thread.name = "ft.orig.emu"
         thread.stackSize = 8 << 20
         thread.qualityOfService = .userInteractive
+        // Atomic against shutdown: either shutdown already claimed (never start), or it
+        // will see emuThread and wait for this thread to observe running == false.
+        stateLock.lock()
+        if cancelled.get() { stateLock.unlock(); return }
+        running.set(true)
         emuThread = thread
-        DispatchQueue.main.async { self.phase = .running }
+        stateLock.unlock()
+        DispatchQueue.main.async { if !self.cancelled.get() { self.phase = .running } }
         thread.start()
-        if settings.voiceMode && !Self.hasVoiceData(root) {
+        if missingVoice {
             // Android v1.0.15: without the voice pack the dialogue voice is silent — tell the user instead of failing silently.
             let name = version == .ft2 ? "2" : "1"
             FtLog.shared.w("orig", "음성팩 없음 (DATA/VOICE01.DAT · WAVE/stage01)")
+            let msg = "파랜드 택틱스 \(name): 음성팩이 없어 대사 음성이 나오지 않습니다 (DATA/VOICE01.DAT · WAVE/stage01 필요)"
             DispatchQueue.main.async {
-                self.statusLine = "파랜드 택틱스 \(name): 음성팩이 없어 대사 음성이 나오지 않습니다 (DATA/VOICE01.DAT · WAVE/stage01 필요)"
-                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.statusLine = nil }
+                if self.cancelled.get() { return }
+                self.statusLine = msg
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) { if self.statusLine == msg { self.statusLine = nil } }
             }
         }
     }
@@ -237,8 +290,16 @@ final class OrigRunner: ObservableObject {
     }
 
     /// Stops everything. Safe to call more than once; blocks until the emulation thread has ended.
+    /// Android v1.0.46: the native close + callback clearing are queued on engineQueue (behind any
+    /// in-flight load, ahead of the next session's load) instead of running on the caller's thread,
+    /// and happen even when shutdown arrives before the emu thread ever started.
     func shutdown() {
+        stateLock.lock()
+        if shutdownClaimed { stateLock.unlock(); return }
+        shutdownClaimed = true
+        cancelled.set(true)
         let hadThread = emuThread != nil
+        stateLock.unlock()
         running.set(false)
         modalLock.lock()
         closing = true
@@ -249,9 +310,19 @@ final class OrigRunner: ObservableObject {
         sem?.signal()
         if hadThread {
             threadDone.wait()
-            emuThread = nil
-            ft_orig_close_game()
-            ft_orig_log_set_path("")
+            stateLock.lock(); emuThread = nil; stateLock.unlock()
+        }
+        Self.ownerLock.lock()
+        let isOwner = Self.engineOwner === self
+        if isOwner { Self.engineOwner = nil }
+        Self.ownerLock.unlock()
+        if isOwner {
+            // Strong capture keeps the callback `user` pointer valid until callbacks are cleared.
+            Self.engineQueue.async { [self] in
+                ft_orig_close_game()
+                ft_orig_set_callbacks(nil)
+                ft_orig_log_set_path("")
+            }
         }
         audio.shutdown()
     }

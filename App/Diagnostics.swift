@@ -184,7 +184,7 @@ final class Diagnostics: ObservableObject {
                 guard let map = Fm2Map.load(vfs, id) else { missing.append(id); continue }
                 loaded += 1
                 step("map \(id) render")
-                renderer.renderMap(map, camX: max(map.camMinX, map.originX - 320), camY: max(map.camMinY, map.originY))
+                renderer.renderMap(map, camX: max(map.camMinX, map.originX - 320), camY: max(map.camMinY, map.originY), isFt2: vfs.version == .ft2)
                 if Set(renderer.fb).count <= 4 {
                     let parts = map.tiles.reduce(0) { $0 + ($1?.parts.count ?? 0) }
                     let walkable = map.tiles.reduce(0) { $0 + (($1?.isWalkableBase() ?? false) ? 1 : 0) }

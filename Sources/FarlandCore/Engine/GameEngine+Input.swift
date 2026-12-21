@@ -194,8 +194,10 @@ extension GameEngine {
 
     // MARK: - picking
 
-    /// Screen pixel -> tile. While choosing a move target a tile inside the highlighted range wins; otherwise real floor
-    /// (terrain != 0) is tried before any walkable tile.
+    /// Screen pixel -> tile. While choosing a move target a tile inside the highlighted range wins
+    /// (flight landings over sky included); otherwise only real floor (terrain != 0) is picked.
+    /// Android v1.0.43 dropped the any-tile fallback, so taps on empty sky or decoration select
+    /// nothing instead of landing on a sky tile (unit sprites are still picked by `unitTileAtScreen`).
     func pickGroundTile(_ sx: Int, _ sy: Int) -> (x: Int, y: Int)? {
         guard let map = currentMap else { return nil }
         let px = sx + Int(camX)
@@ -204,8 +206,7 @@ extension GameEngine {
            let t = map.mapPixelToTile(px, py, terrainOnly: false), Self.isTileInList(moveHighlightTiles, t.x, t.y) {
             return t
         }
-        if let t = map.mapPixelToTile(px, py, terrainOnly: true) { return t }
-        return map.mapPixelToTile(px, py, terrainOnly: false)
+        return map.mapPixelToTile(px, py, terrainOnly: true)
     }
 
     /// Units are picked by their sprite box (16 px either side, 52 px up / 10 px down from the tile centre);
