@@ -400,13 +400,36 @@ extension CustomUi {
         finishExpDistribution()
     }
 
+    /// Android v1.0.48: pay the guild EXP once, then show each levelled character's name and
+    /// before/after level in turn; EventVm stays held until the last acknowledgement.
+    /// No level-up means no fanfare and no window.
     func finishExpDistribution() {
+        var results: [String] = []
         for i in 0..<expParty.count where expAlloc[i] > 0 {
-            _ = eng.combat.awardExpAndLevelUp(eng.getData(), expParty[i], expAlloc[i])
+            let u = expParty[i]
+            let before = u.level
+            _ = eng.combat.awardExpAndLevelUp(eng.getData(), u, expAlloc[i])
+            if u.level > before {
+                results.append("\(u.getDisplayName(eng.getData()))\n레벨 \(before) → \(u.level)")
+            }
         }
+        nextLevelNotice(results)
+    }
+
+    private func nextLevelNotice(_ results: [String]) {
+        guard let first = results.first else {
+            closeAllOverlays()
+            yesAction = nil
+            choiceCancel = nil
+            eng.eventVm.onExpDistClosed()
+            return
+        }
+        let rest = Array(results.dropFirst())
+        openYesNo("레벨 업", first, { [unowned self] in self.nextLevelNotice(rest) }, nil)
+        overlay = .levelNotice
+        yesLabel = "확인"
+        noLabel = nil
         eng.playWav("levelup", false)
-        closeAllOverlays()
-        eng.eventVm.onExpDistClosed()
     }
 
     // MARK: - settings

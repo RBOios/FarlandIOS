@@ -279,7 +279,10 @@ extension GameEngine {
     func offerCompletedPlayerTurn() {
         restoreCuredAllies()
         if !cheats.infiniteActions && countUnactedAllies() == 0 && hasLivingAllies() && hasLivingEnemies() {
-            ui?.confirmCompletedPlayerTurn()
+            // Android v1.0.48: if the EXP window is still up, wait for its acknowledgement first,
+            // then re-check before opening the end-turn question (no overlapping windows).
+            if isExpWindowVisible(currentNowMs()) { ui?.openExpAck() }
+            else { ui?.confirmCompletedPlayerTurn() }
         }
     }
 

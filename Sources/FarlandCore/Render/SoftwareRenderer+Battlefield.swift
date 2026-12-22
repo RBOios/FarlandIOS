@@ -63,7 +63,7 @@ extension SoftwareRenderer {
             camY += amp / 2
         }
 
-        beginMap(map, camX: camX, camY: camY, ft1Step: step, isFt2: engine.isFt2())
+        beginMap(map, camX: camX, camY: camY, ft1Step: step, isFt2: engine.isFt2(), nowMs: nowMs)
 
         let grid = map.gridSize
         let lastDiag = grid * 2 - 2
@@ -191,6 +191,9 @@ extension SoftwareRenderer {
         } else {
             for i in 0..<n { highlightMask[i] = 0 }
         }
+        // Android v1.0.47: hovering an enemy during the ally wait paints its range first;
+        // ally move/action highlights still draw over it.
+        if let range = engine.hoveredEnemyRange() { range.copyTo(&highlightMask) }
         func mark(_ tiles: [[Int]]?, _ bit: UInt8) {
             guard let tiles = tiles else { return }
             for t in tiles where t[0] >= 0 && t[0] < grid && t[1] >= 0 && t[1] < grid {
@@ -218,6 +221,12 @@ extension SoftwareRenderer {
                 let p = map.tileToMapPixel(gx, gy)
                 let x = p.x - camX
                 let y = p.y - camY
+                if (m & Int(EnemyRange.move)) != 0 {
+                    drawIsoDiamond(x, y, 0xFF16_8CFF, 144,
+                                   (m & Int(EnemyRange.attack)) != 0 ? 0xFFFF_7661 : 0xFFAE_F2FF)
+                } else if (m & Int(EnemyRange.attack)) != 0 {
+                    drawIsoDiamond(x, y, 0xFFEB_3448, 144, 0xFFFF_B3A5)
+                }
                 if (m & 1) != 0 {
                     // Android v1.0.31: high-contrast vivid blue with a bright edge on every terrain,
                     // originalUi or not (the original faint tint was barely visible on phones).

@@ -201,6 +201,7 @@ public final class GameEngine {
     public var arrowFlight: ArrowFlight? = nil
     var data: GameData? = nil
     public let enemyAI = EnemyAI()
+    var enemyRange: EnemyRange? = nil
     var enemyQueue: [Unit] = []
     var enemyStepPhase = 0
     public var episodeTitle = ""

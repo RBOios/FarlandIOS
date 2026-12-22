@@ -11,10 +11,13 @@ public final class MapOverview {
     public let cropX: Int
     public let cropY: Int
     public let scale: Float
+    /// Android v1.0.47: false when no tile/background pixel was painted (e.g. STAGE90 has no artwork).
+    public let hasArtwork: Bool
 
     init(map: Fm2Map, width: Int, height: Int, argb: [UInt32], cropX: Int, cropY: Int, scale: Float) {
         self.map = map; self.width = width; self.height = height; self.argb = argb
         self.cropX = cropX; self.cropY = cropY; self.scale = scale
+        self.hasArtwork = argb.contains { ($0 >> 24) != 0 }
     }
 }
 
@@ -44,16 +47,14 @@ extension SoftwareRenderer {
         let bg = map.bgBmp
         let lake = map.mapId == 26 && map.bgBmpName.lowercased() == "st26b.bmp"
         let sky = map.mapId == 52 && map.bgBmpName.lowercased() == "st52e.bmp"
-        let finale = map.mapId == 69 && map.bgBmpName.lowercased() == "st69a.bmp"
-        let project = bg != nil && bg!.width >= 640 && (bg!.height >= 480 || lake || sky || finale)
-            && (map.bgScrollX != 1 || map.bgScrollY != 1)
-        if map.mapId == 54 && bg != nil && map.bgBmpName.isEmpty && map.hasExplicitCamBounds {
+        // Android v1.0.47: the storm sky projects too, and world-locked maps use the live
+        // camera rectangle (negative origins included) instead of the tile bounding box,
+        // which included off-camera filler tiles and scenery.
+        let project = bg != nil && bg!.width >= 640
+            && (map.stormSky || map.bgScrollX != 1 || map.bgScrollY != 1)
+        if map.hasExplicitCamBounds && (!project || map.stormSky || lake || sky) {
             minX = map.camMinX; minY = map.camMinY
             maxX = map.camMaxX; maxY = map.camMaxY
-        }
-        if lake && map.hasExplicitCamBounds {
-            minX = max(minX, map.camMinX)
-            maxX = min(maxX, map.camMaxX)
         }
         let cropX = minX, cropY = minY
         let srcW = max(1, maxX - minX), srcH = max(1, maxY - minY)
@@ -64,15 +65,15 @@ extension SoftwareRenderer {
         let projTop: Float = project
             ? (Float(bg!.height) - Float(srcH) * ratio) * (lake ? 1.0 : sky ? 0.0 : 0.5) : 0
         let scale = min(1.0, min(Float(maxW) / Float(srcW), Float(maxH) / Float(srcH)))
-        var outW = max(1, Int((Float(srcW) * scale).rounded(.up)))
-        var outH = max(1, Int((Float(srcH) * scale).rounded(.up)))
-        if project {
-            outW = max(1, min(maxW, Int((Float(srcW) * scale).rounded())))
-            outH = max(1, min(maxH, Int((Float(srcH) * scale).rounded())))
-        }
+        // Android v1.0.47: use the final rounded size for both axes; a single floating-point
+        // scale could leave the entire last row/column empty (e.g. FT1 map 06).
+        let outW = max(1, min(maxW, Int((Float(srcW) * scale).rounded())))
+        let outH = max(1, min(maxH, Int((Float(srcH) * scale).rounded())))
         let n = outW * outH
         var sum = [Int64](repeating: 0, count: n * 3)
         var cnt = [Int](repeating: 0, count: n)
+        var column = [Int](repeating: 0, count: srcW)
+        for x in 0..<srcW { column[x] = x * outW / srcW }
         var chunk = [UInt32](repeating: 0, count: 512 * 512)
         var cy = cropY
         while cy < maxY {
@@ -82,10 +83,9 @@ extension SoftwareRenderer {
                 if project, let bg = bg {
                     for y in 0..<512 where cy + y < maxY {
                         let sy = projTop + Float(cy + y - cropY) * ratio
-                        if sy < 0 || sy >= Float(bg.height) { continue }
-                        let row = Int(sy) * bg.width
+                        let row = min(bg.height - 1, max(0, Int(sy))) * bg.width
                         for x in 0..<512 where cx + x < maxX {
-                            let sx = min(bg.width - 1, Int(projLeft + Float(cx + x - cropX) * ratio))
+                            let sx = min(bg.width - 1, max(0, Int(projLeft + Float(cx + x - cropX) * ratio)))
                             chunk[y * 512 + x] = bg.argb[row + sx]
                         }
                     }
@@ -93,11 +93,11 @@ extension SoftwareRenderer {
                 drawMapChunk(map, &chunk, 512, cx, cy)
                 let cw = min(512, maxX - cx), ch = min(512, maxY - cy)
                 for yy in 0..<ch {
-                    let oy = min(outH - 1, Int(Float((cy - cropY) + yy) * scale))
+                    let oy = ((cy - cropY) + yy) * outH / srcH
                     for xx in 0..<cw {
                         let px = chunk[yy * 512 + xx]
                         if (px >> 24) != 0 {
-                            let o = oy * outW + min(outW - 1, Int(Float((cx - cropX) + xx) * scale))
+                            let o = oy * outW + column[(cx - cropX) + xx]
                             sum[o * 3] += Int64((px >> 16) & 255)
                             sum[o * 3 + 1] += Int64((px >> 8) & 255)
                             sum[o * 3 + 2] += Int64(px & 255)
@@ -110,15 +110,24 @@ extension SoftwareRenderer {
             cy += 512
         }
         var out = [UInt32](repeating: 0, count: n)
-        let fullCover = 1.0 / max(1.0e-6, scale * scale)      // source pixels that fall in one output pixel
+        // Android v1.0.47: non-integral scales mix one- and multi-pixel bins; a single painted
+        // sample is real terrain even on a map without sky, so every bin is opaque.
         for i in 0..<n where cnt[i] != 0 {
-            let a = min(255, Int((Float(cnt[i]) * 255.0 / fullCover).rounded()))
-            // Android v1.0.44: on a projected (textured) background even a single sample is opaque;
-            // discarding it created regularly spaced holes at non-integer zoom factors.
-            if project || a >= 96 {
-                let c = Int64(cnt[i])
-                let r = UInt32(sum[i * 3] / c), gg = UInt32(sum[i * 3 + 1] / c), b = UInt32(sum[i * 3 + 2] / c)
-                out[i] = 0xFF000000 | (r << 16) | (gg << 8) | b
+            let c = Int64(cnt[i])
+            let r = UInt32(sum[i * 3] / c), gg = UInt32(sum[i * 3 + 1] / c), b = UInt32(sum[i * 3 + 2] / c)
+            out[i] = 0xFF000000 | (r << 16) | (gg << 8) | b
+        }
+        // A few original keyed tile seams leave a single uncovered pixel. Repair only fully
+        // enclosed holes, never extend the contour of the playfield.
+        if outW > 2 && outH > 2 {
+            for y in 1..<(outH - 1) {
+                for x in 1..<(outW - 1) {
+                    let i = y * outW + x
+                    if cnt[i] == 0 && cnt[i - 1] != 0 && cnt[i + 1] != 0
+                        && cnt[i - outW] != 0 && cnt[i + outW] != 0 {
+                        out[i] = out[i - 1]
+                    }
+                }
             }
         }
         return MapOverview(map: map, width: outW, height: outH, argb: out, cropX: cropX, cropY: cropY, scale: scale)
@@ -126,8 +135,10 @@ extension SoftwareRenderer {
 
     /// Draws the map's tiles (background, then layer passes 0 and 1) into a square `size` x `size` buffer whose top-left is map pixel (ox, oy).
     private static func drawMapChunk(_ map: Fm2Map, _ buf: inout [UInt32], _ size: Int, _ ox: Int, _ oy: Int) {
-        if let bg = map.bgBmp, bg.width > 1, bg.height > 1 {
-            if bg.width <= 64 && bg.height <= 64 {
+        if let bg = map.bgBmp, !map.stormSky {
+            if bg.width == 1 && bg.height == 1 {
+                for i in 0..<buf.count { buf[i] = bg.argb[0] }
+            } else if map.seaFrames != nil || (bg.width <= 64 && bg.height <= 64) {
                 var y = -floorModInt(oy, bg.height)
                 while y < size {
                     var x = -floorModInt(ox, bg.width)
@@ -145,9 +156,11 @@ extension SoftwareRenderer {
             }
         }
         let g = map.gridSize
-        for pass in 0...1 {
-            var diag = 0
-            while diag <= (g * 2) - 2 {
+        // Android v1.0.47: diagonal-major order (both passes per diagonal) so tall parts
+        // overlap neighbouring ground the same way as the battlefield sweep.
+        var diag = 0
+        while diag <= (g * 2) - 2 {
+            for pass in 0...1 {
                 var x = max(0, (diag - g) + 1)
                 while x <= min(g - 1, diag) {
                     let y = diag - x

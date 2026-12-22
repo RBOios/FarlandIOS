@@ -52,6 +52,22 @@ extension GameEngine {
         }
         if isStageCardVisible(currentNowMs()) { stageCardUntilMs = 0 }
 
+        // Android v1.0.48: the EXP acknowledgement and the guild EXP flow own the input;
+        // global shortcuts (cheat/settings/quick load) must not interrupt them.
+        if ui?.isExpAckOpen ?? false {
+            if action == .confirm || action == .cancel {
+                ui?.closeAllOverlays()
+                dismissExpWindow()
+                playHaptic(.confirm)
+                if state == .battlePlayer { offerCompletedPlayerTurn() }
+            }
+            return
+        }
+        if ui?.isExpFlowOverlayOpen ?? false {
+            _ = ui?.onActionDown(action)
+            return
+        }
+
         if state != .launcher && state != .title {
             if (ui?.isShopOverlayOpen ?? false) && (action == .cheatMenu || action == .settings || action == .quickLoad) { return }
             if action == .cheatMenu {

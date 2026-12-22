@@ -24,7 +24,7 @@ public final class CustomUi: GameUi {
     static let virtualPadImplemented = true
 
     enum Overlay {
-        case none, systemMenu, unitSheet, minimap, saveLoad, shop, expDist, settings, cheatMenu, stageSelect, bgmPlayer, yesNo, townMenu, padCustomize
+        case none, systemMenu, unitSheet, minimap, saveLoad, shop, expDist, expAck, levelNotice, settings, cheatMenu, stageSelect, bgmPlayer, yesNo, townMenu, padCustomize
     }
 
     final class HitBox {
@@ -144,6 +144,12 @@ public final class CustomUi: GameUi {
 
     public var isShopOverlayOpen: Bool { overlay == .shop }
     public var isNoOverlay: Bool { overlay == .none }
+    public var isExpAckOpen: Bool { overlay == .expAck }
+    public var isExpFlowOverlayOpen: Bool {
+        overlay == .levelNotice || overlay == .expDist
+            || (overlay == .yesNo && eng.eventVm.isWaitingForExpDist())
+    }
+    public func openExpAck() { overlay = .expAck }
 
     public func hasOverlay() -> Bool {
         overlay != .none || eng.state == .launcher || eng.state == .title || eng.eventVm.isWaitingForYesNo()
@@ -492,7 +498,10 @@ public final class CustomUi: GameUi {
         switch overlay {
         case .stageSelect: renderStageSelect(canvas)
         case .bgmPlayer: renderBgmPlayer(canvas)
-        case .yesNo: renderYesNo(canvas)
+        case .expAck:
+            hitBoxes.append(HitBox(0, 0, Float(screenW), Float(screenH), "exp_ack",
+                                   { [unowned self] in self.eng.onActionDown(.confirm) }))
+        case .levelNotice, .yesNo: renderYesNo(canvas)
         case .townMenu: renderTownMenu(canvas)
         case .systemMenu: renderSystemMenu(canvas)
         case .unitSheet: renderUnitSheet(canvas)
@@ -702,7 +711,7 @@ public final class CustomUi: GameUi {
     }
 
     func isMenuConfirmation(_ a: InputAction) -> Bool {
-        if a == .cancel { return overlay == .expDist || overlay == .yesNo }
+        if a == .cancel { return overlay == .expDist || overlay == .yesNo || overlay == .expAck || overlay == .levelNotice }
         if a == .menu { return overlay == .townMenu }
         if a == .minimap {
             if overlay == .expDist { return !expParty.isEmpty }
@@ -724,6 +733,7 @@ public final class CustomUi: GameUi {
     }
 
     public func onActionDown(_ action: InputAction) -> Bool {
+        if overlay == .expAck { eng.onActionDown(action); return true }   // Android v1.0.48
         let before = menuSelection()
         let confirmation = isMenuConfirmation(action)
         let handled = handleMenuAction(action)
@@ -745,6 +755,10 @@ public final class CustomUi: GameUi {
                 eng.config.save(eng.platform)
                 overlay = .settings
             }
+            return true
+        }
+        if overlay == .levelNotice {
+            if a == .confirm || a == .cancel { yesAction?() }
             return true
         }
         if overlay != .none {

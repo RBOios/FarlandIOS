@@ -234,6 +234,7 @@ public final class EventVm {
     }
 
     public func onShopClosed() { waitingForShop = false }
+    public func isWaitingForExpDist() -> Bool { waitingForExpDist }
     public func onExpDistClosed() { waitingForExpDist = false }
 
     private func resolveUnit(_ id: Int) -> Unit? {

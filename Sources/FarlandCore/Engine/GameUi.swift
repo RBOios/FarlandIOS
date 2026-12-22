@@ -39,6 +39,12 @@ public protocol GameUi: AnyObject {
     func confirmMagicCast(_ onConfirm: @escaping () -> Void)
     func confirmEndTurn()
     func confirmCompletedPlayerTurn()
+    /// Android v1.0.48: EXP window acknowledgement before the end-turn question.
+    func openExpAck()
+    var isExpAckOpen: Bool { get }
+    /// Android v1.0.48: level notice / EXP distribution / its leftover confirmation own the input
+    /// (global shortcuts must not interrupt the guild EXP flow).
+    var isExpFlowOverlayOpen: Bool { get }
 
     // drawing and input
     func render(_ canvas: UiCanvas, _ nowMs: Int64)
@@ -61,6 +67,9 @@ public extension GameUi {
     func cancelPointer() {}
     /// v1.0.75: modal notice (e.g. after the ending credits). Default no-op.
     func showNotice(_ message: String) {}
+    public func openExpAck() {}
+    public var isExpAckOpen: Bool { false }
+    public var isExpFlowOverlayOpen: Bool { false }
 }
 
 extension GameUi {

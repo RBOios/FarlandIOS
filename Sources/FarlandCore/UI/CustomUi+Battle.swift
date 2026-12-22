@@ -328,8 +328,10 @@ extension CustomUi {
         let preferredX: Float = padLayout ? (dp(210) * max(0.85, cfg.padScale)) + dp(18) : dp(16)
         let isObject = hovered?.team == 7
         let isUnit = hovered != nil && !isObject
+        // Android v1.0.47: an enemy under the cursor grows the card with a range legend.
+        let danger = isUnit && (hovered?.isEnemy() ?? false) && eng.hoveredEnemyRange() != nil
         let cardW = dp(isUnit ? 450 : 350)
-        let cardH = isUnit ? dp(136) : dp(62)
+        let cardH = isUnit ? dp(danger ? 171 : 136) : dp(62)
         let limited = min((sw - cardW) - dp(16), preferredX)
         let cardX: Float = (padLayout && limited + cardW > sw - (dp(220) * cfg.padScale)) ? (sw - cardW) / 2 : limited
         let cardY = (Float(screenH) - cardH) - dp(14)
@@ -354,7 +356,7 @@ extension CustomUi {
                 ? eng.getFaceCached(u.unitId) : nil
             var textX = cardX + dp(16)
             if let face = face {
-                textX = cardX + dp(12) + drawProportionalPortrait(c, face, cardX + dp(12), cardY + dp(12), cardH - dp(24)) + dp(18)
+                textX = cardX + dp(12) + drawProportionalPortrait(c, face, cardX + dp(12), cardY + dp(12), dp(112)) + dp(18)
             } else if let apd = eng.getSpriteForUnitPose(u, "STAND") {
                 let key = ObjectIdentifier(apd)
                 let buf: [UInt32]
@@ -368,7 +370,7 @@ extension CustomUi {
                     unitWindowSprites[key] = (apd, fresh)
                     buf = fresh
                 }
-                let pH = cardH - dp(24)
+                let pH = dp(112)
                 let pW = pH * 0.96
                 c.fillRoundRect(cardX + dp(12), cardY + dp(12), pW, pH, dp(8), 0x8814_2038)
                 c.strokeRoundRect(cardX + dp(12), cardY + dp(12), pW, pH, dp(8), 1.5, argb(UiPal.goldBright))
@@ -379,10 +381,21 @@ extension CustomUi {
             let nameColor: Int32 = u.isPlayerControlled() ? -8732161 : (u.isEnemy() ? -30070 : UiPal.goldBright)
             var line = "\(u.getDisplayName(gd))  Lv.\(u.level)"
             if u.status != 0 { line += " [\(u.getStatusText())]" }
-            c.drawText(line, textX, cardY + dp(35), sp(22), argb(nameColor), true, 0)
+            c.drawText(line, textX, cardY + dp(35),
+                       fitTextSize(c, line, sp(22), (cardX + cardW) - textX - dp(16), true),
+                       argb(nameColor), true, 0)
             let gaugeW = ((cardX + cardW) - textX) - dp(16)
             drawGauge(c, textX, cardY + dp(49), gaugeW, dp(31), u.curHp, u.maxHp, UiPal.hpGreen, "HP \(u.curHp) / \(u.maxHp)")
             drawGauge(c, textX, cardY + dp(88), gaugeW, dp(31), u.curMp, max(1, u.maxMp), UiPal.mpBlue, "MP \(u.curMp) / \(u.maxMp)")
+            if danger {
+                let row = cardY + dp(148)
+                c.fillRoundRect(cardX + dp(17), row - dp(12), dp(17), dp(17), dp(4), 0xFF39_9FFF)
+                c.drawText("이동", cardX + dp(43), row + dp(3), sp(19), 0xFF9B_DFFF, true, 0)
+                c.fillRoundRect(cardX + dp(123), row - dp(12), dp(17), dp(17), dp(4), 0xFFFF_565D)
+                c.drawText("기본 공격 (이동 후 포함)", cardX + dp(149), row + dp(3),
+                           fitTextSize(c, "기본 공격 (이동 후 포함)", sp(19), cardW - dp(165), true),
+                           0xFFFF_B3A5, true, 0)
+            }
         }
         if eng.cheats.showMapDebug, let t = tile {
             c.drawText("DBG (\(eng.cursorX),\(eng.cursorY)) h=\(t.height) bA=\(t.blockA) bB=\(t.blockB) ter=\(t.terrain) map=\(map.mapId) st=\(eng.currentStage)",

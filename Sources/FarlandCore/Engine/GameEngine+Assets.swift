@@ -26,7 +26,7 @@ extension GameEngine {
         case "death": n = "beat"
         case "magic": n = "magic01"
         case "heal": n = "magic02"
-        case "click": n = isFt2() ? "point" : "battle17"
+        case "click": n = "meter"   // Android v1.0.48: both remasters share the in-game METER.WAV
         case "cancel": n = isFt2() ? "battle08" : "battle07"
         case "shop": n = "register"
         default: break
@@ -41,6 +41,12 @@ extension GameEngine {
     }
 
     public func playWav(_ name: String, _ loop: Bool) {
+        // Android v1.0.48: the common selection sound restarts one channel at gain 0.48;
+        // original mode and real battle sounds keep their own sources.
+        if name == "click" {
+            playWavRestart("click", 0.48)
+            return
+        }
         guard let vfs = vfs, !name.isEmpty, !GameEngine.PORT_ONLY_CUES.contains(name),
               let path = resolveWavPath(name) else { return }
         // Android v1.0.36: voices and effects have separate gates. Turning effects off (or their

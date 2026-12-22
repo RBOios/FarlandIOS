@@ -93,6 +93,13 @@ public final class Ft1NativeAI {
         d.destX = unit.mapX
         d.destY = unit.mapY
         guard let map = map, let gd = gd else { return d }
+        prepareGrid(map, gd, unit, units, flag1)
+        chooseDestination(d, flag1, flag2)
+        d.path = buildPath(d.destX, d.destY)
+        return d
+    }
+
+    private func prepareGrid(_ map: Fm2Map, _ gd: GameData, _ unit: Unit, _ units: [Unit?], _ moved: Bool) {
         self.map = map
         self.data = gd
         ft2Rules = gd.version == .ft2
@@ -107,10 +114,37 @@ public final class Ft1NativeAI {
         let h = ((map.boundMaxX + map.boundMaxY) - (map.boundMinY + map.boundMinX)) * 16
         pixW = max(w, SoftwareRenderer.fbW)
         pixH = max(h, SoftwareRenderer.fbH)
-        buildMoveGrid(flag1)
-        chooseDestination(d, flag1, flag2)
-        d.path = buildPath(d.destX, d.destY)
-        return d
+        buildMoveGrid(moved)
+    }
+
+    /// Android v1.0.47 read-only preview. Reuse the enemy's actual landing, terrain, ZOC and equipment
+    /// rules without scoring a decision, moving a unit or spending a turn.
+    func preview(_ map: Fm2Map, _ gd: GameData, _ actor: Unit, _ units: [Unit?], _ hold: Bool,
+                 _ mask: inout [UInt8]) {
+        prepareGrid(map, gd, actor, units, hold)
+        if disabled(actor) { return }
+        let weapon = gd.getItem(actor.equipWeapon)
+        let minR = weapon?.minRange ?? 1
+        let maxR = max(0, min(2 * map.gridSize, weapon?.maxRange ?? 1))
+        for y in (oy - 10)...(oy + 10) {
+            for x in (ox - 10)...(ox + 10) {
+                if !reachable(x, y) { continue }
+                if let occupant = unitAt(x, y), occupant !== actor { continue }
+                if x != ox || y != oy { mask[y * map.gridSize + x] |= EnemyRange.move }
+                for ty in max(0, y - maxR)...min(map.gridSize - 1, y + maxR) {
+                    let span = maxR - abs(ty - y)
+                    for tx in max(0, x - span)...min(map.gridSize - 1, x + span) {
+                        if (tx == ox && ty == oy) || Ft1NativeAI.dist(x, y, tx, ty) < minR { continue }
+                        guard let t = tile(tx, ty), weaponReaches(weapon, x, y, tx, ty) else { continue }
+                        if t.blockA != 0 || t.terrain == 0 {
+                            guard let target = unitAt(tx, ty), target.visible, target.isAlive(),
+                                  Ft1NativeAI.hostile(actor, target) else { continue }
+                        }
+                        mask[ty * map.gridSize + tx] |= EnemyRange.attack
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - small helpers
@@ -261,12 +295,13 @@ public final class Ft1NativeAI {
 
     private func canAttack(_ x: Int, _ y: Int, _ target: Unit) -> Bool {
         if !Ft1NativeAI.hostile(selfUnit, target) || target.status == 1 || target.team == 7 { return false }
-        let item = data.getItem(selfUnit.equipWeapon)
-        let special = item == nil ? 0 : item!.specialParam1
-        if special == 3 || abs(height(x, y) - height(target.mapX, target.mapY)) <= 4 {
-            return special != 1 || target.mapX == x || target.mapY == y
-        }
-        return false
+        return weaponReaches(data.getItem(selfUnit.equipWeapon), x, y, target.mapX, target.mapY)
+    }
+
+    private func weaponReaches(_ weapon: GameData.ItemDef?, _ x: Int, _ y: Int, _ tx: Int, _ ty: Int) -> Bool {
+        let kind = weapon?.specialParam1 ?? 0
+        if kind != 3 && abs(height(x, y) - height(tx, ty)) > 4 { return false }
+        return kind != 1 || x == tx || y == ty
     }
 
     // MARK: - destination choice

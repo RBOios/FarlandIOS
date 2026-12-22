@@ -19,9 +19,26 @@ extension GameEngine {
         popups.removeAll()
         clearBattleEffect()
         currentMap = map
+        enemyRange = nil
         cursorX = map.gridSize / 2
         cursorY = map.gridSize / 2
         centerCameraOnTile(cursorX, cursorY)
+    }
+
+    /// Android v1.0.47: FT1 chapter 2's T.T. holds position until event variable 'a' advances.
+    func holdsPosition(_ u: Unit) -> Bool {
+        !isFt2() && currentStage == 2 && u.unitId == 9 && eventVm.vars[0] == 0
+    }
+
+    /// Android v1.0.47: while the ally waits, hovering an enemy shows its move (blue) and
+    /// basic-attack-after-moving (red) range. Magic, specials and unspawned enemies are excluded.
+    public func hoveredEnemyRange() -> EnemyRange? {
+        guard state == .battlePlayer, battleSub == .idle, let map = currentMap, let data = data,
+              (ui?.isNoOverlay ?? true), map.inBounds(cursorX, cursorY),
+              let u = findUnitAt(cursorX, cursorY), u.isEnemy(), !u.isImmobileStatus(),
+              !(isFt2() && u.status == 9) else { return nil }
+        if enemyRange == nil { enemyRange = EnemyRange() }
+        return enemyRange!.update(map, data, u, units, holdsPosition(u))
     }
 
     func hiddenPlacementStatus() -> Int { isFt2() ? 9 : 10 }

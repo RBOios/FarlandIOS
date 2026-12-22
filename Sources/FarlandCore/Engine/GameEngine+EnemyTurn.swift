@@ -29,7 +29,7 @@ extension GameEngine {
             guard unit.isAlive() && !unit.isImmobileStatus() else { return }   // dead / immobile: just drop it from the queue
             guard let gd = data else { return }
             centerCameraOnTile(unit.mapX, unit.mapY)
-            let stageTwoSpecial = !isFt2() && currentStage == 2 && unit.unitId == 9 && eventVm.vars[0] == 0
+            let stageTwoSpecial = holdsPosition(unit)
             let decision: EnemyAI.Decision
             if !stageTwoSpecial {
                 let key = ObjectIdentifier(unit)

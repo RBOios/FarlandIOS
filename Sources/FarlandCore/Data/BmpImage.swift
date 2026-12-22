@@ -139,6 +139,31 @@ public final class BmpImage {
         return BmpImage(width: width, height: newH, bpp: bpp, indices: nil, palette: palette, argb: out, topLeftIndex: topLeftIndex)
     }
 
+    /// Android v1.0.47: ST35B stores the cloud horizon in progressively narrower, red-keyed strips.
+    static func stormBackdrop(_ sheet: BmpImage?) -> BmpImage? {
+        guard let sheet = sheet, sheet.width == 640, sheet.height == 480 else { return nil }
+        var pixels = [UInt32](repeating: 0, count: 640 * 480)
+        // Draw back to front so each keyed ragged lower edge reveals the next layer.
+        for strip in stride(from: 10, through: 0, by: -1) {
+            let width = 640 - strip * 32
+            let height = strip < 5 ? 48 : 32
+            let top = strip < 5 ? 48 * strip : 240 + (strip - 5) * 32
+            let start = strip < 5 ? strip * 54 : 270 + (strip - 5) * 34
+            for y in start..<min(480, start + 2 * height) {
+                let row = (top + (strip == 10 ? (y - start) / 3 : (y - start) / 2)) * 640
+                for x in 0..<640 {
+                    let color = sheet.argb[row + x * width / 640]
+                    if (color & 0xFF_FFFF) != 0xFF0000 { pixels[y * 640 + x] = color }
+                }
+            }
+        }
+        // At the troughs of two adjacent strips the key can span both layers.
+        // Carry the last cloud sample down the same column across these short seams.
+        for i in 640..<pixels.count where pixels[i] == 0 { pixels[i] = pixels[i - 640] }
+        return BmpImage(width: 640, height: 480, bpp: 32, indices: nil, palette: sheet.palette,
+                        argb: pixels, topLeftIndex: -1)
+    }
+
     /// Android v1.0.44: FT2 map 54's mine-cart backdrop — the St54D canyon sheet cropped to the fixed
     /// 640x480 camera (the cart's wheels sit near (300, 280)) with the St54C trestle sheet tiled over it
     /// along the bridge slope (each 192px repeat steps 96px up), keyed on its top-left index.

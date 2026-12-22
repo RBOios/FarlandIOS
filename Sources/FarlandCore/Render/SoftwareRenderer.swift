@@ -22,7 +22,7 @@ public final class SoftwareRenderer {
     var dash: GameEngine.DashPresentation? = nil
     /// Frame time for depth ordering of displacement script clips (Android v1.0.30 `depthNowMs`).
     var depthNowMs: Int64 = 0
-    /// Per-tile highlight bits for the current frame: 1 move, 2 action, 4 AoE preview, 8 cursor (Java `highlightMask`).
+    /// Per-tile highlight bits: 1 move, 2 action, 4 AoE preview, 8 cursor, 16 enemy move, 32 enemy attack (Android v1.0.47).
     var highlightMask = [UInt8]()
     /// Android v1.0.43 FT1 obstacle transparency: silhouette of the ally/enemy sprites painted so far
     /// this frame (Java reuses its zoom scratch frame; iOS keeps a dedicated buffer). Active only
@@ -149,26 +149,34 @@ public final class SoftwareRenderer {
         drawMapTiles(map, camX: camX, camY: camY, tallParts: true)
     }
 
-    public func beginMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int, isFt2: Bool = false) {
+    public func beginMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int, isFt2: Bool = false,
+                         nowMs: Int64 = 0) {
         ft1PaletteStep = ft1Step
         behindTerrainActive = false
         clear(argb(-16117990))
         worldScaleX = 1; worldScaleY = 1
         worldLeft = Float(camX); worldTop = Float(camY)
-        drawMapBackground(map, camX: camX, camY: camY, isFt2: isFt2)
+        drawMapBackground(map, camX: camX, camY: camY, isFt2: isFt2, nowMs: nowMs)
     }
 
     @inline(__always) private func floorMod(_ a: Int, _ b: Int) -> Int { ((a % b) + b) % b }
 
-    private func drawMapBackground(_ map: Fm2Map, camX i: Int, camY i2: Int, isFt2: Bool) {
-        guard let bg = map.bgBmp else { return }
+    private func drawMapBackground(_ map: Fm2Map, camX i: Int, camY i2: Int, isFt2: Bool, nowMs: Int64 = 0) {
+        // Android v1.0.47: FT2 sea maps cycle their six sheets every 160 ms, tiled.
+        let bg: BmpImage?
+        if let frames = map.seaFrames, !frames.isEmpty {
+            bg = frames[Int((nowMs / 160) % Int64(frames.count))]
+        } else {
+            bg = map.bgBmp
+        }
+        guard let bg = bg else { return }
         let w = bg.width, h = bg.height
         let rx = i - map.camMinX
         let ry = i2 - map.camMinY
         let step = ft1PaletteStep
         if w == 1 && h == 1 {
             clear(bg.getPixel(0, step))
-        } else if w <= 64 && h <= 64 {
+        } else if map.seaFrames != nil || (w <= 64 && h <= 64) {
             var y = -floorMod(i2, h)
             while y < 480 {
                 var x = -floorMod(i, w)
@@ -179,7 +187,7 @@ public final class SoftwareRenderer {
                 }
                 y += h
             }
-        } else if map.bgScrollX == 1 && map.bgScrollY == 1 {
+        } else if !map.stormSky && map.bgScrollX == 1 && map.bgScrollY == 1 {
             bg.blit(&fb, dstW: 640, dstH: 480, dx: map.bgOffTileX * 32 - rx, dy: map.bgOffTileY * 16 - ry,
                     sx: 0, sy: 0, w: w, h: h, keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255, eventStep: step)
         } else {

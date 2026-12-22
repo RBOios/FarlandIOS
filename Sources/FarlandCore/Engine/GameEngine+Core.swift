@@ -182,6 +182,7 @@ extension GameEngine {
         spriteCache.removeAll()
         faceCache.removeAll()
         currentMap = nil
+        enemyRange = nil
         titleBmp = nil
         for i in 0..<3 {
             townBaseBmps[i] = nil
@@ -363,6 +364,7 @@ extension GameEngine {
         clearPendingCombat()
         resetEventContext()
         currentMap = nil
+        enemyRange = nil
         selectedUnit = nil
         checkCompletedTurnAfterEvent = false
         currentStage = 1

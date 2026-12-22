@@ -25,7 +25,7 @@ extension GameEngine {
     }
 
     public func isExpWindowVisible(_ nowMs: Int64) -> Bool {
-        expWindowUntilMs > nowMs && isInBattleState()
+        ((ui?.isExpAckOpen ?? false) || expWindowUntilMs > nowMs) && isInBattleState()
     }
 
     // MARK: - equipment (unit sheet)

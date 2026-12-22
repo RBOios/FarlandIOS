@@ -53,6 +53,9 @@ public final class Fm2Map {
     public let bgBmpName: String
     public let layerBmpNames: [String]
     public let bgBmp: BmpImage?
+    /// Android v1.0.47: some FT2 maps reference their animated sea or cloud sheets outside the FM2 layer list.
+    public let seaFrames: [BmpImage]?
+    public let stormSky: Bool
     public let layerBmps: [BmpImage?]
     public let tiles: [Tile?]
     public let gridToTile: [Int]
@@ -67,7 +70,8 @@ public final class Fm2Map {
     public let hasExplicitCamBounds: Bool
 
     private init(mapId: Int, w: Int, h: Int, bgBmpName: String, layerBmpNames: [String],
-                 bgBmp: BmpImage?, layerBmps: [BmpImage?], tiles: [Tile?], gridToTile: [Int], hdr: [Int]) {
+                 bgBmp: BmpImage?, seaFrames: [BmpImage]? = nil, stormSky: Bool = false,
+                 layerBmps: [BmpImage?], tiles: [Tile?], gridToTile: [Int], hdr: [Int]) {
         self.mapId = mapId
         self.w = w
         self.h = h
@@ -76,6 +80,8 @@ public final class Fm2Map {
         self.bgBmpName = bgBmpName
         self.layerBmpNames = layerBmpNames
         self.bgBmp = bgBmp
+        self.seaFrames = seaFrames
+        self.stormSky = stormSky
         self.layerBmps = layerBmps
         self.tiles = tiles
         self.gridToTile = gridToTile
@@ -203,6 +209,27 @@ public final class Fm2Map {
         }
 
         var bg: BmpImage? = bgName.isEmpty ? nil : loadMapBmp(vfs, bgName)
+        // Android v1.0.47: FT2 sea maps (33/42/48/57) animate six 340x170 sheets and the
+        // storm map (St35A layer) composes its cloud horizon from St35B; neither is in the FM2 layers.
+        var seaFrames: [BmpImage]? = nil
+        var stormSky = false
+        if bgName.isEmpty && vfs.version == .ft2 {
+            if mapId == 33 || mapId == 42 || mapId == 48 || mapId == 57 {
+                let first: UInt8 = mapId == 57 ? 70 : 67   // 'F' / 'C'
+                var frames: [BmpImage] = []
+                for i in 0..<6 {
+                    let name = "St\(mapId)\(Character(UnicodeScalar(first + UInt8(i)))).bmp"
+                    if let b = loadMapBmp(vfs, name), b.width == 340, b.height == 170 { frames.append(b) }
+                }
+                if !frames.isEmpty {
+                    seaFrames = frames
+                    bg = frames[0]
+                }
+            } else if layerNames.count == 1 && layerNames[0].lowercased() == "st35a.bmp" {
+                bg = BmpImage.stormBackdrop(loadMapBmp(vfs, "St35B.bmp"))
+                stormSky = bg != nil
+            }
+        }
         // Android v1.0.44: STAGE54 defines the cart only. Its separate canyon (St54D) and bridge (St54C)
         // sheets have no FM2 layers, so compose them into the background and pin it to the camera origin.
         if mapId == 54 && bg == nil && vfs.version == .ft2
@@ -217,7 +244,8 @@ public final class Fm2Map {
         for k in 0..<nLayers { layerBmps[k] = loadMapBmp(vfs, layerNames[k]) }
 
         return Fm2Map(mapId: mapId, w: mw, h: mh, bgBmpName: bgName, layerBmpNames: layerNames,
-                      bgBmp: bg, layerBmps: layerBmps, tiles: tiles, gridToTile: gridToTile, hdr: hdr)
+                      bgBmp: bg, seaFrames: seaFrames, stormSky: stormSky,
+                      layerBmps: layerBmps, tiles: tiles, gridToTile: gridToTile, hdr: hdr)
     }
 
     private static func cleanMapBmpName(_ s: String) -> String {
@@ -305,7 +333,8 @@ public final class Fm2Map {
     /// `mapId` / `bgBmpName` / `bgBmp` / `hdr` default to the old empty-background map; the v1.0.43/44
     /// overview tests pass a backdrop and header to reach the projection paths.
     static func synthetic(grid g: Int, layerBmps: [BmpImage?] = [], mapId: Int = 0, bgBmpName: String = "",
-                          bgBmp: BmpImage? = nil, hdr: [Int] = [Int](repeating: 0, count: 8),
+                          bgBmp: BmpImage? = nil, seaFrames: [BmpImage]? = nil, stormSky: Bool = false,
+                          hdr: [Int] = [Int](repeating: 0, count: 8),
                           _ tile: (Int, Int) -> Tile?) -> Fm2Map {
         var tiles: [Tile?] = []
         var index = [Int](repeating: -1, count: g * g)
@@ -318,6 +347,7 @@ public final class Fm2Map {
             }
         }
         return Fm2Map(mapId: mapId, w: g, h: 1, bgBmpName: bgBmpName, layerBmpNames: [], bgBmp: bgBmp,
+                      seaFrames: seaFrames, stormSky: stormSky,
                       layerBmps: layerBmps, tiles: tiles, gridToTile: index, hdr: hdr)
     }
 }

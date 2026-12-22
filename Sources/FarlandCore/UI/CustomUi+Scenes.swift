@@ -191,6 +191,9 @@ extension CustomUi {
         c.strokeRoundRect(x, y, w, h, corner, k * 3, argb(-10864104))
         c.strokeRoundRect(x + k, y + k, w - corner, h - corner, corner, k * 1.6, argb(-3630512))
         c.drawText(eng.expWindowText, x + 34 * k, y + 32 * k, k * 17, argb(-986896), false, 0)
+        if overlay == .expAck {
+            c.drawText("확인", x + w / 2, y + 90 * k, k * 14, argb(UiPal.goldBright), true, 1)
+        }
         let progress = eng.expWindowFrom + ((eng.expWindowTo - eng.expWindowFrom) * min(1, Float(nowMs - eng.expWindowStartMs) / Float(max(1, eng.expWindowFillMs))))
         let bx = Float(vpX) + 182 * k
         let by = Float(vpY) + 365 * k

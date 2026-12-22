@@ -515,6 +515,42 @@ extension CustomUi {
 
     // MARK: - minimap
 
+    // Android v1.0.47: NPCs (incl. FT1 stage 6's river T.T.) are green squares, distinct from
+    // ally/enemy circles and gold treasure diamonds; a legend row sits under the map.
+    private static let mapAlly: UInt32 = 0xFF4C_A6FF
+    private static let mapEnemy: UInt32 = 0xFFFF_5252
+    private static let mapNpc: UInt32 = 0xFF48_EEAA
+
+    private func drawMapMarker(_ c: UiCanvas, _ x: Float, _ y: Float, _ r: Float, _ color: UInt32) {
+        if color == Self.mapNpc {
+            c.fillRect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4, 0xFF07_1B18)
+            c.fillRect(x - r, y - r, 2 * r, 2 * r, color)
+        } else {
+            c.fillCircle(x, y, r + 2, 0xFF000000)
+            c.fillCircle(x, y, r, color)
+        }
+    }
+
+    private func drawMapKey(_ c: UiCanvas, _ x: Float, _ y: Float, _ width: Float) {
+        let keys = ["아군", "적군", "NPC", "보물"]
+        let colors: [UInt32] = [Self.mapAlly, Self.mapEnemy, Self.mapNpc, 0xFFFF_C107]
+        let step = min(dp(112), width / Float(keys.count))
+        let r = min(dp(6), step / 10)
+        for i in 0..<keys.count {
+            let px = x + (Float(i) - 1.5) * step - r * 2.5
+            if i == 3 {
+                c.drawLine(px - r, y, px, y - r, dp(2), colors[i])
+                c.drawLine(px, y - r, px + r, y, dp(2), colors[i])
+                c.drawLine(px + r, y, px, y + r, dp(2), colors[i])
+                c.drawLine(px, y + r, px - r, y, dp(2), colors[i])
+            } else {
+                drawMapMarker(c, px, y, r, colors[i])
+            }
+            let size = fitTextSize(c, keys[i], sp(18), step - 4 * r, true)
+            c.drawText(keys[i], px + 2 * r, y + size * 0.36, size, argb(UiPal.ivory), true, 0)
+        }
+    }
+
     func renderMinimap(_ c: UiCanvas, _ nowMs: Int64) {
         guard let m = eng.currentMap else {
             closeAllOverlays()
@@ -528,11 +564,17 @@ extension CustomUi {
         let mh = min(Float(screenH) - dp(28), dp(680))
         let mx = (Float(screenW) - mw) / 2
         let my = (Float(screenH) - mh) / 2
-        drawModalFrame(c, mx, my, mw, mh, showsPadFocus ? "전체 지도 · 방향키로 위치 선택 · 금색 마름모 = 보물" : "전체 지도 · 터치/클릭하여 카메라 이동 · 금색 마름모 = 보물")
-        guard let ov = ov else { return }
+        drawModalFrame(c, mx, my, mw, mh, showsPadFocus ? "전체 지도 · 방향키로 위치 선택" : "전체 지도 · 터치하여 카메라 이동")
+        guard let ov = ov, ov.hasArtwork else {
+            let msg = "지도 그림이 없습니다" + (m.bgBmpName.isEmpty ? "" : " · \(m.bgBmpName)")
+            c.drawText(msg, mx + mw / 2, my + mh / 2, fitTextSize(c, msg, sp(22), mw - dp(60), true),
+                       argb(UiPal.ivory), true, 1)
+            return
+        }
 
         let availW = mw - dp(40)
-        let availH = mh - dp(100)
+        let availH = mh - dp(126)
+        drawMapKey(c, mx + mw / 2, my + mh - dp(25), availW)
         let fit = min(availW / Float(ov.width), availH / Float(ov.height))
         let dw = Float(ov.width) * fit, dh = Float(ov.height) * fit
         let ox = mx + ((mw - dw) / 2)
@@ -551,8 +593,8 @@ extension CustomUi {
 
         let dot = max(dp(5), 9 * k)
         for u in eng.units {
-            guard let u = u, u.isActive(), u.visible, u.isAlive(), u.team != 7 else { continue }
-            let col: UInt32 = u.isPlayerControlled() ? argb(UiPal.mpBlue) : (u.isEnemy() ? 0xFFFF5252 : 0xFFFFD54F)
+            guard let u = u, u.isActive(), u.visible, u.isAlive(), u.team != 7, !u.isFt1Scenery() else { continue }
+            let col: UInt32 = u.isPlayerControlled() ? Self.mapAlly : (u.isEnemy() ? Self.mapEnemy : Self.mapNpc)
             let pv = eng.getPlayerMovePreview(u)
             let p = m.tileToMapPixel(pv?.x ?? u.mapX, pv?.y ?? u.mapY)
             let px = (Float(p.x - ov.cropX) * k) + ox
@@ -560,8 +602,7 @@ extension CustomUi {
             // Android v1.0.44: event reserves can be active at off-map coordinates; keep their
             // markers out of the HUD.
             if px < ox || px >= ox + dw || py < oy || py >= oy + dh { continue }
-            c.fillCircle(px, py, dot + 2, 0xFF000000)
-            c.fillCircle(px, py, dot, col)
+            drawMapMarker(c, px, py, dot, col)
         }
         // Android v1.0.43: solid gold for discovered loot, pulsing white centre for a hidden cache.
         for u in eng.units {
@@ -589,11 +630,10 @@ extension CustomUi {
             let cx = ox + (Float(p.x - ov.cropX) * k)
             let cy = oy + (Float(p.y - ov.cropY) * k)
             let hw = max(dp(8), 32 * k), hh = max(dp(4), 16 * k)
-            let gold = argb(UiPal.goldBright)
-            c.drawLine(cx - hw, cy, cx, cy - hh, 2.5, gold)
-            c.drawLine(cx, cy - hh, cx + hw, cy, 2.5, gold)
-            c.drawLine(cx + hw, cy, cx, cy + hh, 2.5, gold)
-            c.drawLine(cx, cy + hh, cx - hw, cy, 2.5, gold)
+            c.drawLine(cx - hw, cy, cx, cy - hh, 2.5, 0xFFFFFFFF)
+            c.drawLine(cx, cy - hh, cx + hw, cy, 2.5, 0xFFFFFFFF)
+            c.drawLine(cx + hw, cy, cx, cy + hh, 2.5, 0xFFFFFFFF)
+            c.drawLine(cx, cy + hh, cx - hw, cy, 2.5, 0xFFFFFFFF)
         }
         hitBoxes.append(HitBox(ox, oy, dw, dh, "minimap", { [unowned self] in
             let mpx = JavaMath.round((self.lastPtrX - ox) / k) + ov.cropX
