@@ -12,7 +12,9 @@ import Foundation
 ///   The status roll (and its RNG draw) only happens when the weapon has a status special and the
 ///   target is player-team or the boss unit.
 /// * `forecastPhysical`: type-inference warnings only; `canCounter=false`, `counterDamage=0`.
-/// * `applyOffensiveMagic` freeze/petrify branch: note text is always "동결!" (also for petrify) — kept.
+/// * Android v1.0.49 status tables: 4=석화, 5=냉동, 7=매료, 8=마비 (constant names
+///   STATUS_PARALYZE/PETRIFY/CONFUSE/FREEZE do not match); FT1 #53 나이트메어 is sleep-only,
+///   FT2 #53 다크포스 keeps the 7-way random table.
 public final class CombatEngine {
     private let rng = CombatRandom()
 
@@ -346,6 +348,7 @@ public final class CombatEngine {
         let isHeal = isSacrifice || (magic.isHealingOrSupport() && !supportIds.contains(magic.id) && !isRevive)
         let isSupport = magic.isHealingOrSupport() || isRevive || isSacrifice
             || [23, 24, 28, 31, 52, 82].contains(magic.id)
+            || (magic.id == 88 && gd.version != .ft2)   // FT1 #88 매력 캐논 = #52; FT2 #88 is a damage spell
 
         var targets: [Unit] = []
         for u in collectMagicTargets(map, caster, magic, targetX, targetY, units) {
@@ -445,9 +448,8 @@ public final class CombatEngine {
             return actual > 0 ? "\(label) UP (+\(actual))" : "효과 없음 (최대)"
         }
         switch magic.id {
-        case 2:
-            return (target.status == Unit.STATUS_PETRIFY || target.status == Unit.STATUS_FREEZE)
-                ? "동결/석화 해제" : "효과 없음"
+        case 2:   // Melt cures status 5 (냉동) only (Android v1.0.49)
+            return target.status == Unit.STATUS_PETRIFY ? "냉동 해제" : "효과 없음"
         case 10:
             return target.status == Unit.STATUS_POISON ? "독 해제" : "효과 없음"
         case 13, 45:
@@ -475,8 +477,8 @@ public final class CombatEngine {
             return target.isImmobileStatus() ? "효과 없음" : "침묵 부여"
         case 31:
             return target.isImmobileStatus() ? "효과 없음" : "방향 전환 시도"
-        case 52:
-            return target.isImmobileStatus() ? "효과 없음" : "혼란(매료) 부여 시도"
+        case 52, 88:
+            return target.isImmobileStatus() ? "효과 없음" : "매료 부여 시도"
         case 82:
             return "천사 소환"
         default:
@@ -506,13 +508,21 @@ public final class CombatEngine {
         if magic.id == 64 {
             unit.curHp = 0
             unit.status = 1
-            let amount = max(1, unit.getEffInt(gd) / 2)
+            let reviveHp = max(1, unit.getEffInt(gd) / 2)
             for t in targets where t !== unit && unit.isSameSide(t) {
                 let r = ActionResult(t)
-                t.status = 0
-                let heal = min(t.maxHp - t.curHp, amount)
-                t.curHp += heal
-                r.damage = -heal
+                if !t.isAlive() {
+                    // Android v1.0.51: a knocked-out ally wakes with move/action restored.
+                    t.reviveToBattle(reviveHp)
+                    r.damage = -t.curHp
+                } else {
+                    let wasHeld = t.isPlayerUncontrollableStatus()
+                    t.status = Unit.STATUS_NORMAL
+                    let actual = min(t.maxHp - t.curHp, reviveHp)
+                    t.curHp += actual
+                    t.onStatusCured(wasHeld)
+                    r.damage = -actual
+                }
                 r.note = "희생 회복!"
                 results.append(r)
             }
@@ -523,12 +533,11 @@ public final class CombatEngine {
             if magic.id == 41 || magic.id == 69 {
                 if unit.isSameSide(t) && !t.isAlive() {
                     let r = ActionResult(t)
-                    t.status = 0
-                    t.activeAnimName = "STAND"                         // v1.0.75: a revived unit stands up
-                    t.animLoop = true
-                    let hp = min(t.maxHp, max(1, unit.getEffInt(gd) / 2))
-                    t.curHp = hp
-                    r.damage = -hp
+                    // Android v1.0.51: reviveToBattle also clears dying/flash/alpha and
+                    // restores a player hero's move/action flags.
+                    let heal = min(t.maxHp, max(1, unit.getEffInt(gd) / 2))
+                    t.reviveToBattle(heal)
+                    r.damage = -t.curHp
                     r.note = "부활!"
                     results.append(r)
                 }
@@ -613,18 +622,20 @@ public final class CombatEngine {
         // spells (#2/#10/#13/#45/#35) still award support EXP on MISS, as in the original.
         // Curing an incapacitating status restores the target's turn at once.
         switch magic.id {
-        case 2:
-            if t.status == 5 || t.status == 8 {
-                let wasHeld = t.isPlayerUncontrollableStatus()
-                t.status = 0
-                t.onStatusCured(wasHeld)
-                r.note = "상태회복!"
+        case 2:   // Melt (FT1 0x43e272 / FT2 0x40ffaf: cures status 5 = 냉동 ONLY, Android v1.0.49)
+            if t.status == Unit.STATUS_PETRIFY {
+                let wasImmobile = t.isImmobileStatus()
+                t.status = Unit.STATUS_NORMAL
+                t.onStatusCured(wasImmobile)
+                r.note = "냉동 해제!"
             } else { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "효과 없음" }
-        case 3:
+        case 3:   // Heat Blade: cap FT1 baseAtk/2, FT2 baseAtk/4; note shows the actual gain
             let inc = (t.baseAtk / 10) + 1
             let cap = max(1, ft2 ? t.baseAtk / 4 : t.baseAtk / 2)
+            let before = t.buffAtk
             t.buffAtk = min(cap, t.buffAtk + inc)
-            r.note = "공격력 UP!"
+            let delta = t.buffAtk - before
+            r.note = delta > 0 ? "공격력 +\(delta)" : "공격력 최대!"
         case 10:
             if t.status == 2 { t.status = 0; r.note = "해독!" } else { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "효과 없음" }
         case 13, 45:
@@ -634,16 +645,20 @@ public final class CombatEngine {
                 t.onStatusCured(wasHeld)
                 r.note = "상태회복!"
             } else { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "효과 없음" }
-        case 21:
+        case 21:   // Haste: cap baseAgi/2 (FT1 0x43e586 / FT2 0x4103e1)
+            let before = t.buffAgi
             t.buffAgi = min(max(1, t.baseAgi / 2), t.buffAgi + (t.baseAgi / 10) + 1)
-            r.note = "민첩성 UP!"
+            let delta = t.buffAgi - before
+            r.note = delta > 0 ? "민첩 +\(delta)" : "민첩 최대!"
         case 25:
             t.canMove = true
             t.canAct = true
             r.note = "행동 회복!"
-        case 33:
+        case 33:   // Protection: cap baseDef/2 (FT1 0x43ec87 / FT2 0x410c27)
+            let before = t.buffDef
             t.buffDef = min(max(1, t.baseDef / 2), t.buffDef + (t.baseDef / 10) + 1)
-            r.note = "방어력 UP!"
+            let delta = t.buffDef - before
+            r.note = delta > 0 ? "방어력 +\(delta)" : "방어력 최대!"
         case 35:
             if t.status == 0 && !t.isFlying(gd) {
                 t.status = 11
@@ -654,9 +669,11 @@ public final class CombatEngine {
                 r.grantsSupportExpOnMiss = true
                 r.note = "효과 없음"
             }
-        case 44:
+        case 44:   // Magic Shield: cap baseMdef/2 (FT1 0x43eea1 / FT2 0x410f52)
+            let before = t.buffMdef
             t.buffMdef = min(max(1, t.baseMdef / 2), t.buffMdef + (t.baseMdef / 10) + 1)
-            r.note = "마항력 UP!"
+            let delta = t.buffMdef - before
+            r.note = delta > 0 ? "마항력 +\(delta)" : "마항력 최대!"
         case 47:
             let wasAfflicted = t.status != 0 && t.status != 1
             let wasHeld = t.isPlayerUncontrollableStatus()
@@ -705,7 +722,9 @@ public final class CombatEngine {
             return r
         }
         func miss() { r.missed = true; r.grantsSupportExpOnMiss = true; r.note = "MISS" }
-        switch magic.id {
+        // Android v1.0.49: FT1 #88 매력 캐논 shares the #52 charm handler; in FT2 #88 breaks out
+        // of that switch and falls through to the damage path (default below).
+        switch (magic.id == 88 && gd.version == .ft2) ? -1 : magic.id {
         case 23:
             r.usesSupportExp = true
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 30, 1, 1) {
@@ -726,25 +745,34 @@ public final class CombatEngine {
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 60, 1, -1) {
                 t.dir = unit.dir; r.note = "방향 전환!"
             } else { miss() }
-        case 52:
+        case 52, 88:   // Puppet/Charm (FT1 0x43ef21 / FT2 0x411161: 50% check -> status 7 매료)
             r.usesSupportExp = true
             if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 50, 2, -1) {
-                t.status = 7; t.aiState = 100; r.note = "혼란!"
+                t.status = Unit.STATUS_CONFUSE; t.aiState = 100; r.note = "매료!"
             } else { miss() }
         case 82:
             r.usesSupportExp = true
             r.note = "소환!"
         default:
             if (magic.id == 1 || magic.id == 9 || magic.id == 71) && t.status == 5 { t.status = 0 }
-            let petrifyType = magic.id == 11 || magic.id == 12 || magic.id == 72 || (gd.version == .ft2 && magic.id == 19)
-            let freezeType = magic.id == 74 || magic.id == 79 || (gd.version == .ft2 && magic.id == 26)
-            let freezeText = "동결!"
-            if petrifyType || freezeType {
-                if !CombatEngine.isAgiCheckIncapacitated(gd, t.status) || t.status == 3 || (petrifyType && t.status == 8) {
-                    if rollMagicStatusCheck(gd, unit, t, 30, petrifyType ? 1 : 2, petrifyType ? -1 : 1) {
-                        t.status = petrifyType ? 5 : 8
+            // Pre-damage status rolls (Android v1.0.49): cold -> status 5 냉동
+            // (FT1 0x43f25c, incl. FT1 #78/#84), shock -> status 8 마비 (FT1 0x43f872,
+            // incl. FT1 #82/#86/#89; #82 never reaches here, the summon case above returns first,
+            // exactly as in Java).
+            let isFt2 = gd.version == .ft2
+            let cold = magic.id == 11 || magic.id == 12 || magic.id == 72
+                || (!isFt2 && (magic.id == 78 || magic.id == 84))
+                || (isFt2 && magic.id == 19)
+            let shock = magic.id == 74 || magic.id == 79
+                || (!isFt2 && (magic.id == 82 || magic.id == 86 || magic.id == 89))
+                || (isFt2 && magic.id == 26)
+            if cold || shock {
+                if !CombatEngine.isAgiCheckIncapacitated(gd, t.status) || t.status == Unit.STATUS_SLEEP
+                    || (cold && t.status == Unit.STATUS_FREEZE) {
+                    if rollMagicStatusCheck(gd, unit, t, 30, cold ? 1 : 2, cold ? -1 : 1) {
+                        t.status = cold ? Unit.STATUS_PETRIFY : Unit.STATUS_FREEZE
                         t.aiState = 100
-                        r.note = freezeText
+                        r.note = cold ? "냉동!" : "마비!"
                     }
                 }
             }
@@ -763,23 +791,43 @@ public final class CombatEngine {
                 if elem > 15 { r.note = "약점! +\(elem)%" }
                 else if elem < -15 { r.note = "저항 \(elem)%" }
             }
+            // Secondary ailments (Android v1.0.49, FT1 0x43e2f1..0x43fc90 & FT2 0x410024..0x4114fd):
+            // 2=독, 3=잠, 4=석화 (STATUS_PARALYZE), 5=냉동 (STATUS_PETRIFY), 6=침묵,
+            // 7=매료 (STATUS_CONFUSE), 8=마비 (STATUS_FREEZE).
             if t.curHp > 0 && !t.isImmobileStatus() {
-                if magic.id == 5 || magic.id == 51 {
-                    if rollMagicStatusCheck(gd, unit, t, 30, 0, 1) { t.status = 8; t.aiState = 100; r.note = freezeText }
-                } else if magic.id == 34 || magic.id == 73 {
-                    if rollMagicStatusCheck(gd, unit, t, 30, 1, -1) { t.status = 2; t.aiState = 100; r.note = "중독!" }
-                } else if magic.id == 50 || magic.id == 75 {
-                    if rollMagicStatusCheck(gd, unit, t, 20, 2, -1) { t.status = 5; t.aiState = 100; r.note = "석화!" }
-                } else if magic.id == 53 && rollMagicStatusCheck(gd, unit, t, 30, 2, -1) {
-                    let roll = rng.nextInt(100)
-                    var s = roll < 50 ? 3 : 0
-                    if roll < 40 { s = 6 }
-                    var s2 = roll < 5 ? 5 : (roll < 10 ? 7 : (roll < 20 ? 8 : (roll < 30 ? 2 : s)))
-                    if roll < 1 { s2 = 4 }
-                    if s2 != 0 {
-                        t.status = s2
-                        t.aiState = 100
-                        r.note = t.getStatusText() + "!"
+                if magic.id == 5 || magic.id == 51 {   // Flash / Evil Eye -> status 8 마비
+                    if rollMagicStatusCheck(gd, unit, t, 30, 0, 1) {
+                        t.status = Unit.STATUS_FREEZE; t.aiState = 100; r.note = "마비!"
+                    }
+                } else if magic.id == 34 || magic.id == 73 || (!isFt2 && magic.id == 85) {
+                    // Gas Cloud / Poison Breath / FT1 Earth Cannon -> status 2 독
+                    if rollMagicStatusCheck(gd, unit, t, 30, 1, -1) {
+                        t.status = Unit.STATUS_POISON; t.aiState = 100; r.note = "중독!"
+                    }
+                } else if magic.id == 50 || magic.id == 75 || (!isFt2 && magic.id == 87) {
+                    // Petro Cloud / Breath / FT1 Petro Cannon -> status 4 석화
+                    if rollMagicStatusCheck(gd, unit, t, 20, 2, -1) {
+                        t.status = Unit.STATUS_PARALYZE; t.aiState = 100; r.note = "석화!"
+                    }
+                } else if magic.id == 53 {
+                    if !isFt2 {
+                        // FT1 #53 나이트메어 (FT.EXE 0x43f666): ONLY status 3 (수면), never 냉동/마비,
+                        // and no extra RNG draw for the random table.
+                        if rollMagicStatusCheck(gd, unit, t, 30, 2, -1) {
+                            t.status = Unit.STATUS_SLEEP; t.aiState = 100; r.note = "수면!"
+                        }
+                    } else if rollMagicStatusCheck(gd, unit, t, 30, 2, -1) {
+                        // FT2 #53 다크포스 (FT2.EXE 0x4114a2): exact 7-way random ailment table.
+                        let roll = rng.nextInt(100)
+                        var s = roll < 50 ? 3 : 0
+                        if roll < 40 { s = 6 }
+                        var s2 = roll < 5 ? 5 : (roll < 10 ? 7 : (roll < 20 ? 8 : (roll < 30 ? 2 : s)))
+                        if roll < 1 { s2 = 4 }
+                        if s2 != 0 {
+                            t.status = s2
+                            t.aiState = 100
+                            r.note = t.getStatusText() + "!"
+                        }
                     }
                 }
             }
@@ -798,20 +846,17 @@ public final class CombatEngine {
         guard let target = target else { return nil }
         let r = ActionResult(target)
         guard let item = item else { return r }
-        if item.specialMagicId == 69 && !target.isAlive() {
-            target.status = 0
-            target.visible = true                                      // Android v1.0.5
-            target.activeAnimName = "STAND"                            // v1.0.75
-            target.animLoop = true
-            target.curHp = min(target.maxHp, max(20, item.hpBonus))
+        // Revive / wake items (Android v1.0.51: specialMagicId == 69 = FT1 각성제/브랜디/화신의 영예,
+        // FT2 깨어나는 약/보드카/브랜디; specialParam2 == 1 also covers full-recovery
+        // Elixir / 에리쿠사 #183/#163). reviveToBattle restores pose, alpha and turn flags —
+        // the turn-flag part was already in iOS (v1.0.43), the rest is new.
+        if (item.specialMagicId == 69 || item.specialParam2 == 1) && !target.isAlive() {
+            target.reviveToBattle(max(20, item.hpBonus))
             r.damage = -target.curHp
-            target.dyingUntilMs = 0
-            // Android v1.0.43: a KO can retain either or both spent flags, including after a save/load;
-            // a revived ally gets its move and action back this turn.
-            if target.isPlayerControlled() {
-                target.canMove = true
-                target.canAct = true
-                target.turnHeldByStatus = false
+            if item.mpBonus > 0 {
+                let mp = min(target.maxMp - target.curMp, item.mpBonus)
+                target.curMp += mp
+                r.mpRestore = mp
             }
             r.note = "부활!"
             return r
@@ -822,6 +867,14 @@ public final class CombatEngine {
             r.note = "기상!"
             return r
         }
+        // Android v1.0.51: 보드카(#8)/브랜디(#9) also thaw a frozen (status 5 냉동) ally.
+        // No early return: HP/MP recovery below still applies, as in Java.
+        if item.specialMagicId == 69 && (item.id == 8 || item.id == 9)
+            && target.status == Unit.STATUS_PETRIFY {
+            target.status = Unit.STATUS_NORMAL
+            target.onStatusCured(true)
+            r.note = "냉동 해제!"
+        }
         if item.atkBonus > 0 || item.defBonus > 0 || item.intBonus > 0 || item.mdefBonus > 0 || item.agiBonus > 0 {
             target.baseAtk = min(999, target.baseAtk + item.atkBonus)
             target.baseDef = min(999, target.baseDef + item.defBonus)
@@ -831,7 +884,9 @@ public final class CombatEngine {
             r.note = "능력치 상승!"
             return r
         }
-        if item.specialMagicId == 68 || item.specialMagicId == 70 {
+        if item.specialMagicId == 68 || item.specialMagicId == 70
+            || (item.specialParam2 == 1 && item.specialMagicId != 69
+                && target.status != Unit.STATUS_NORMAL) {   // Android v1.0.51: Elixir/에리쿠사 cures status too
             let wasHeld = target.isPlayerUncontrollableStatus() && target.status != Unit.STATUS_DEAD
             target.status = 0
             target.onStatusCured(wasHeld)   // Android v1.0.31: act again this turn

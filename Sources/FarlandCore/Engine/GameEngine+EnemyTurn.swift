@@ -209,11 +209,13 @@ extension GameEngine {
               var flags = ft1EnemyFlags[ObjectIdentifier(unit)] else { return }
         let moved = !(unit.mapX == ft1DecisionOriginX && unit.mapY == ft1DecisionOriginY)
         let acted = decision.attackTarget != nil || decision.castMagic != nil
-        if !acted && decision.faceDir >= 0 && unit.isAlive() {
-            unit.dir = decision.faceDir                                         // v1.0.57
-        }
         let hadMoved = flags[0]
         let hadActed = flags[1]
+        // Android v1.0.49: keep the exact attack/cast direction when the enemy already acted and did
+        // not relocate on its follow-up pass (was: faceDir overwrote the attack facing).
+        if !acted && (!hadActed || moved) && decision.faceDir >= 0 && unit.isAlive() {
+            unit.dir = decision.faceDir
+        }
         if moved { flags[0] = true }
         if acted { flags[1] = true }
         ft1EnemyFlags[ObjectIdentifier(unit)] = flags

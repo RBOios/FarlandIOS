@@ -190,9 +190,13 @@ public final class ApdSprite {
             if first == nil { first = a }
         }
 
+        // Synthesize seamless full left+right stride cycles (RUN1+RUN2 -> RUN_FULL,
+        // WALK1+WALK2 -> WALK_FULL, FLY1+FLY2 -> FLY_FULL; Android v1.0.49 added FLY)
+        // so characters NEVER hop on one leg while walking/flying across multiple tiles.
         for pre in ["F.", "B."] {
             synthesizeCombinedStride(&anims, pre + "RUN1", pre + "RUN2", pre + "RUN_FULL")
             synthesizeCombinedStride(&anims, pre + "WALK1", pre + "WALK2", pre + "WALK_FULL")
+            synthesizeCombinedStride(&anims, pre + "FLY1", pre + "FLY2", pre + "FLY_FULL")
             synthesizeCombinedStride(&anims, pre + "WALKA1", pre + "WALKA2", pre + "WALKA")
             synthesizeCombinedStride(&anims, pre + "WALKB1", pre + "WALKB2", pre + "WALKB")
         }
@@ -442,7 +446,11 @@ public final class ApdSprite {
                                   s3 + "RUN_FULL", s3 + "RUN", s3 + "RUN1", s3 + "RUN2"]) { return a }
             } else if up == "RUN" {
                 if let a = first([s3 + "RUN_FULL", s3 + "RUN", s3 + "RUN1", s3 + "RUN2",
+                                  s3 + "FLY_FULL", s3 + "FLY", s3 + "FLY1", s3 + "FLY2",
                                   s3 + "WALK_FULL", s3 + "WALK", s3 + "WALK1"]) { return a }
+            } else if up == "FLY" {
+                if let a = first([s3 + "FLY_FULL", s3 + "FLY", s3 + "FLY1", s3 + "FLY2",
+                                  s3 + "RUN_FULL", s3 + "RUN", s3 + "RUN1"]) { return a }
             }
             if let a = anims[s3 + up] { return a }
             if let a = anims[s3 + up + "1"] { return a }

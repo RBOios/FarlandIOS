@@ -153,7 +153,9 @@ public final class SoftwareRenderer {
                          nowMs: Int64 = 0) {
         ft1PaletteStep = ft1Step
         behindTerrainActive = false
-        clear(argb(-16117990))
+        // Android v1.0.51: on bounded sea-background maps the margin outside the room is pure black,
+        // matching the room walls, so combat shake cannot flash bright sea at the edges.
+        clear(map.seaFrames != nil && map.hasExplicitCamBounds ? argb(-16777216) : argb(-16117990))
         worldScaleX = 1; worldScaleY = 1
         worldLeft = Float(camX); worldTop = Float(camY)
         drawMapBackground(map, camX: camX, camY: camY, isFt2: isFt2, nowMs: nowMs)
@@ -177,13 +179,30 @@ public final class SoftwareRenderer {
         if w == 1 && h == 1 {
             clear(bg.getPixel(0, step))
         } else if map.seaFrames != nil || (w <= 64 && h <= 64) {
+            // Tiny seamless backdrop tile (FT1 STAGE24/76/77) or FT2 sea backdrop (STAGE33/42/48/57).
+            // Android v1.0.51: on bounded FT2 indoor maps (STAGE42 boathouse) clip sea tiling to the
+            // room rectangle so screen shake can never flash sea water outside the black room walls.
+            let boundedSea = map.seaFrames != nil && map.hasExplicitCamBounds
+            let clipX0 = boundedSea ? max(0, map.camMinX - i) : 0
+            let clipY0 = boundedSea ? max(0, map.camMinY - i2) : 0
+            let clipX1 = boundedSea ? min(640, map.camMaxX - i) : 640
+            let clipY1 = boundedSea ? min(480, map.camMaxY - i2) : 480
             var y = -floorMod(i2, h)
-            while y < 480 {
-                var x = -floorMod(i, w)
-                while x < 640 {
-                    bg.blit(&fb, dstW: 640, dstH: 480, dx: x, dy: y, sx: 0, sy: 0, w: w, h: h,
-                            keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255, eventStep: step)
-                    x += w
+            while y < clipY1 {
+                let sy0 = max(0, clipY0 - y)
+                let sy1 = min(h, clipY1 - y)
+                if sy1 > sy0 {
+                    var x = -floorMod(i, w)
+                    while x < clipX1 {
+                        let sx0 = max(0, clipX0 - x)
+                        let sx1 = min(w, clipX1 - x)
+                        if sx1 > sx0 {
+                            bg.blit(&fb, dstW: 640, dstH: 480, dx: x + sx0, dy: y + sy0, sx: sx0, sy: sy0,
+                                    w: sx1 - sx0, h: sy1 - sy0, keyIndex: -1, flipH: false,
+                                    useTopLeft: false, alpha: 255, eventStep: step)
+                        }
+                        x += w
+                    }
                 }
                 y += h
             }

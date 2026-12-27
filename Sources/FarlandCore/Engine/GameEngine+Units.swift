@@ -249,7 +249,15 @@ extension GameEngine {
         return hiddenMatch
     }
 
-    /// Android v1.0.5: a KO'd ally standing on (x, y) that a revive item (specialMagicId == 69) may target.
+    /// Android v1.0.51: a consumable that revives a KO'd ally — 각성제/깨어나는 약 (specialMagicId 69)
+    /// plus 보드카/브랜디/엘릭서/에리쿠사 (specialParam2 == 1).
+    public static func isReviveConsumable(_ item: GameData.ItemDef?) -> Bool {
+        guard let item = item else { return false }
+        return item.category == GameData.ItemDef.CAT_CONSUMABLE
+            && (item.specialMagicId == 69 || item.specialParam2 == 1)
+    }
+
+    /// Android v1.0.5: a KO'd ally standing on (x, y) that a revive item may target.
     public func findRevivableAllyAt(_ user: Unit?, _ x: Int, _ y: Int) -> Unit? {
         guard let user = user else { return nil }
         for u in units {
@@ -406,6 +414,7 @@ extension GameEngine {
         unit.walkQueue.removeAll()
         if let path = path, path.count > 1 {
             for i in 1..<path.count { unit.walkQueue.append(path[i]) }
+            // Battle movement uses the full left+right RUN stride, or TAKE_OFF/FLY/TOUCH_DOWN for FT2 flyers.
             unit.activeAnimName = "RUN"
             unit.battleRun = true
             unit.animLoop = true
@@ -417,6 +426,13 @@ extension GameEngine {
                 unit.flightElapsedMs = 0
                 unit.activeAnimName = "JUMP1"
                 unit.animLoop = false
+            } else if isFt2FlyerMove(unit) {
+                // Android v1.0.49: FT2 flyers (Radish CHAR_04B, Harpy CHAR_47B, flying bosses, Levitate)
+                // have no RUN1/RUN2; they TAKE_OFF1 -> TAKE_OFF2 (lift 48px) -> FLY1/FLY2 -> TOUCH_DOWN2 -> TOUCH_DOWN1.
+                unit.flightPhase = 1
+                unit.flightLift = 0
+                unit.flightElapsedMs = 0
+                setFlightPhase(unit, 1, "TAKE_OFF1", nowMs)
             }
             beginNextWalkStep(unit)
         }
@@ -429,6 +445,18 @@ extension GameEngine {
         return data?.getRace(u.raceId)?.isFlying() ?? false
     }
 
+    /// Android v1.0.49: true for FT2 flying units (Radish/Harpy/Succubus/flying bosses or Levitate)
+    /// that move via TAKE_OFF/FLY/TOUCH_DOWN instead of the spear-thrust RUN fallback.
+    public func isFt2FlyerMove(_ u: Unit) -> Bool {
+        guard isFt2(), let data = data else { return false }
+        guard let spB = getSpriteCached(String(format: "char_%02ldb", u.raceId)),
+              spB.hasExactOrPrefixedAnim("FLY") else { return false }
+        if u.isFlying(data) { return true }
+        return !spB.hasExactOrPrefixedAnim("RUN")
+    }
+
+    private func flightCruiseClip(_ u: Unit) -> String { isFt2FlyerMove(u) ? "FLY" : "RUN" }
+
     private func flightClipMs(_ u: Unit, _ clip: String, _ fallback: Int) -> Int {
         if let a = getSpriteForUnit(u, clip)?.findAnim(clip, u.dir), a.totalDurationMs > 0 { return a.totalDurationMs }
         return fallback
@@ -438,39 +466,48 @@ extension GameEngine {
         u.flightPhase = phase
         u.flightElapsedMs = 0
         u.animStartMs = nowMs
-        u.animLoop = clip == "RUN"
-        let has = getSpriteForUnit(u, clip)?.findAnim(clip, u.dir) != nil
-        u.activeAnimName = has ? clip : "RUN"
+        let cruise = flightCruiseClip(u)
+        u.animLoop = clip == cruise
+        // Android v1.0.49: a flyer sheet without the takeoff/landing clip keeps its cruise pose (RUN or FLY).
+        let has = getSpriteForUnit(u, clip)?.hasExactOrPrefixedAnim(clip) ?? false
+        u.activeAnimName = has ? clip : cruise
     }
 
     /// Advances takeoff/landing; returns true while the unit must stay on its tile.
     func updateFlight(_ u: Unit, _ stepMs: Float, _ nowMs: Int64) -> Bool {
+        // Android v1.0.49: FT2 flyers use TAKE_OFF/FLY/TOUCH_DOWN where FT1 flyers use JUMP/RUN/DOWN.
+        let ft2Fly = isFt2FlyerMove(u)
+        let cTakeoff1 = ft2Fly ? "TAKE_OFF1" : "JUMP1"
+        let cTakeoff2 = ft2Fly ? "TAKE_OFF2" : "JUMP2"
+        let cCruise = ft2Fly ? "FLY" : "RUN"
+        let cLand2 = ft2Fly ? "TOUCH_DOWN2" : "DOWN2"
+        let cLand1 = ft2Fly ? "TOUCH_DOWN1" : "DOWN1"
         switch u.flightPhase {
         case 1:
             u.flightElapsedMs += stepMs
-            if Int(u.flightElapsedMs) >= flightClipMs(u, "JUMP1", 50) { setFlightPhase(u, 2, "JUMP2", nowMs) }
+            if Int(u.flightElapsedMs) >= flightClipMs(u, cTakeoff1, 50) { setFlightPhase(u, 2, cTakeoff2, nowMs) }
             return true
         case 2:
             u.flightElapsedMs += stepMs
-            let dur = flightClipMs(u, "JUMP2", 300)
+            let dur = flightClipMs(u, cTakeoff2, 300)
             u.flightLift = Self.ft1FlightLiftPx * min(1, u.flightElapsedMs / Float(dur))
             if Int(u.flightElapsedMs) >= dur {
                 u.flightLift = Self.ft1FlightLiftPx
-                setFlightPhase(u, 3, "RUN", nowMs)
+                setFlightPhase(u, 3, cCruise, nowMs)
             }
             return true
         case 4:
             u.flightElapsedMs += stepMs
-            let dur = flightClipMs(u, "DOWN2", 300)
+            let dur = flightClipMs(u, cLand2, 300)
             u.flightLift = Self.ft1FlightLiftPx * max(0, 1 - u.flightElapsedMs / Float(dur))
             if Int(u.flightElapsedMs) >= dur {
                 u.flightLift = 0
-                setFlightPhase(u, 5, "DOWN1", nowMs)
+                setFlightPhase(u, 5, cLand1, nowMs)
             }
             return true
         case 5:
             u.flightElapsedMs += stepMs
-            if Int(u.flightElapsedMs) >= flightClipMs(u, "DOWN1", 100) {
+            if Int(u.flightElapsedMs) >= flightClipMs(u, cLand1, 100) {
                 u.flightPhase = 0
                 u.flightLift = 0
                 u.isWalking = false
@@ -487,13 +524,16 @@ extension GameEngine {
     }
 
     /// Android v1.0.12: time of one battle movement tile — half of the merged RUN1+RUN2 stride (or one RUN1 clip), else 200 ms.
+    /// Android v1.0.49: FT2 flyers time their tiles by the FLY1+FLY2 / FLY_FULL stride instead.
     func battleStepMs(_ u: Unit) -> Int {
-        guard let sprite = getSpriteForUnit(u), let clip = sprite.findAnim("RUN", u.dir) else { return 200 }
+        let moveClip = isFt2FlyerMove(u) ? "FLY" : "RUN"
+        guard let sprite = getSpriteForUnit(u, moveClip), let clip = sprite.findAnim(moveClip, u.dir) else { return 200 }
         let name = clip.name.uppercased()
         let ms: Int
-        if name.hasSuffix("RUN_FULL") { ms = clip.totalDurationMs / 2 }
-        else if name.hasSuffix("RUN1") || name.hasSuffix("RUN2") { ms = clip.totalDurationMs }
-        else { ms = 200 }
+        if name.hasSuffix("RUN_FULL") || name.hasSuffix("FLY_FULL") { ms = clip.totalDurationMs / 2 }
+        else if name.hasSuffix("RUN1") || name.hasSuffix("RUN2") || name.hasSuffix("FLY1") || name.hasSuffix("FLY2") {
+            ms = clip.totalDurationMs
+        } else { ms = 200 }
         return max(60, min(400, ms))
     }
 
@@ -502,7 +542,7 @@ extension GameEngine {
     public func battleRunRate() -> Float { (isFt2() && config.ft2CalmRunPace) ? 0.625 : 1.0 }
 
     public static func runsAtGameSpeed(_ u: Unit) -> Bool {
-        u.isWalking && u.battleRun && (u.activeAnimName == "RUN" || u.flightPhase != 0)
+        u.isWalking && u.battleRun && (u.activeAnimName == "RUN" || u.activeAnimName == "FLY" || u.flightPhase != 0)
     }
 
     func beginNextWalkStep(_ unit: Unit) {
@@ -511,7 +551,7 @@ extension GameEngine {
             unit.walkFromX = unit.mapX
             unit.walkFromY = unit.mapY
             unit.walkProgress = 0
-            setFlightPhase(unit, 4, "DOWN2", lastUpdateNowMs)
+            setFlightPhase(unit, 4, isFt2FlyerMove(unit) ? "TOUCH_DOWN2" : "DOWN2", lastUpdateNowMs)
             return
         }
         if unit.walkQueue.isEmpty {
@@ -558,13 +598,15 @@ extension GameEngine {
         revertWalkSheetToStand(unit)
     }
 
-    /// Android v1.0.31: when a unit finishes walking while still pointing at a combat/walk sheet (stage 10
+    /// Android v1.0.31: when a unit finishes walking while still pointing at a combat/walk 'b' sheet (stage 10
     /// soldier's char_21b, which has no STAND/SET and falls back to looping B.ATTACK1 — spear swing
     /// battle11.wav through the King York dialogue), switch back to its 'a' sheet.
+    /// Android v1.0.49: ONLY 'b' sheets revert — never overwrite specialized cutscene sheets
+    /// (FT2 Alice's char_02m wounded/dying sheet in the boathouse must not become a battle pose).
     func revertWalkSheetToStand(_ unit: Unit) {
         if let custom = unit.customApdName, !custom.isEmpty {
             let low = custom.lowercased()
-            if GameEngine.isCharSheetName(low), !low.hasSuffix("a") {
+            if GameEngine.isCharSheetName(low), low.hasSuffix("b") {
                 let cur = getSpriteCached(low)
                 if cur == nil || (!cur!.hasExactOrPrefixedAnim("STAND") && !cur!.hasExactOrPrefixedAnim("SET")) {
                     let baseA = String(low.dropLast()) + "a"
@@ -574,7 +616,7 @@ extension GameEngine {
                     }
                 }
             }
-        } else if unit.spriteSuffix != "a" {
+        } else if unit.spriteSuffix == "b" {
             let cur = getSpriteCached(unit.getSpriteAssetName())
             if cur == nil || (!cur!.hasExactOrPrefixedAnim("STAND") && !cur!.hasExactOrPrefixedAnim("SET")) {
                 unit.spriteSuffix = "a"
@@ -617,9 +659,10 @@ extension GameEngine {
 
     public func refreshAllUnitsForTurn() {
         for u in units {
-            // Android v1.0.30: event props (effect APDs like FT1 EVENT06's BURST.APD uid 4000, T.T.'s CHAR_16G
-            // shadows) take no turns. Resetting them to a looping SET replayed Karin's flame burst forever.
-            if let u = u, u.team == Unit.TEAM_OBJECT, u.customApdName != nil { continue }
+            // Android v1.0.30/v1.0.49: event props (effect APDs like FT1 EVENT06's BURST.APD uid 4000,
+            // FT2 HITMARK.APD uid 100, T.T.'s CHAR_16G shadows) take no turns, whatever their team.
+            // Resetting them to a looping SET replayed effects/hit sounds forever.
+            if let u = u, u.slotIndex >= 10, u.customApdName != nil { continue }
             if let u = u, u.isActive(), u.isAlive() {
                 // Android v1.0.31: a hidden hero (FT2 STAGE026 Karin/Alice, status 9 불가시, while Al duels
                 // Sara) stays out of the turn — a turn refresh / OP 0x23 must not revive canMove/canAct,
@@ -638,6 +681,12 @@ extension GameEngine {
                 u.dashDir = -1
                 u.activeAnimName = "SET"
                 u.animLoop = true
+            } else if let u = u, u.isActive(), !u.isAlive(), u.isPlayerControlled(), u.visible {
+                // Android v1.0.51: a KO'd ally stays turn-held so restoreCuredAllies() can hand the
+                // turn back the moment a revive lands, instead of waking up already turn-ended.
+                u.canMove = false
+                u.canAct = false
+                u.turnHeldByStatus = true
             }
         }
     }
@@ -679,6 +728,12 @@ extension GameEngine {
             }
             return false
         }
+        // Android v1.0.49: equipment prefers visible/present party heroes first, so it never lands
+        // on an absent/kidnapped ally (유괴된 아리스) and vanishes with her.
+        for i in 0..<10 {
+            if let u = units[i], u.isPlayerControlled(), u.visible,
+               u.status != Unit.STATUS_CHARM, u.addToBag(itemId) { return true }
+        }
         for i in 0..<10 {
             if units[i]!.isPlayerControlled() && units[i]!.addToBag(itemId) { return true }
         }
@@ -704,13 +759,19 @@ extension GameEngine {
         return false
     }
 
-    public func consumePartyBagSlot(_ slot: Int) {
-        if slot < 0 || slot >= 80 || bagItemIds[slot] == 0 { return }
-        bagItemCounts[slot] -= 1
+    public func consumePartyBagSlot(_ slot: Int) { consumePartyBagSlot(slot, 1) }
+
+    /// Android v1.0.50: consume up to `count` from a party-bag slot (shop bulk sell); returns how many were taken.
+    @discardableResult
+    public func consumePartyBagSlot(_ slot: Int, _ count: Int) -> Int {
+        if slot < 0 || slot >= 80 || bagItemIds[slot] == 0 || count <= 0 { return 0 }
+        let taken = min(count, bagItemCounts[slot])
+        bagItemCounts[slot] -= taken
         if bagItemCounts[slot] <= 0 {
             bagItemIds[slot] = 0
             bagItemCounts[slot] = 0
         }
+        return taken
     }
 
     public func openShopFromEvent(_ items: [Int]) { ui?.openShop(items) }
@@ -732,6 +793,8 @@ extension GameEngine {
         checkCompletedTurnAfterEvent = false
         triggeredEvents.remove("complete")
         eventVm.stop()
+        // Android v1.0.49: FT.EXE 0x41998e / FT2.EXE 0x402370 OP 0x1D always resets the turn counter to 1.
+        if fullRestore { currentTurn = 1 }
         for i in 0..<50 {
             if let u = units[i], u.isActive() {
                 if i >= 10 && (u.team == 7 || u.team == Unit.TEAM_NPC_ALLY) && u.customApdName != nil {

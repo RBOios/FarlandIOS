@@ -2,9 +2,10 @@
 // SFBAudioEngine's `AudioPlayer` (package pinned in project.yml). Only .ogg goes through here; mp3 / mid keep using
 // AVAudioPlayer / AVMIDIPlayer in IosAudio.
 //
-// * Looping: SFBAudioEngine reports `audioPlayerEndOfAudio(_:)` when a track has finished rendering; we start the same file again
-//   (Java's MediaPlayer used `setLooping(true)`). The restart is hopped onto IosAudio's serial queue so it never runs inside the
-//   player's own callback (the library documents re-entrancy limits for some callbacks).
+// * Looping: SFBAudioEngine reports `audioPlayerEndOfAudio(_:)` when a track has finished rendering; a looping track starts
+//   the same file again (Java's MediaPlayer `setLooping`), a non-looping original track (Android v1.0.50) just ends and
+//   clears `url` so resumeIfStopped cannot restart it. The restart is hopped onto IosAudio's serial queue so it never runs
+//   inside the player's own callback (the library documents re-entrancy limits for some callbacks).
 // * Volume: `AudioPlayer.setVolume` is macOS-only (kHALOutputParam_Volume), so the BGM fades drive the player's
 //   `mainMixerNode.outputVolume` instead (iOS-safe, same effect for a single music stream).
 // * Interruptions (phone call, Siri): SFBAudioEngine pauses and resumes by itself as long as the AVAudioSession is active
@@ -17,8 +18,11 @@ import SFBAudioEngine
 final class OggBgmPlayer: NSObject, AudioPlayer.Delegate {
     private let player = AudioPlayer()
     private let queue: DispatchQueue
-    /// The track that is looping right now; nil when stopped. Only touched on `queue`.
+    /// The track that is playing right now; nil when stopped or a non-looping track ended.
+    /// Only touched on `queue`.
     private var url: URL?
+    /// Whether `url` restarts at its end (false = original non-looping track, plays once).
+    private var loop = true
 
     init(queue: DispatchQueue) {
         self.queue = queue
@@ -26,13 +30,14 @@ final class OggBgmPlayer: NSObject, AudioPlayer.Delegate {
         player.delegate = self
     }
 
-    /// True while an ogg track is (supposed to be) looping.
+    /// True while an ogg track is (supposed to be) playing.
     var isActive: Bool { url != nil }
 
     /// Starts `url` from the beginning. Returns false when the file cannot be decoded (the caller falls through to the next candidate).
     @discardableResult
-    func start(_ url: URL) -> Bool {
+    func start(_ url: URL, loop: Bool = true) -> Bool {
         self.url = url
+        self.loop = loop
         do {
             try player.play(url)
             return true
@@ -63,6 +68,10 @@ final class OggBgmPlayer: NSObject, AudioPlayer.Delegate {
     func audioPlayerEndOfAudio(_ audioPlayer: AudioPlayer) {
         queue.async { [weak self] in
             guard let self = self, let url = self.url else { return }
+            guard self.loop else {
+                self.url = nil   // non-looping track finished: stay finished
+                return
+            }
             do { try self.player.play(url) } catch { self.url = nil }
         }
     }

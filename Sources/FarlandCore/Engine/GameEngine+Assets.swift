@@ -272,7 +272,9 @@ extension GameEngine {
             }
             return custom
         }
-        if sub.hasPrefix("WALK") || sub.hasPrefix("RUN") || sub.hasPrefix("ROLL") {
+        // Android v1.0.49: FT2 flyer clips (FLY/TAKE_OFF/TOUCH_DOWN) live on the 'b' sheet like RUN.
+        if sub.hasPrefix("WALK") || sub.hasPrefix("RUN") || sub.hasPrefix("ROLL")
+            || sub.hasPrefix("FLY") || sub.hasPrefix("TAKE_OFF") || sub.hasPrefix("TOUCH_DOWN") {
             if !isFt2() && (sub.hasPrefix("WALK") || sub.hasPrefix("ROLL")),
                let d = raceSheet(unit, "d"), d.hasExactOrPrefixedAnim(sub) {
                 return d

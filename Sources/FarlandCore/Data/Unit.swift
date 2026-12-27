@@ -21,6 +21,8 @@ public final class Unit {
 
     public var aiState = 0
     public var awaitingPropAnimation = false
+    /// Android v1.0.49: FT2 SUB 2(uid, flag) — explicitly show a ground shadow beneath a spawned cutscene prop.
+    public var forceEventShadow = false
     public var baseAgi = 0, baseAtk = 0, baseDef = 0, baseInt = 0, baseMdef = 0
     public var buffAgi = 0, buffAtk = 0, buffDef = 0, buffInt = 0, buffMdef = 0
     public var buffElemFW = 0, buffElemLD = 0, buffElemWE = 0
@@ -172,6 +174,27 @@ public final class Unit {
         }
     }
 
+    /// Android v1.0.51 `Unit.reviveToBattle`: revives a knocked-out unit cleanly back into battle
+    /// (Resurrection #41/#69, Sacrifice #64, 각성제/깨어나는 약/보드카/브랜디/엘릭서/에리쿠사).
+    /// Restores standing pose and both turn flags for player heroes so a revived ally does not
+    /// wake up in a turn-ended state.
+    public func reviveToBattle(_ newHp: Int) {
+        status = Unit.STATUS_NORMAL
+        visible = true
+        curHp = max(1, min(maxHp, newHp))
+        dyingStartMs = 0
+        dyingUntilMs = 0
+        hitFlashUntilMs = 0
+        spriteAlpha = 1
+        activeAnimName = "STAND"
+        animLoop = true
+        if isPlayerControlled() {
+            canMove = true
+            canAct = true
+            turnHeldByStatus = false
+        }
+    }
+
     public func isIncapacitatedForDefeat(_ includeCharm: Bool) -> Bool {
         isImmobileStatus() || (includeCharm && status == 9)
     }
@@ -189,19 +212,23 @@ public final class Unit {
         return "유닛 #\(unitId)"
     }
 
+    /// Android `Unit.getStatusText` (unchanged in v1.0.49, but iOS had drifted): status codes in
+    /// both FT.EXE & FT2.EXE are 4=석화, 5=냉동, 7=매료, 8=마비 — the constant names
+    /// (STATUS_PARALYZE/PETRIFY/CONFUSE/FREEZE) do not match the displayed names.
     public func getStatusText() -> String {
         switch status {
         case 0: return "정상"
-        case 1: return "전투불능"
+        case 1: return "기절"
         case 2: return "독"
-        case 3: return "수면"
-        case 4: return "마비"
-        case 5: return "석화"
+        case 3: return "잠"
+        case 4: return "석화"
+        case 5: return "냉동"
         case 6: return "침묵"
-        case 7: return "혼란"
-        case 8: return "동결"
-        case 9: return "매혹"
-        case 11: return "부유"
+        case 7: return "매료"
+        case 8: return "마비"
+        case 9: return ft2Unit ? "불가시" : "상태9"
+        case 10: return ft2Unit ? "준민" : "상태10"
+        case 11: return "비행"
         default: return "상태\(status)"
         }
     }

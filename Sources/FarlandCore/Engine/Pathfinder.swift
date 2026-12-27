@@ -173,11 +173,16 @@ public enum Pathfinder {
             }
         }
 
+        // Collect valid landing tiles (Android v1.0.49, FT.EXE 0x43a7b7 / FT2.EXE: cannot end on
+        // another living non-object unit OR on a blockA/blockB obstacle tile such as trees,
+        // gardens, walls — flyers may fly OVER blockB but must land on open ground).
         for y in 0..<n {
             for x in 0..<n {
                 let i = (y * n) + x
                 if best[i] > 0 {
-                    if (x == unit.mapX && y == unit.mapY) || occupied[i] == nil {
+                    let t = map.getTile(x, y)
+                    if (x == unit.mapX && y == unit.mapY)
+                        || (occupied[i] == nil && t != nil && t!.blockA == 0 && t!.blockB == 0) {
                         mm.reachableTiles.append([x, y])
                     } else {
                         mm.cost[i] = unreachable

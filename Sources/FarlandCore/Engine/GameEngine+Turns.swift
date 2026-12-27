@@ -116,6 +116,19 @@ extension GameEngine {
     public func triggerStageClear() {
         ui?.closeAllOverlays()
         clearHighlights()
+        // Android v1.0.49: revive KO'd party heroes to a standing pose before the post-battle
+        // complete cutscene, so a fallen ally does not lie in the DEAD pose through the next scenes.
+        for i in 0..<10 {
+            if let u = units[i], u.isActive(), u.isPlayerControlled(), u.status == Unit.STATUS_DEAD {
+                u.status = Unit.STATUS_NORMAL
+                u.curHp = max(1, u.curHp)
+                u.dyingStartMs = 0
+                u.dyingUntilMs = 0
+                u.hitFlashUntilMs = 0
+                u.activeAnimName = "STAND"
+                u.animLoop = true
+            }
+        }
         if !tryTriggerStageEvent("complete") { onStageCompleted() }
     }
 
@@ -203,11 +216,9 @@ extension GameEngine {
         }
         state = .battlePlayer
         checkBattleEndConditions()
-        if state == .battlePlayer, let u = unit, u.isPlayerControlled(), u.isAlive(), isFt2() {
-            beginPostActionFacing(u)
-        } else {
-            finishUnitTurnKeepState(unit)
-        }
+        // Android v1.0.49: FT2 aligned with FT1 — acting after moving/setting facing no longer
+        // prompts a redundant second facing step (WAIT_DIR).
+        finishUnitTurnKeepState(unit)
     }
 
     func finishUnitTurnKeepState(_ unit: Unit?) {
@@ -318,6 +329,14 @@ extension GameEngine {
         if waitDirInPlaceMove {
             waitDirInPlaceMove = false
             if !cheats.infiniteActions { u.canMove = false }
+            // Android v1.0.50: confirming a facing in place still checks for treasure discovery/pickup.
+            checkTreasureAt(u)
+            if state == .event {
+                selectedUnit = nil
+                clearHighlights()
+                battleSub = .idle
+                return
+            }
             if !u.canAct {
                 finishUnitTurn(u)
             } else {
@@ -419,60 +438,82 @@ extension GameEngine {
 
     public func checkTreasureAt(_ unit: Unit?) {
         guard let unit = unit, unit.isPlayerControlled() else { return }
+        // Android v1.0.49/v1.0.50, exact FT.EXE (0x423a00..0x423ba9) & FT2.EXE (0x431f46..0x43209e):
+        // 1) distance == 0: stepping directly onto a treasure (even still hidden) reveals & collects it.
+        // 2) distance == 1: ONLY reveals hidden treasures ("뭔가 찾았다!"); never auto-collects a visible
+        //    chest in FT1 or FT2 (the old FT2 adjacent auto-pickup is gone).
+        var collectedOrTriggered = false
         for u in units {
-            if let u = u, u.isActive(), !u.visible, u.hiddenUntilFound,
-               Pathfinder.manhattan(unit.mapX, unit.mapY, u.mapX, u.mapY) <= 1 {
-                u.hiddenUntilFound = false
-                u.visible = true
-                playWav("find", false)
-                showBanner(isFt2() ? "뭔가 찾았다!" : "뭔가 찾았다！", 1800)
-                return
-            }
-        }
-        for u3 in units {
-            guard let o = u3, o.isActive(), o.visible else { continue }
-            let lootable = o.team == 7
-                || (!isFt2() && (o.raceId == 69 || o.raceId == 70 || o.raceId == 68))
-                || (isFt2() && (o.raceId == 8 || o.raceId == 9))
+            guard let o = u, o.isActive(), isTreasureObject(o) else { continue }
             let dist = Pathfinder.manhattan(unit.mapX, unit.mapY, o.mapX, o.mapY)
-            guard lootable && dist <= 1 else { continue }
-            if o.bag[0] > 0 || o.bag[1] > 0 {
-                guard isFt2() || dist == 0 else { continue }
-                let itemId = o.bag[0]
-                let gold = o.bag[1]
-                let item = itemId > 0 ? data?.getItem(itemId) : nil
-                var got = false
-                if let it = item {
-                    got = (isFt2() || it.category == 3) ? giveItemToParty(itemId, 1) : unit.addToBag(itemId)
-                }
-                if itemId > 0 && !got && gold <= 0 {
-                    showBanner("소지품 칸이 부족합니다!", 2000)
+            guard dist == 0, o.visible || o.hiddenUntilFound, o.bag[0] > 0 || o.bag[1] > 0 else { continue }
+            if o.hiddenUntilFound {
+                o.hiddenUntilFound = false
+                o.visible = true
+            }
+            let itemId = o.bag[0]
+            let gold = o.bag[1]
+            let item = itemId > 0 ? data?.getItem(itemId) : nil
+            // Equipment goes to the collector's own bag first (FT1 & FT2; e.g. Radish picking up the
+            // Protect Ring in FT2 STAGE042), falling back to the party only if that bag is full.
+            var received = false
+            if let it = item {
+                if it.category == GameData.ItemDef.CAT_CONSUMABLE {
+                    received = giveItemToParty(itemId, 1)
                 } else {
-                    o.bag[1] = 0
-                    if got || itemId <= 0 {
-                        o.bag[0] = 0
-                        o.equipWeapon = 0
-                        o.visible = false
-                        o.status = 1
-                    }
-                    var msg = ""
-                    if got, let it = item { msg += gotItemMessage(unit, it.name) }
-                    if gold > 0 {
-                        addGold(gold)
-                        if !msg.isEmpty { msg += "  " }
-                        msg += gotGoldMessage(gold)
-                    }
-                    if itemId > 0 && !got {
-                        if !msg.isEmpty { msg += "  " }
-                        msg += isFt2() ? "그러나, 더이상 갖고 있을 수가 없었다." : "소지품 칸이 부족합니다!"
-                    }
-                    playWav("find", false)
-                    showBanner(msg, 2000)
-                    if isFt2() && got { _ = tryTriggerEventInFile(99, String(format: "get%03d", itemId)) }
+                    received = unit.addToBag(itemId) || (isFt2() && giveItemToParty(itemId, 1))
                 }
-            } else if !isFt2() && o.raceId == 68 && !triggeredEvents.contains("signboard")
-                        && tryTriggerEventInFile(99, "signboard") {
-                triggeredEvents.insert("signboard")
+            }
+            if itemId > 0 && !received && gold <= 0 {
+                showBanner("소지품 칸이 부족합니다!", 2000)
+                continue
+            }
+            o.bag[1] = 0
+            if received || itemId <= 0 {
+                o.bag[0] = 0
+                o.equipWeapon = 0
+                o.visible = false
+                o.curHp = 0
+                o.status = Unit.STATUS_DEAD
+                // Android v1.0.49: clear the collected slot completely so a later FT2 SUB 18(1)
+                // (마크도갈 집 악마 침입) can never resurrect a collected chest.
+                if o.slotIndex >= 10 { o.unitId = 0 }
+            }
+            var msg = ""
+            if received, let it = item { msg += gotItemMessage(unit, it.name) }
+            if gold > 0 {
+                addGold(gold)
+                if !msg.isEmpty { msg += "  " }
+                msg += gotGoldMessage(gold)
+            }
+            if itemId > 0 && !received {
+                if !msg.isEmpty { msg += "  " }
+                msg += isFt2() ? "그러나, 더이상 갖고 있을 수가 없었다." : "소지품 칸이 부족합니다!"
+            }
+            playWav("find", false)
+            showBanner(msg, 2000)
+            collectedOrTriggered = true
+            // FT2 rare item pickup event (EVENT99.DAT get122/get126/get164)
+            if isFt2() && received { _ = tryTriggerEventInFile(99, String(format: "get%03d", itemId)) }
+        }
+        // Pass 2: discover hidden treasures adjacent (distance == 1); inspect adjacent FT1 signposts.
+        for u in units {
+            guard let o = u, o.isActive() else { continue }
+            let dist = Pathfinder.manhattan(unit.mapX, unit.mapY, o.mapX, o.mapY)
+            if dist == 1 && !o.visible && o.hiddenUntilFound {
+                // FT.EXE 0x423b41 / FT2.EXE 0x432076: FIND.WAV, clear the hidden status, "뭔가 찾았다!".
+                o.hiddenUntilFound = false
+                o.visible = true
+                if !collectedOrTriggered {
+                    playWav("find", false)
+                    showBanner(isFt2() ? "뭔가 찾았다!" : "뭔가 찾았다！", 1800)
+                }
+            } else if !isFt2() && o.visible && o.raceId == 0x44 && dist <= 1
+                        && o.bag[0] <= 0 && o.bag[1] <= 0 && !triggeredEvents.contains("signboard") {
+                // FT1 signpost inspection event (EVENT99.DAT signboard)
+                if tryTriggerEventInFile(99, "signboard") {
+                    triggeredEvents.insert("signboard")
+                }
             }
         }
     }

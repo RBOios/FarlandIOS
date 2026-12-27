@@ -116,6 +116,31 @@ public final class EventScript {
                 }
             }
         }
+        // Android v1.0.50: FT1 restart labels never contain OP 0x0E; fall back to the last BGM
+        // set before battle start (OP 0x1D) in begin/outfield, so a loaded FT1 save with a
+        // missing BGM id still plays the stage's battle theme instead of the BGM 2 default.
+        if result[1] < 0 {
+            var startOff = s.findLabel("begin")
+            if startOff < 0 { startOff = s.findLabel("outfield") }
+            if startOff >= 0 {
+                var lastBgm = -1
+                var i = startOff
+                while i + 2 < s.code.count {
+                    if s.code[i] != 0xFF { i += 1; continue }
+                    let op = s.code[i + 1]
+                    if op == 0x0E {
+                        let b = Int(Int8(bitPattern: s.code[i + 2]))
+                        if b >= 0 && b < 0x40 { lastBgm = b }
+                        i += 3
+                    } else if op == 0x1D {
+                        if lastBgm >= 0 { result[1] = lastBgm }
+                        break
+                    } else {
+                        i += 1
+                    }
+                }
+            }
+        }
         return result
     }
 }

@@ -123,7 +123,7 @@ final class V1057Tests: XCTestCase {
         XCTAssertEqual(FarlandCore.Unit.STATUS_CONFUSE, 7)
         let u = FarlandCore.Unit()
         u.status = 6; XCTAssertEqual(u.getStatusText(), "침묵")
-        u.status = 7; XCTAssertEqual(u.getStatusText(), "혼란")
+        u.status = 7; XCTAssertEqual(u.getStatusText(), "매료")
     }
 
     func testFt1HostileFlipsWhenAttackerConfused() {

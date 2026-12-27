@@ -55,11 +55,37 @@ extension GameEngine {
         return findAnyUnitOrObjectAt(x, y) != nil
     }
 
+    /// Android v1.0.49: D-pad/stick cursor traversal — step smoothly across interior obstacle/wall/water
+    /// tiles (blockA != 0 or terrain == 0) whenever playable ground lies further along the movement
+    /// direction (or orthogonally next to a painted obstacle), while still blocking the empty outer
+    /// sky past the edge of the battlefield.
+    public func canStepCursorOnto(_ nx: Int, _ ny: Int, _ dx: Int, _ dy: Int) -> Bool {
+        guard let map = currentMap, map.inBounds(nx, ny) else { return false }
+        if isCursorTile(nx, ny) { return true }
+        guard let t = map.getTile(nx, ny) else { return false }
+        let sx = dx.signum()
+        let sy = dy.signum()
+        if sx != 0 || sy != 0 {
+            var step = 1
+            while step < map.gridSize {
+                let fx = nx + sx * step
+                let fy = ny + sy * step
+                if !map.inBounds(fx, fy) { break }
+                if isCursorTile(fx, fy) { return true }
+                step += 1
+            }
+        }
+        if !t.parts.isEmpty {
+            for d in 0..<4 where isCursorTile(nx + Pathfinder.DX[d], ny + Pathfinder.DY[d]) { return true }
+        }
+        return false
+    }
+
     func moveCursor(_ dx: Int, _ dy: Int) {
         guard let map = currentMap else { return }
         let x = max(0, min(map.gridSize - 1, cursorX + dx))
         let y = max(0, min(map.gridSize - 1, cursorY + dy))
-        if isCursorTile(x, y) {
+        if (x != cursorX || y != cursorY) && canStepCursorOnto(x, y, dx, dy) {
             cursorX = x
             cursorY = y
             keepCursorInView()
@@ -294,7 +320,7 @@ extension GameEngine {
             guard let unit = selectedUnit, selectedConsumableBagIdx >= 0,
                   isTileInList(actionHighlightTiles, cursorX, cursorY) else { return }
             let selItem = (selectedConsumableBagIdx < bagItemIds.count) ? data?.getItem(bagItemIds[selectedConsumableBagIdx]) : nil
-            let isRevive = (selItem?.specialMagicId == 69)
+            let isRevive = GameEngine.isReviveConsumable(selItem)   // Android v1.0.51
             var found: Unit? = isRevive ? findRevivableAllyAt(unit, cursorX, cursorY) : nil
             if found == nil { found = findUnitAt(cursorX, cursorY) }
             // Never apply a non-revive item to a KO'd ally.
@@ -749,8 +775,9 @@ extension GameEngine {
         actionHighlightSupport = true
         cursorX = unit.mapX
         cursorY = unit.mapY
-        // Android v1.0.5: for revive items (각성제 / 깨어나는 약) auto-focus an adjacent KO'd ally.
-        if let it = data?.getItem(bagItemIds[bagIndex]), it.specialMagicId == 69 {
+        // Android v1.0.5/v1.0.51: for revive items (각성제/깨어나는 약/보드카/브랜디/엘릭서/에리쿠사)
+        // auto-focus an adjacent KO'd ally.
+        if GameEngine.isReviveConsumable(data?.getItem(bagItemIds[bagIndex])) {
             for t in (actionHighlightTiles ?? []) where findRevivableAllyAt(unit, t[0], t[1]) != nil {
                 cursorX = t[0]; cursorY = t[1]
                 break

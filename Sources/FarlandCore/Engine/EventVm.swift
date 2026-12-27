@@ -59,6 +59,10 @@ public final class EventVm {
     private var activeVisualIdx = 0
     private var nextVisualFrameMs: Int64 = 0
     private var activeVisualSceneId = -1
+    /// Android v1.0.50: an OP 0x34 visual scene holds its final frame until the user confirms.
+    private var waitingForVisualConfirm = false
+    /// Android v1.0.50: a dialogue voice was played since the last WAV("") stop (see opcode 16).
+    private var voicePlayedSinceStop = false
     private var ft2OpeningActive = false
     private var ft2OpCut = 0
     private var ft2OpTick = 0
@@ -103,7 +107,8 @@ public final class EventVm {
     // MARK: - queries
 
     public func isRunning() -> Bool { running }
-    public func isWaitingForClick() -> Bool { waitingForClick }
+    public func isWaitingForClick() -> Bool { waitingForClick || waitingForVisualConfirm }
+    public func isWaitingForVisualConfirm() -> Bool { waitingForVisualConfirm }
     public func isActiveBoxTop() -> Bool { activeBoxIsTop }
     public func isWaitingForYesNo() -> Bool { waitingForYesNo }
 
@@ -142,6 +147,7 @@ public final class EventVm {
 
     public func stop() {
         running = false
+        voicePlayedSinceStop = false
         clearWaits()
         topBox.clear()
         bottomBox.clear()
@@ -190,6 +196,7 @@ public final class EventVm {
         activeVisualIdx = 0
         nextVisualFrameMs = 0
         activeVisualSceneId = -1
+        waitingForVisualConfirm = false
         ft2OpeningActive = false
         ft2OpCut = 0
         ft2OpTick = 0
@@ -256,6 +263,7 @@ public final class EventVm {
         activeVisualIdx = 0
         nextVisualFrameMs = 0
         activeVisualSceneId = -1
+        waitingForVisualConfirm = false
         ft2OpeningActive = false
         ft2OpCut = 0
         ft2OpTick = 0
@@ -469,11 +477,13 @@ public final class EventVm {
             return
         }
         if let frames = activeVisualFrames {
-            if now >= nextVisualFrameMs {
-                activeVisualIdx += 1
-                if activeVisualIdx >= frames.count {
-                    finishActiveVisualScene()
+            if !waitingForVisualConfirm && now >= nextVisualFrameMs {
+                if activeVisualIdx + 1 >= frames.count {
+                    // Android v1.0.50: hold the final visual frame (e.g. FT2 day-2 VSL(29) sunset
+                    // view) until the user taps or presses confirm/cancel; no auto-finish.
+                    waitingForVisualConfirm = true
                 } else {
+                    activeVisualIdx += 1
                     loadVisualFrame(activeVisualIdx)
                     nextVisualFrameMs = now + Int64(max(40, 160 / max(1, engine.getEffectiveSpeed())))
                 }
@@ -633,7 +643,9 @@ public final class EventVm {
                         clip += "#"
                         loop = false
                     }
-                    u.startScriptedAnimation(clip, star, now, loop, !ft2)
+                    // Android v1.0.49: both FT.EXE (0x418e7c) and FT2.EXE (0x401c16 -> 0x409e70) apply
+                    // APD M<x>,<y> displacement (FT2 Radish F.TOUCH_DOWN/B.TAKE_OFF, Alice F.RIFT).
+                    u.startScriptedAnimation(clip, star, now, loop, true)
                 }
                 u.awaitingPropAnimation = false
                 u.visible = true
@@ -670,7 +682,23 @@ public final class EventVm {
             var name = script.readAsciiString(&pc)
             var loop = true
             if name.hasPrefix("*") { name = String(name.dropFirst()) } else { loop = false }
-            if name.isEmpty { engine.stopLoopSfx() } else { engine.playWav(name, loop) }
+            if name.isEmpty {
+                // Android v1.0.50: VOICE*.DAT emits WAV("") right after each voiced line to stop that
+                // voice, then a second WAV("") at scene exit to stop looping ambience (*church).
+                // Stopping only the voice when one played keeps *church alive through the dialogue.
+                if voicePlayedSinceStop {
+                    voicePlayedSinceStop = false
+                    engine.stopVoice()
+                } else {
+                    engine.stopLoopSfx()
+                }
+            } else {
+                let low = name.lowercased()
+                let isVoice = !loop && (low.contains("\\") || low.contains("/")
+                    || low.contains("stage") || low.contains("voice"))
+                if isVoice { voicePlayedSinceStop = true }
+                engine.playWav(name, loop)
+            }
             return false
         case 17:
             let id = script.readVarInt(&pc)
@@ -767,13 +795,12 @@ public final class EventVm {
             if ft2 && id == 0 { return false }
             let d = script.readVarInt(&pc)
             if let u = resolveUnit(id), d >= 0 {
-                if !ft2 {
-                    u.visible = true
-                    u.animStartMs = now
-                    if d != 4 { u.dir = d & 3 }
-                } else {
-                    u.dir = d & 3
-                }
+                // Android v1.0.49: both FT.EXE (0x419bf7) and FT2.EXE (0x4023ce -> 0x41ccb0) reload &
+                // show the standing sprite, keeping the current facing when dir == 4 (FT2 Karin stayed
+                // hidden after the warehouse flashback rescue).
+                u.visible = true
+                u.animStartMs = now
+                if d != 4 { u.dir = d & 3 }
                 u.activeAnimName = "STAND"
                 u.animLoop = true
             }
@@ -816,7 +843,22 @@ public final class EventVm {
                 }
             }
             if ft2 {
-                for case let u? in engine.units where u.team == 7 && u.customApdName != nil { u.visible = false }
+                // Android v1.0.49 (FT2.EXE 0x402411..0x402452): clear every temporary cutscene
+                // effect/prop sprite in slots 10..<50 regardless of team (HITMARK.APD uid=100 looped
+                // forever in the guild); effect props are removed outright.
+                for i in 10..<min(50, engine.units.count) {
+                    guard let u = engine.units[i], let apd = u.customApdName else { continue }
+                    u.visible = false
+                    u.activeAnimName = ""
+                    u.animLoop = false
+                    u.forceEventShadow = false
+                    let low = apd.lowercased()
+                    if low == "hitmark" || low == "dumaseff" || low == "trap" {
+                        let fresh = Unit()
+                        fresh.slotIndex = i
+                        engine.units[i] = fresh
+                    }
+                }
             }
             return false
         case 36:
@@ -1311,8 +1353,10 @@ public final class EventVm {
             }
             return false
         case 2:
-            _ = script.readVarInt(&pc)
-            _ = script.readVarInt(&pc)
+            // Android v1.0.49 (FT2.EXE 0x403290): show/hide the ground shadow under a cutscene prop.
+            let uid = script.readVarInt(&pc)
+            let show = script.readVarInt(&pc)
+            if let u = resolveUnit(uid) { u.forceEventShadow = show != 0 }
             return false
         case 3:
             let id = script.readVarInt(&pc)
@@ -1409,8 +1453,10 @@ public final class EventVm {
             return false
         case 18:
             let v = script.readVarInt(&pc)
-            for i in 0..<50 {
+            for i in 0..<min(50, engine.units.count) {
                 if let u = engine.units[i], u.isActive() {
+                    // Android v1.0.49: never unhide dead/collected treasure chests or hidden unfound objects.
+                    if v != 0 && (u.status == Unit.STATUS_DEAD || u.hiddenUntilFound) { continue }
                     u.visible = v != 0
                     if v != 0 && u.status == 9 { u.status = 0 }
                 }

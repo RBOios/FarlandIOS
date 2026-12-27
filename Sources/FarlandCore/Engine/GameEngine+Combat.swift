@@ -478,16 +478,41 @@ extension GameEngine {
 
     // MARK: - magic cast
 
-    /// Android v1.0.31: MAGIC.DAT +0x2e holds the cast sound number; 0 (라라바이 등) plays nothing in both
-    /// FT1 and FT2. The generic "magic" fallback is MAGIC01 (Flame Burst's sound), so a slime's 라라바이
-    /// sounded like Flame Burst.
+    /// Android v1.0.31: MAGIC.DAT +0x2e holds the cast sound number; the generic "magic" fallback is
+    /// MAGIC01 (Flame Burst's sound), so a slime's 라라바이 sounded like Flame Burst.
+    /// Android v1.0.49: #24 라라바이 has sfxId 0 in both FT1 & FT2 (magic00.wav does not exist); play
+    /// the gentle wind/status cue magic11 (shared by Haste/Mute) so sleep magic stays audible.
     func playMagicCastWav(_ magic: GameData.MagicDef) {
-        if !magic.wavName.isEmpty { playWav(magic.wavName, false) }
+        if !magic.wavName.isEmpty {
+            playWav(magic.wavName, false)
+        } else if magic.id == 24 {
+            playWav("magic11", false)
+        }
     }
 
     func executePlayerMagicCast(_ unit: Unit, _ magic: GameData.MagicDef, _ x: Int, _ y: Int) {
         actionInProgressUnit = unit
         clearHighlights()
+        // Android v1.0.50: a hostile magic cast also triggers the boss encounter event (battle99 etc.
+        // -> boss BGM 12), like a physical attack already did.
+        if !magic.isHealingOrSupport() && currentMap != nil {
+            for mt in combat.collectMagicTargets(currentMap, unit, magic, x, y, units) {
+                if mt.isAlive() && unit.isHostileTo(mt) {
+                    lastCombatAttacker = unit
+                    lastCombatDefender = mt
+                    if startBattleEncounter(mt.unitId, unit, mt, { [weak self] in
+                        self?.startPlayerMagicCast(unit, magic, x, y)
+                    }) {
+                        return
+                    }
+                    break
+                }
+            }
+        }
+        startPlayerMagicCast(unit, magic, x, y)
+    }
+
+    private func startPlayerMagicCast(_ unit: Unit, _ magic: GameData.MagicDef, _ x: Int, _ y: Int) {
         let now = currentNowMs()
         let speed = max(1, getEffectiveSpeed())
         // Android v1.0.31: confirming a caster-centered ring on the caster's own tile keeps the facing.

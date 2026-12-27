@@ -146,12 +146,12 @@ final class AndroidV1036Tests: XCTestCase {
     }
 
     func testVoiceNormalizationBoostsQuietSpeechWithSoftLimiting() {
-        // Quiet speech: active RMS 0.05 -> gain capped at 3.5, peaks soft-limited below 1.
+        // Quiet speech: active RMS 0.05 -> gain capped at 4.5 (v1.0.49 threshold relaxation), peaks soft-limited below 1.
         var left = [Float](repeating: 0.05, count: 400)
         left[0] = 0.9
         let right = [Float](repeating: -0.05, count: 400)
         let r = VoiceAudioNormalizer.normalize(left: left, right: right)
-        XCTAssertEqual(r.gain, 3.5, accuracy: 0.001)
+        XCTAssertEqual(r.gain, 4.5, accuracy: 0.001)
         XCTAssertGreaterThan(r.left[1], 0.17)
         XCTAssertLessThan(r.left[0], 1.0)                       // soft limiter, no clipping
         XCTAssertGreaterThan(r.left[0], 28000.0 / 32768.0)

@@ -214,6 +214,21 @@ public final class CustomUi: GameUi {
             guard let u = u, u.isActive(), u.team != 7, u.raceId != 0x44, u.raceId != 69 else { continue }
             if town ? u.team == 0 : u.visible { sheetUnits.append(u) }
         }
+        // Android v1.0.50 (report 2026-12-27): player heroes in exact original PC join order
+        // (FT1: 레온-랄프-브라이언-팜-마시아-카린-오필리아-T.T.-루루; FT2: 카린-알-아리스-사라-라딧슈-루루-리안),
+        // then NPC allies, then enemies in slot order.
+        let ft2 = eng.isFt2()
+        sheetUnits.sort {
+            let ga = $0.isPlayerControlled() ? 0 : ($0.isNpcAlly() ? 1 : 2)
+            let gb = $1.isPlayerControlled() ? 0 : ($1.isNpcAlly() ? 1 : 2)
+            if ga != gb { return ga < gb }
+            if ga == 0 {
+                let ra = CustomUi.partyJoinOrderRank(ft2, $0.unitId)
+                let rb = CustomUi.partyJoinOrderRank(ft2, $1.unitId)
+                if ra != rb { return ra < rb }
+            }
+            return $0.slotIndex < $1.slotIndex
+        }
         sheetUnitIdx = 0
         if let t = target, let idx = sheetUnits.firstIndex(where: { $0 === t }) { sheetUnitIdx = idx }
         sheetTab = 0

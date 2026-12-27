@@ -32,6 +32,8 @@ public final class GameVfs {
     public let hasMp3Bgm: Bool
     public let hasOggBgm: Bool
     public let hasMidiBgm: Bool
+    /// Android v1.0.50: `_inmm.ini` CD-track mapping (index = CD track number; 0/1 unused).
+    private let inmmTracks: [String]
 
     private let cacheDir: URL?
     private let index: [String: Source]
@@ -82,9 +84,48 @@ public final class GameVfs {
         self.hasHardMode = has("data/hard.dat")
         self.hasNewData = has("data/race.ndt") && has("data/item.ndt") && has("data/magic.ndt")
         self.hasVoiceMode = has("data/voice01.dat") || has("data/voice00.dat")
-        self.hasMp3Bgm = has("bgm/track02.mp3")
+        // Android v1.0.50: _inmm.ini is parsed before the BGM probes, so a copy whose music
+        // only exists through the ini mapping still counts as having MP3 BGM.
+        let tracks = GameVfs.loadInmmTracks(index: finalIndex, zip: archive)
+        self.inmmTracks = tracks
+        self.hasMp3Bgm = has("bgm/track02.mp3") || GameVfs.inmmTrackPath(tracks, 2) != nil
         self.hasOggBgm = has("music/track02.ogg")
         self.hasMidiBgm = has("midi/bgm00.mid")
+    }
+
+    /// Parses `_inmm.ini` identically to the original PC _inmm.dll / native audio_hle.cpp
+    /// (Android v1.0.50): index 0 unused, index 1 = CD data track, line 1 = CD Track 2
+    /// (bgmId 0), line 2 = CD Track 3 (bgmId 1), ... Blank and `;` comment lines are skipped
+    /// (they do not consume a track slot), exactly like the Java loader.
+    private static func loadInmmTracks(index: [String: Source], zip: ZipArchive?) -> [String] {
+        var tracks = ["", ""]   // Track 0 unused, Track 1 data track
+        guard let src = index[normalize("_inmm.ini")] else { return tracks }
+        let raw: [UInt8]?
+        switch src {
+        case .file(let url):
+            raw = (try? Data(contentsOf: url, options: .mappedIfSafe)).map { [UInt8]($0) }
+        case .zip(let entry):
+            raw = zip.flatMap { try? $0.read(entry) }
+        }
+        guard let raw = raw, !raw.isEmpty else { return tracks }
+        let txt = TextCodec.decode(raw[...], as: TextCodec.cp949)
+        for line in txt.components(separatedBy: .newlines) {
+            let trimmed = TextCodec.javaTrim(line)
+            if trimmed.isEmpty || trimmed.hasPrefix(";") { continue }
+            tracks.append(normalize(trimmed))
+        }
+        return tracks
+    }
+
+    private static func inmmTrackPath(_ tracks: [String], _ trackNo: Int) -> String? {
+        guard trackNo >= 2, trackNo < tracks.count else { return nil }
+        let path = tracks[trackNo]
+        return path.isEmpty ? nil : path
+    }
+
+    /// Resolves a CD track number (bgmId + 2) via `_inmm.ini` when present, or nil if not listed.
+    public func resolveInmmTrackPath(_ trackNo: Int) -> String? {
+        GameVfs.inmmTrackPath(inmmTracks, trackNo)
     }
 
     public func close() {

@@ -9,10 +9,39 @@ import Foundation
 extension CustomUi {
     // MARK: - helpers (Java getPartyHeroes / formatItemBrief)
 
+    /// Authentic PC original join order rank for player heroes (Android v1.0.50, report 2026-12-27):
+    /// - FT1: 레온(1) - 랄프(2) - 브라이언(4) - 팜(6) - 마시아(5) - 카린(3) - 오필리아(7) - T.T.(9) - 루루(8)
+    /// - FT2: 카린(1) - 알(2) - 아리스(3) - 사라(4) - 라딧슈(5) - 루루(6) - 리안(7), i.e. unitId order.
+    static func partyJoinOrderRank(_ ft2: Bool, _ unitId: Int) -> Int {
+        if !ft2 {
+            switch unitId {
+            case 1: return 0    // 레온
+            case 2: return 1    // 랄프
+            case 4: return 2    // 브라이언
+            case 6: return 3    // 팜
+            case 5: return 4    // 마시아
+            case 3: return 5    // 카린
+            case 7: return 6    // 오필리아
+            case 9: return 7    // T.T.
+            case 8: return 8    // 루루
+            default: return 100 + unitId
+            }
+        }
+        return unitId
+    }
+
     func getPartyHeroes() -> [Unit] {
         var list: [Unit] = []
         for i in 0..<10 {
             if let u = eng.units[i], u.isPlayerControlled() { list.append(u) }
+        }
+        // Android v1.0.50: party lists follow the original join order, not slot/unitId order.
+        // The slot tiebreak only matters for a duplicated unitId, which the game never produces.
+        let ft2 = eng.isFt2()
+        list.sort {
+            let ra = CustomUi.partyJoinOrderRank(ft2, $0.unitId)
+            let rb = CustomUi.partyJoinOrderRank(ft2, $1.unitId)
+            return ra != rb ? ra < rb : $0.slotIndex < $1.slotIndex
         }
         return list
     }
@@ -283,23 +312,38 @@ extension CustomUi {
         let d = eng.getData()
         let slotNames = ["무기", "방어구", "장신구 1", "장신구 2"]
         let eqIds = [u.equipWeapon, u.equipArmor, u.equipAcc1, u.equipAcc2]
-        let rh = min(dp(52), max(dp(22), (h - dp(48)) / 8))
-        let visible = max(1, min(8, Int((h - dp(36)) / rh)))
+        sheetRow = max(0, min(7, sheetRow))
+        // Android v1.0.49 (report 2026-12-25): reserve a dedicated bordered description box below
+        // (matching the Item tab) so equipment stats & descriptions stay readable without
+        // shrinking or overflowing. Rows now carry the item name only; the brief + wrapped
+        // description of the selected row live in the box.
+        let descH = min(dp(116), max(dp(84), h * 0.24))
+        let listAvail = max(dp(120), h - descH - dp(26))
+        let rh = min(dp(46), max(dp(24), listAvail / 8))
+        let visible = max(1, min(8, Int(listAvail / rh)))
         let start = max(0, min(8 - visible, sheetRow - visible + 1))
         for i in 0..<visible {
             let row = start + i
             let itemId = row < 4 ? eqIds[row] : u.bag[row - 4]
             let it = d.getItem(itemId)
             let label = (row < 4 ? "장착 · " + slotNames[row] : "소지 · 칸 \(row - 3)")
-                + "  " + (it != nil ? CustomUi.formatItemBrief(it!) : "(없음)")
+                + "  " + (it != nil ? it!.name : "(없음)")
             let bagActions = row >= 4 && itemId > 0 && it != nil && u.isPlayerControlled()
             // Blog report: grey out carried gear this character cannot equip.
             if row >= 4, let it = it, !it.canUnitEquip(u.unitId) { nextRowTextColor = i32(0xFF8A8A8A) }
             let btnW: Float = bagActions ? dp(76) : 0
-            let rowY = y + dp(16) + Float(i) * rh
+            let rowY = y + dp(12) + Float(i) * rh
+            // First tap selects the row (its description appears below); a second tap on the
+            // selected row equips/unequips, like the Item tab.
             drawMenuRow(c, x + dp(16), rowY, w - dp(32) - (bagActions ? btnW * 2 + dp(12) : 0), rh - dp(4), label,
-                        showsPadFocus && sheetRow == row,
-                        u.isPlayerControlled() && itemId > 0 ? { [unowned self] in self.activateSheetRow(u, row) } : nil)
+                        sheetRow == row,
+                        { [unowned self] in
+                            if self.sheetRow == row && u.isPlayerControlled() && itemId > 0 {
+                                self.activateSheetRow(u, row)
+                            } else {
+                                self.sheetRow = row
+                            }
+                        })
             if bagActions {
                 // FT.EXE / FT2.EXE unit dialog: "%d에 판다" and "Give to %s" work from the unit list, even in battle.
                 let bx = x + w - dp(16) - btnW * 2 - dp(6)
@@ -308,8 +352,28 @@ extension CustomUi {
                 drawPillButton(c, bx + btnW + dp(6), rowY, btnW, rh - dp(6), "주기", false, { [unowned self] in self.giveFromUnitBag(u, slot) })
             }
         }
+
+        // Dedicated bordered equipment detail & description box (matching renderSheetItemTab).
+        let boxY = y + h - descH - dp(6)
+        drawSimpleBox(c, x + dp(12), boxY, w - dp(24), descH, i32(0xDD0A1222), UiPal.rowBorder)
+        let focusedId = sheetRow < 4 ? eqIds[sheetRow] : u.bag[sheetRow - 4]
+        if let focused = d.getItem(focusedId) {
+            let brief = CustomUi.formatItemBrief(focused)
+            c.drawText(brief, x + dp(24), boxY + sp(24),
+                       fitTextSize(c, brief, sp(20), w - dp(48), true), UiColor.accent, true, 0)
+            var desc = focused.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "(설명 없음)" : focused.desc
+            if u.isPlayerControlled() {
+                if sheetRow < 4 { desc += "  ·  한 번 더 누르면(A) 해제" }
+                else if focused.canUnitEquip(u.unitId) { desc += "  ·  한 번 더 누르면(A) 장착" }
+                else { desc += "  ·  장착 불가" }
+            }
+            drawWrappedText(c, desc, x + dp(24), boxY + sp(50), w - dp(48), descH - sp(34), sp(19), UiPal.ivory)
+        } else {
+            c.drawText("빈 칸입니다.", x + dp(24), boxY + sp(32), sp(19), argb(UiPal.muted), false, 0)
+        }
         if showsPadFocus && sheetRow >= 4 && u.isPlayerControlled() {
-            c.drawText("Y: 팔기 · 주기", x + w - dp(20), y + h - dp(8), sp(17), argb(UiPal.muted), false, 2)
+            c.drawText("Y: 팔기 · 주기", x + w - dp(20), boxY - dp(6), sp(16), argb(UiPal.muted), false, 2)
         }
     }
 
@@ -328,12 +392,17 @@ extension CustomUi {
     func giveFromUnitBag(_ u: Unit, _ slot: Int) {
         guard let it = eng.getData().getItem(u.bag[slot]) else { return }
         let party = getPartyHeroes()
+        let inBattle = eng.isInBattleState()
         let start = max(0, party.firstIndex(where: { $0 === u }) ?? 0)
         var k = 1
         while k < party.count {
             let to = party[(start + k) % party.count]
             k += 1
-            if to === u || !to.isActive() { continue }
+            // Android v1.0.49 (report 2026-12-25): never transfer equipment to an absent/invisible
+            // party member during battle (e.g. kidnapped Alice in FT2 STAGE042 Warehouse!),
+            // which made the Protect Ring vanish. Charm/absent status is excluded everywhere.
+            if to === u || !to.isActive() || to.status == Unit.STATUS_CHARM { continue }
+            if inBattle && !to.visible { continue }
             if to.addToBag(it.id) {
                 u.bag[slot] = 0
                 eng.playWav("click", false)

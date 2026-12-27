@@ -1,14 +1,18 @@
 // iOS implementation of AudioBridge (Java: AndroidAudio).
 //
 // BGM  : candidates are tried in the same order as AndroidAudio (midi first only when `loop` – Java's flag `z` – is true;
-//        then bgm/trackNN.mp3, music/trackNN.ogg, midi/bgmNN.mid). AVAudioPlayer plays mp3; AVMIDIPlayer plays .mid;
+//        then the _inmm.ini track mapping, bgm/trackNN.mp3, music/trackNN.ogg, midi/bgmNN.mid; Android v1.0.50).
+//        AVAudioPlayer plays mp3 (and any other _inmm.ini file AVFoundation opens); AVMIDIPlayer plays .mid;
 //        .ogg (Farland Tactics 2) is played by SFBAudioEngine through OggBgmPlayer, because AVFoundation cannot decode Ogg Vorbis.
 //        If an .ogg cannot be started the loop falls through to the next candidate, as before.
+//        The original's non-looping tracks (BgmTrackPolicy) play once on every backend and are not
+//        restarted by recoverPlayback after they end.
 //        BGM volume (engine fades) reaches mp3 and ogg; interruptions / route changes / returning to the app restart the SFX
 //        engine and resume the BGM (recoverPlayback).
 // SFX  : short clips are decoded once to a common 44.1 kHz stereo PCM buffer and played on a pool of 12 AVAudioPlayerNodes
 //        (Java: SoundPool, 12 streams, preload cap 72/80 entries). Big non-voice files (> 360000 bytes) use ONE shared
-//        AVAudioPlayer like Java's single voice MediaPlayer: a new clip cuts the previous one, and stopLoopSfx / stopAll stop it.
+//        AVAudioPlayer like Java's single voice MediaPlayer: a new clip cuts the previous one, and stopVoice / stopAll stop it.
+//        stopLoopSfx stops only the looping ambient clip (Android v1.0.50), never the dialogue voice.
 // Voice: Android v1.0.36 loudness normalization + BGM ducking. Each dialogue line is decoded fresh (never cached after
 //        boosting, so gain cannot compound), normalized toward RMS 0.34 with soft limiting, played on a dedicated node,
 //        and BGM (mp3/ogg; MIDI has no volume control) ducks to 45% until the line ends.
@@ -27,6 +31,13 @@ final class IosAudio: AudioBridge {
     private var oggPlayer: OggBgmPlayer?   // created on first use (FT1 has no ogg), only touched on `queue`
     private var bgmGeneration = 0
     private var activeBgmId = -1
+    /// Whether the active track loops (BgmTrackPolicy); a finished non-looping track must not
+    /// be restarted by recoverPlayback. Only touched on `queue` after playBgm hands it over.
+    private var bgmShouldLoop = true
+    /// Android v1.0.49 voicePlayGen: bumped by every voice play and by stopVoice, so a voice
+    /// clip still queued/decoding when the line is cut (or superseded) never starts late.
+    /// Incremented on the caller thread like bgmGeneration, read on `queue`.
+    private var voicePlayGen = 0
     private var bgmVolume: Float = 0.85
     /// Settings mix levels 0...1 (BGM / sound effects / dialogue voices), see `setMixLevels`.
     private var bgmGain: Float = 1
@@ -107,8 +118,12 @@ final class IosAudio: AudioBridge {
             try? engine.start()
         }
         if activeBgmId < 0 { return }
-        if let p = bgmPlayer, !p.isPlaying { p.play() }
-        if let m = midiPlayer, !m.isPlaying { playMidiLooping(m, bgmGeneration) }
+        // Resume what an interruption stopped, but a non-looping track that already reached
+        // its end stays ended (its position sits at the duration).
+        if let p = bgmPlayer, !p.isPlaying, p.currentTime < p.duration - 0.05 { p.play() }
+        if let m = midiPlayer, !m.isPlaying, m.currentPosition < m.duration - 0.05 {
+            playMidi(m, bgmGeneration, loop: bgmShouldLoop)
+        }
         oggPlayer?.resumeIfStopped()
     }
 
@@ -146,32 +161,43 @@ final class IosAudio: AudioBridge {
     private func startBgm(_ vfs: GameVfs, _ track: Int, _ preferMidi: Bool, _ generation: Int) {
         if generation != bgmGeneration { return }
         stopBgmInternal()
+        // Android v1.0.50: the original's non-looping tracks play once on every backend.
+        let shouldLoop = BgmTrackPolicy.isLoopingBgm(vfs.version, track)
+        bgmShouldLoop = shouldLoop
         let n = track + 2
+        // Android v1.0.50: _inmm.ini mapping wins over the fixed bgm/music folders (but not
+        // over an explicitly preferred MIDI track, matching AndroidAudio's candidate order).
+        let inmmPath = vfs.resolveInmmTrackPath(n)
         let mp3 = String(format: "bgm/track%02ld.mp3", n)
         let ogg = String(format: "music/track%02ld.ogg", n)
         let mid = String(format: "midi/bgm%02ld.mid", track)
         var order: [String] = []
-        if preferMidi && vfs.exists(mid) { order.append(mid) }
-        if vfs.exists(mp3) { order.append(mp3) }
-        if vfs.exists(ogg) { order.append(ogg) }
-        if !preferMidi && vfs.exists(mid) { order.append(mid) }
+        func addCandidate(_ path: String) {
+            if vfs.exists(path) && !order.contains(path) { order.append(path) }
+        }
+        if preferMidi { addCandidate(mid) }
+        if let inmmPath = inmmPath { addCandidate(inmmPath) }
+        addCandidate(mp3)
+        addCandidate(ogg)
+        if !preferMidi { addCandidate(mid) }
         prepareSession()
         for path in order {
             if generation != bgmGeneration { return }
             guard let url = vfs.fileForStreaming(path) else { continue }
             if path.hasSuffix(".mid") {
-                if startMidi(url, generation) { return }
-            } else if path.hasSuffix(".mp3") {
-                if startAudioPlayer(url, generation) { return }
+                if startMidi(url, generation, loop: shouldLoop) { return }
             } else if path.hasSuffix(".ogg") {
-                if startOgg(url, generation) { return }
+                if startOgg(url, generation, loop: shouldLoop) { return }
+            } else {
+                // .mp3 and any other _inmm.ini target AVFoundation can open (wav/m4a/...).
+                if startAudioPlayer(url, generation, loop: shouldLoop) { return }
             }
         }
     }
 
-    private func startAudioPlayer(_ url: URL, _ generation: Int) -> Bool {
+    private func startAudioPlayer(_ url: URL, _ generation: Int, loop: Bool) -> Bool {
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }
-        player.numberOfLoops = -1
+        player.numberOfLoops = loop ? -1 : 0
         player.volume = effectiveBgmVolume()
         player.prepareToPlay()
         if generation != bgmGeneration { return true }
@@ -180,29 +206,31 @@ final class IosAudio: AudioBridge {
         return true
     }
 
-    private func startOgg(_ url: URL, _ generation: Int) -> Bool {
+    private func startOgg(_ url: URL, _ generation: Int, loop: Bool) -> Bool {
         if generation != bgmGeneration { return true }   // superseded while we were decoding: stop trying other candidates
         if oggPlayer == nil { oggPlayer = OggBgmPlayer(queue: queue) }
         oggPlayer!.setVolume(effectiveBgmVolume())
-        return oggPlayer!.start(url)
+        return oggPlayer!.start(url, loop: loop)
     }
 
-    private func startMidi(_ url: URL, _ generation: Int) -> Bool {
+    private func startMidi(_ url: URL, _ generation: Int, loop: Bool) -> Bool {
         // soundBankURL nil = system default bank. If the device refuses (init throws) we fall through to the next candidate.
         guard let player = try? AVMIDIPlayer(contentsOf: url, soundBankURL: nil) else { return false }
         player.prepareToPlay()
         if generation != bgmGeneration { return true }
         midiPlayer = player
-        playMidiLooping(player, generation)
+        playMidi(player, generation, loop: loop)
         return true
     }
 
-    private func playMidiLooping(_ player: AVMIDIPlayer, _ generation: Int) {
+    private func playMidi(_ player: AVMIDIPlayer, _ generation: Int, loop: Bool) {
         player.currentPosition = 0
         player.play { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, loop else { return }
             self.queue.async {
-                if generation == self.bgmGeneration, self.midiPlayer === player { self.playMidiLooping(player, generation) }
+                if generation == self.bgmGeneration, self.midiPlayer === player {
+                    self.playMidi(player, generation, loop: true)
+                }
             }
         }
     }
@@ -295,7 +323,14 @@ final class IosAudio: AudioBridge {
     }
 
     func playSfx(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
-        queue.async { [weak self] in self?.playSfxInternal(vfs, name, loop) }
+        // Android v1.0.49: a voice clip claims a new generation at call time; if stopVoice
+        // (or a newer line) bumps it before this clip reaches the queue, it never starts.
+        var vGen = 0
+        if !loop && isVoiceName(name) {
+            voicePlayGen += 1
+            vGen = voicePlayGen
+        }
+        queue.async { [weak self] in self?.playSfxInternal(vfs, name, loop, voiceGen: vGen) }
     }
 
     /// FT.EXE 0x431840 (GetStatus -> SetCurrentPosition(0) -> Play on one DirectSound buffer): playing again cuts the
@@ -318,8 +353,9 @@ final class IosAudio: AudioBridge {
         VoiceAudioNormalizer.isVoicePath(name, false)
     }
 
-    private func playSfxInternal(_ vfs: GameVfs, _ name: String, _ loop: Bool) {
+    private func playSfxInternal(_ vfs: GameVfs, _ name: String, _ loop: Bool, voiceGen: Int = 0) {
         if !loop && isVoiceName(name) {
+            if voiceGen != 0 && voiceGen != voicePlayGen { return }   // cut/superseded while queued
             playVoice(vfs, name)
             return
         }
@@ -410,7 +446,10 @@ final class IosAudio: AudioBridge {
     }
 
     /// AudioBridge.stopVoice: the player advanced the dialogue — cut the voice immediately (BGM and loop SFX untouched).
+    /// The generation bump happens synchronously (Android v1.0.49) so a voice clip still queued
+    /// behind this call is dropped instead of starting after the cut.
     func stopVoice() {
+        voicePlayGen += 1
         queue.async { [weak self] in
             guard let self = self else { return }
             self.stopVoicePlayer()
@@ -482,14 +521,13 @@ final class IosAudio: AudioBridge {
         return error == nil && output.frameLength > 0 ? output : nil
     }
 
-    /// Java `stopLoopSfx`: stops the looping SFX AND the current voice line (EventVm opcode 0x10 with an empty name).
+    /// Java `stopLoopSfx` (Android v1.0.50): stops only the looping ambient SFX (e.g. *church,
+    /// *wave). Dialogue voices are cut through stopVoice() separately, so the WAV("") after a
+    /// VOICE*.DAT line no longer kills the church ambience underneath it.
     func stopLoopSfx() {
         queue.async { [weak self] in
             guard let self = self else { return }
             self.loopNode.stop()
-            self.stopVoicePlayer()
-            self.voiceNode.stop()
-            self.clearVoiceDuck()
         }
     }
 

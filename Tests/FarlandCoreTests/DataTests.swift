@@ -193,7 +193,7 @@ final class UnitTests: XCTestCase {
         XCTAssertFalse(p.isSameSide(e))
         e.status = 1
         XCTAssertFalse(e.isAlive())
-        XCTAssertEqual(e.getStatusText(), "전투불능")
+        XCTAssertEqual(e.getStatusText(), "기절")
         XCTAssertEqual(FarlandCore.Unit().getSpriteAssetName(), "char_00a")
     }
 

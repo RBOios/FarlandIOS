@@ -77,12 +77,15 @@ public enum VoiceAudioNormalizer {
         return parts.count >= 3 && parts[0] == "wave"
     }
 
-    /// Boost quiet speech toward active RMS 11140/32768 (about 0.34), capped at 3.5x, with the same
+    /// Boost quiet speech toward active RMS 11140/32768 (about 0.34), capped at 4.5x, with the same
     /// soft peak limiter as Android: above 28000/32768 the excess is compressed asymptotically
     /// toward 32767/32768 instead of clipping. Loud clips (gain <= 1.05) are returned unchanged.
+    /// Android v1.0.49 relaxed the gates for very quiet lines: active samples count from
+    /// 120/32768 (was 300), 16 active samples / peak 150 suffice (was 64 / 400), the RMS
+    /// floor in the gain division is 250 (was 400) and the gain cap is 4.5 (was 3.5).
     public static func normalize(left: [Float], right: [Float]) -> Result {
-        let activeThreshold: Float = 300.0 / 32768.0
-        let peakThreshold: Float = 400.0 / 32768.0
+        let activeThreshold: Float = 120.0 / 32768.0
+        let peakThreshold: Float = 150.0 / 32768.0
         var sumSq = 0.0
         var activeCount = 0
         var peak: Float = 0
@@ -94,13 +97,13 @@ public enum VoiceAudioNormalizer {
                 activeCount += 1
             }
         }
-        guard activeCount >= 64, peak >= peakThreshold else {
+        guard activeCount >= 16, peak >= peakThreshold else {
             return Result(left: left, right: right, gain: 1)
         }
         let activeRms = (sumSq / Double(activeCount)).squareRoot()
-        var gain = Float((11140.0 / 32768.0) / max(400.0 / 32768.0, activeRms))
+        var gain = Float((11140.0 / 32768.0) / max(250.0 / 32768.0, activeRms))
         if gain <= 1.05 { return Result(left: left, right: right, gain: 1) }
-        if gain > 3.5 { gain = 3.5 }
+        if gain > 4.5 { gain = 4.5 }
         let knee: Float = 28000.0 / 32768.0
         let headroom: Float = 4767.0 / 32768.0
         func limited(_ sample: Float) -> Float {
@@ -114,5 +117,17 @@ public enum VoiceAudioNormalizer {
             return max(-32767.0 / 32768.0, min(32767.0 / 32768.0, v))
         }
         return Result(left: left.map(limited), right: right.map(limited), gain: gain)
+    }
+}
+
+/// Android v1.0.50 `AndroidAudio.isLoopingBgm`, kept in FarlandCore so the table is unit-testable.
+/// Exact PC non-looping BGM ids (FT.EXE 0x4208ba: 21; FT2.EXE 0x42f691: 0, 3, 21, 24): those
+/// tracks play once and stop (title / game-over / ending jingles), everything else loops.
+public enum BgmTrackPolicy {
+    public static func isLoopingBgm(_ version: GameVfs.GameVersion, _ bgmId: Int) -> Bool {
+        if version == .ft2 {
+            return bgmId != 0 && bgmId != 3 && bgmId != 21 && bgmId != 24
+        }
+        return bgmId != 21
     }
 }

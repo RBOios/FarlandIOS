@@ -150,7 +150,7 @@ extension SoftwareRenderer {
         drawArrowFlight(engine, map, camX, camY, nowMs)
 
         if inBattle && engine.battleSub != .waitDir && map.inBounds(engine.cursorX, engine.cursorY) {
-            let p = map.tileToMapPixel(engine.cursorX, engine.cursorY)
+            let p = SoftwareRenderer.cursorTileToMapPixel(map, engine.cursorX, engine.cursorY)
             drawCursorBracketsOverlay(p.x - camX, p.y - camY, timeMs: nowMs)
         }
 
@@ -248,10 +248,32 @@ extension SoftwareRenderer {
                     }
                 }
                 if (m & 4) != 0 { drawIsoDiamond(x, y, argb(-16121), 145, argb(-2659)) }
-                if (m & 8) != 0 { drawCursorDiamondBase(x, y, timeMs: nowMs) }
+                if (m & 8) != 0 {
+                    let cp = SoftwareRenderer.cursorTileToMapPixel(map, gx, gy)
+                    drawCursorDiamondBase(cp.x - camX, cp.y - camY, timeMs: nowMs)
+                }
             }
             gx += 1
         }
+    }
+
+    /// Android v1.0.49: when the cursor traverses an obstacle tile (blockA != 0 or terrain == 0),
+    /// anchor the cursor diamond at the surrounding floor height instead of floating atop the
+    /// tall wall/tree elevation.
+    static func cursorTileToMapPixel(_ map: Fm2Map, _ gx: Int, _ gy: Int) -> (x: Int, y: Int) {
+        var p = map.tileToMapPixel(gx, gy)
+        guard let t = map.getTile(gx, gy), t.blockA != 0 || t.terrain == 0 else { return p }
+        var minFloor = Int.max
+        for d in 0..<4 {
+            if let nt = map.getTile(gx + Pathfinder.DX[d], gy + Pathfinder.DY[d]),
+               nt.blockA == 0 && nt.terrain != 0 {
+                minFloor = min(minFloor, nt.height)
+            }
+        }
+        if minFloor != Int.max && t.height > minFloor {
+            p.y = (gx + gy) * 16 + map.originY - minFloor * 8
+        }
+        return p
     }
 
     // MARK: - unit helpers
@@ -267,12 +289,14 @@ extension SoftwareRenderer {
         return u.eventPosed || u.isBossOrNamed(engine.data)
     }
 
-    /// Depth diagonal for painter ordering. A scripted clip with displacement (FT1 "shadowN"/"damageN" of T.T.'s
-    /// CHAR_16G clones) can carry a sprite 64 px forward of its tile; ordering it by the tile let the nearer tiles
-    /// paint over its body, leaving a floating head (Android v1.0.30, FT1 06 complete). Forward moves deepen the order.
+    /// Depth diagonal for painter ordering. An FT1 scripted clip with forward displacement ("shadowN"/"damageN"
+    /// of T.T.'s CHAR_16G clones) can carry a sprite 64 px forward of its tile; ordering it by the tile let the
+    /// nearer tiles paint over its body (Android v1.0.30, FT1 06 complete). Forward moves deepen the order.
+    /// Android v1.0.51: FT2 vertical drops (T.T. B.FALL M0,800 into the STAGE42 boathouse hole) must keep
+    /// their tile depth so foreground floor panels mask them into the hole instead of drawing them over it.
     private func unitDepthDiag(_ engine: GameEngine, _ u: Unit) -> Int {
         var base = unitTileDepthDiag(engine, u)
-        if u.scriptedAnimDisplacement && u.hasScriptedAnimation() {
+        if !engine.isFt2() && u.scriptedAnimDisplacement && u.hasScriptedAnimation() {
             if let anim = engine.getSpriteForUnit(u)?.findAnim(u.activeAnimName, u.dir) {
                 let elapsed = (depthNowMs - u.animStartMs) * Int64(max(1, engine.getEffectiveSpeed()))
                 let dy = ApdSprite.moveYAt(anim, elapsed, u.animLoop)
@@ -385,7 +409,10 @@ extension SoftwareRenderer {
             px = pos.x + Int(JavaMath.round(Float(offX) * k))
             py = pos.y + Int(JavaMath.round(k * Float(offY)))
         }
-        if px < -96 || px > 736 || py < -96 || py > 576 { return }
+        // Android v1.0.49: a displaced scripted clip (APD M<x>,<y>) can start far off-screen and move
+        // in, so its cull margin is wider.
+        let margin = applyMove ? 320 : 96
+        if px < -margin || px > 640 + margin || py < -margin || py > 480 + margin { return }
 
         var alpha = baseAlpha
         if unit.spriteAlpha < 0.99 && baseAlpha == 255 {
@@ -425,9 +452,10 @@ extension SoftwareRenderer {
         }
 
         // size ring under the unit (system.apd SMALL.M / MIDDLE.M / LARGE.M / HUGE.M)
-        if baseAlpha == 255 && unit.team != 7 && !unit.isFt1Scenery()
-            && (unit.customApdName == nil || unit.customApdName!.isEmpty) {
-            let flag = engine.data?.getRace(unit.raceId)?.spriteFlag ?? 2
+        // Android v1.0.49: FT2 SUB 2 can force the shadow under a cutscene prop (forceEventShadow).
+        if baseAlpha == 255 && ((unit.team != 7 && !unit.isFt1Scenery()
+            && (unit.customApdName == nil || unit.customApdName!.isEmpty)) || unit.forceEventShadow) {
+            let flag = unit.forceEventShadow ? 2 : (engine.data?.getRace(unit.raceId)?.spriteFlag ?? 2)
             if flag > 0, let sys = engine.getSpriteCached("system") {
                 let name = flag == 1 ? "SMALL.M" : (flag == 2 ? "MIDDLE.M" : (flag == 3 ? "LARGE.M" : "HUGE.M"))
                 if let ring = sys.anims[name] {

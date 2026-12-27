@@ -83,49 +83,64 @@ extension CustomUi {
                 let detailFont = max(0.78, detail)
                 let gap = dp(6)
                 let controlW = (rw - dp(40) - gap * 2) / 3
-                let controlH = min(dp(46), listH * 0.14)
-                c.drawText(it.name, rx + dp(20), listY + dp(44) * detail, sp(27) * detailFont, argb(UiPal.goldBright), true, 0)
-                let textWidth = rw - dp(36)
+                // Android v1.0.49: quantity/recipient controls and the buy button anchor to the
+                // bottom of the panel; the description gets its own bordered box in between.
+                let buyHeight = min(dp(58), listH * 0.16)
+                let buyY = listY + listH - buyHeight - dp(10)
+                let controlH = min(dp(44), listH * 0.13)
+                let controlY = buyY - controlH - dp(10)
+                let qtyLabelY = controlY - dp(10)
+                let statsY = listY + dp(112) * detail
+                let descBoxTop = statsY + dp(14)
+                let descBoxH = max(dp(64), (qtyLabelY - sp(24) * detailFont) - descBoxTop - dp(6))
+
+                c.drawText(it.name, rx + dp(20), listY + dp(40) * detail, sp(26) * detailFont, argb(UiPal.goldBright), true, 0)
+                let textWidth = rw - dp(40)
                 let recipient: Unit? = party.isEmpty ? nil : party[shopRecipientIdx]
                 // Original wording (FT1 capture 26 "약초은 0개 가지고 있습니다", FT2.EXE "%s(은)는%d개 가지고 있습니다.").
                 let owned = countShopItem(it, recipient)
                 let price = "\(it.price)G  ·  " + (eng.isFt2() ? it.name + "(은)는\(owned)개 가지고 있습니다."
                                                     : it.name + "은 \(owned)개 가지고 있습니다")
-                c.drawText(price, rx + dp(20), listY + dp(82) * detail,
-                           fitTextSize(c, price, sp(22) * detailFont, textWidth, false), argb(UiPal.ivory), false, 0)
+                c.drawText(price, rx + dp(20), listY + dp(76) * detail,
+                           fitTextSize(c, price, sp(21) * detailFont, textWidth, false), argb(UiPal.ivory), false, 0)
                 let stats = CustomUi.formatItemBrief(it)
-                c.drawText(stats, rx + dp(20), listY + dp(120) * detail,
-                           fitTextSize(c, stats, sp(21) * detailFont, textWidth, true), UiColor.accent, true, 0)
-                drawItemDescription(c, it.desc, rx + dp(20), listY + dp(158) * detail, textWidth, sp(19) * detailFont)
+                c.drawText(stats, rx + dp(20), statsY,
+                           fitTextSize(c, stats, sp(20) * detailFont, textWidth, true), UiColor.accent, true, 0)
+
+                // Dedicated bordered description box with wrapped readable font (no squished overflow).
+                drawSimpleBox(c, rx + dp(14), descBoxTop, rw - dp(28), descBoxH, i32(0xDD0A1222), UiPal.rowBorder)
+                let shopDesc = it.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? "(설명 없음)" : it.desc
+                drawWrappedText(c, shopDesc, rx + dp(24), descBoxTop + sp(24) * detailFont,
+                                rw - dp(48), descBoxH - dp(12), sp(19) * detailFont, UiPal.ivory)
 
                 if it.category == GameData.ItemDef.CAT_CONSUMABLE {
-                    c.drawText("수량: \(shopQty) (합계 \(it.price * shopQty)G)", rx + dp(20), listY + dp(224) * detail,
-                               sp(22) * detailFont, argb(UiPal.ivory), true, 0)
-                    drawPillButton(c, rx + dp(20), listY + dp(244) * detail, controlW, controlH, "-1", false, { [unowned self] in
+                    c.drawText("수량: \(shopQty) (합계 \(it.price * shopQty)G)", rx + dp(20), qtyLabelY,
+                               sp(21) * detailFont, argb(UiPal.ivory), true, 0)
+                    drawPillButton(c, rx + dp(20), controlY, controlW, controlH, "-1", false, { [unowned self] in
                         self.shopQty = max(1, self.shopQty - 1)
                     })
-                    drawPillButton(c, rx + dp(20) + controlW + gap, listY + dp(244) * detail, controlW, controlH, "+1", false, { [unowned self] in
+                    drawPillButton(c, rx + dp(20) + controlW + gap, controlY, controlW, controlH, "+1", false, { [unowned self] in
                         self.shopQty = min(20, self.shopQty + 1)
                     })
-                    drawPillButton(c, rx + dp(20) + 2 * (controlW + gap), listY + dp(244) * detail, controlW, controlH, "+5", false, { [unowned self] in
+                    drawPillButton(c, rx + dp(20) + 2 * (controlW + gap), controlY, controlW, controlH, "+5", false, { [unowned self] in
                         self.shopQty = min(20, self.shopQty + 5)
                     })
                 } else if let recipient = recipient {
                     let canEq = it.canUnitEquip(recipient.unitId)
                     c.drawText("수령: " + recipient.getDisplayName(d) + (canEq ? " (가능)" : " (불가)"),
-                               rx + dp(20), listY + dp(224) * detail, sp(21) * detailFont, canEq ? argb(UiPal.hpGreen) : argb(UiPal.muted), true, 0)
-                    drawPillButton(c, rx + dp(20), listY + dp(244) * detail, controlW, controlH, "◀ 이전", false, { [unowned self] in
+                               rx + dp(20), qtyLabelY, sp(21) * detailFont, canEq ? argb(UiPal.hpGreen) : argb(UiPal.muted), true, 0)
+                    drawPillButton(c, rx + dp(20), controlY, controlW, controlH, "◀ 이전", false, { [unowned self] in
                         self.shopRecipientIdx = (self.shopRecipientIdx - 1 + party.count) % party.count
                     })
-                    drawPillButton(c, rx + dp(20) + controlW + gap, listY + dp(244) * detail, controlW, controlH, "다음 ▶", false, { [unowned self] in
+                    drawPillButton(c, rx + dp(20) + controlW + gap, controlY, controlW, controlH, "다음 ▶", false, { [unowned self] in
                         self.shopRecipientIdx = (self.shopRecipientIdx + 1) % party.count
                     })
                 }
 
                 let cost = it.price * (it.category == GameData.ItemDef.CAT_CONSUMABLE ? shopQty : 1)
                 let afford = eng.gold >= cost
-                let buyHeight = min(dp(64), listH * 0.17)
-                drawButton(c, rx + dp(20), listY + listH - buyHeight - dp(8), rw - dp(40), buyHeight,
+                drawButton(c, rx + dp(20), buyY, rw - dp(40), buyHeight,
                            afford ? "구입하기 (\(cost) G)" : "소지금 부족", afford, { [unowned self] in
                     self.buyShopItem(it, party)
                 })
@@ -139,18 +154,95 @@ extension CustomUi {
                 guard let it = d.getItem(sellEntryItem(entry)) else { continue }
                 let row: String
                 if entry < 1000 {
-                    row = "\(it.name) x\(eng.bagItemCounts[entry]) (판매 \(it.sellPrice())G)"
+                    row = "\(it.name) x\(eng.bagItemCounts[entry])  —  \(it.sellPrice()) G"
                 } else {
                     let owner = eng.units[(entry - 1000) / 4]?.getDisplayName(d) ?? ""
-                    row = "\(it.name) · \(owner) (판매 \(it.sellPrice())G)"
+                    row = "\(it.name) · \(owner)  —  \(it.sellPrice()) G"
                 }
+                // Android v1.0.50: tapping a row only selects it (detail panel on the right);
+                // selling happens from the panel button so a quantity can be chosen first.
                 drawMenuRow(c, mx + dp(24), listY + dp(10) + Float(i - 1) * rowH, listW - dp(12), rowH - dp(6), row,
-                            showsPadFocus && shopSelectedRow == rowIndex, { [unowned self] in
-                    self.sellShopItem(entry, it)
-                })
+                            shopSelectedRow == rowIndex, { [unowned self] in
+                    self.shopSelectedRow = rowIndex
+                    self.shopQty = 1
+                }, .navigate)
             }
             if slots.isEmpty {
                 c.drawText("판매할 물건이 없습니다.", mx + dp(34), listY + dp(54), sp(22), argb(UiPal.muted), false, 0)
+            }
+
+            // Right detail/description panel with quantity selection (Android v1.0.50),
+            // mirroring the Buy panel layout.
+            let rx = mx + listW + dp(28)
+            let rw = mw - listW - dp(46)
+            drawSimpleBox(c, rx, listY, rw, listH, i32(0xDD0F182D), UiPal.rowBorder)
+            if !slots.isEmpty && shopSelectedRow >= 0 && shopSelectedRow < slots.count {
+                let entry = slots[shopSelectedRow]
+                if let it = d.getItem(sellEntryItem(entry)) {
+                    let stackable = entry < 1000
+                    let maxQty = stackable ? max(1, eng.bagItemCounts[entry]) : 1
+                    shopQty = max(1, min(maxQty, shopQty))
+
+                    let detail = min(1, listH / dp(390))
+                    let detailFont = max(0.78, detail)
+                    let gap = dp(6)
+                    let buyHeight = min(dp(58), listH * 0.16)
+                    let buyY = listY + listH - buyHeight - dp(10)
+                    let controlH = min(dp(44), listH * 0.13)
+                    let controlY = buyY - controlH - dp(10)
+                    let qtyLabelY = controlY - dp(10)
+                    let statsY = listY + dp(112) * detail
+                    let descBoxTop = statsY + dp(14)
+                    let descBoxH = max(dp(64), (qtyLabelY - sp(24) * detailFont) - descBoxTop - dp(6))
+
+                    c.drawText(it.name, rx + dp(20), listY + dp(40) * detail, sp(26) * detailFont, argb(UiPal.goldBright), true, 0)
+                    let textWidth = rw - dp(40)
+                    let ownerInfo = stackable
+                        ? "판매가 \(it.sellPrice())G  ·  보유 \(maxQty)개"
+                        : "판매가 \(it.sellPrice())G  ·  소지: " + (eng.units[(entry - 1000) / 4]?.getDisplayName(d) ?? "")
+                    c.drawText(ownerInfo, rx + dp(20), listY + dp(76) * detail,
+                               fitTextSize(c, ownerInfo, sp(21) * detailFont, textWidth, false), argb(UiPal.ivory), false, 0)
+                    let stats = CustomUi.formatItemBrief(it)
+                    c.drawText(stats, rx + dp(20), statsY,
+                               fitTextSize(c, stats, sp(20) * detailFont, textWidth, true), UiColor.accent, true, 0)
+
+                    drawSimpleBox(c, rx + dp(14), descBoxTop, rw - dp(28), descBoxH, i32(0xDD0A1222), UiPal.rowBorder)
+                    let shopDesc = it.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "(설명 없음)" : it.desc
+                    drawWrappedText(c, shopDesc, rx + dp(24), descBoxTop + sp(24) * detailFont,
+                                    rw - dp(48), descBoxH - dp(12), sp(19) * detailFont, UiPal.ivory)
+
+                    let totalSellGold = it.sellPrice() * shopQty
+                    if stackable {
+                        let qtyText = "판매 수량: \(shopQty) / \(maxQty) (+\(totalSellGold)G)"
+                        c.drawText(qtyText, rx + dp(20), qtyLabelY,
+                                   fitTextSize(c, qtyText, sp(21) * detailFont, textWidth, true), argb(UiPal.ivory), true, 0)
+                        let qBtnW = (rw - dp(40) - gap * 3) / 4
+                        drawPillButton(c, rx + dp(20), controlY, qBtnW, controlH, "-1", false, { [unowned self] in
+                            self.shopQty = max(1, self.shopQty - 1)
+                        })
+                        drawPillButton(c, rx + dp(20) + (qBtnW + gap), controlY, qBtnW, controlH, "+1", false, { [unowned self] in
+                            self.shopQty = min(maxQty, self.shopQty + 1)
+                        })
+                        drawPillButton(c, rx + dp(20) + 2 * (qBtnW + gap), controlY, qBtnW, controlH, "+5", false, { [unowned self] in
+                            self.shopQty = min(maxQty, self.shopQty + 5)
+                        })
+                        drawPillButton(c, rx + dp(20) + 3 * (qBtnW + gap), controlY, qBtnW, controlH, "전부", false, { [unowned self] in
+                            self.shopQty = maxQty
+                        })
+                    } else {
+                        c.drawText("판매 수량: 1개 (+\(totalSellGold)G)", rx + dp(20), qtyLabelY,
+                                   sp(21) * detailFont, argb(UiPal.ivory), true, 0)
+                    }
+
+                    let sellCount = shopQty
+                    let sellBtnLabel = stackable
+                        ? "판매하기 (\(sellCount)개, +\(totalSellGold) G)"
+                        : "판매하기 (+\(totalSellGold) G)"
+                    drawButton(c, rx + dp(20), buyY, rw - dp(40), buyHeight, sellBtnLabel, true, { [unowned self] in
+                        self.sellShopItem(entry, it, sellCount)
+                    })
+                }
             }
         }
     }
@@ -192,7 +284,15 @@ extension CustomUi {
         let selected = slots[shopSelectedRow]
         guard let item = eng.getData().getItem(shopSellTab ? sellEntryItem(selected) : selected) else { return }
         if shopSellTab {
-            if action == .confirm { sellShopItem(selected, item) }
+            // Android v1.0.50: left/right adjust the sell quantity of a stacked consumable.
+            let maxQty = selected < 1000 ? max(1, eng.bagItemCounts[selected]) : 1
+            shopQty = max(1, min(maxQty, shopQty))
+            if action == .confirm {
+                sellShopItem(selected, item, shopQty)
+            } else if (action == .left || action == .right) && selected < 1000 {
+                let step = action == .left ? -1 : 1
+                shopQty = max(1, min(maxQty, shopQty + step))
+            }
             return
         }
         let party = getPartyHeroes()
@@ -243,7 +343,10 @@ extension CustomUi {
         return u.bag[(entry - 1000) % 4]
     }
 
-    func sellShopItem(_ entry: Int, _ item: GameData.ItemDef) {
+    /// Android v1.0.50: `qty` stacked consumables sell in one go (clamped to what is held);
+    /// carried gear (entry >= 1000) is always a single piece. The default keeps the old
+    /// two-argument call sites selling exactly one.
+    func sellShopItem(_ entry: Int, _ item: GameData.ItemDef, _ qty: Int = 1) {
         if entry >= 1000 {
             guard let u = eng.units[(entry - 1000) / 4] else { return }
             let b = (entry - 1000) % 4
@@ -252,12 +355,26 @@ extension CustomUi {
             eng.addGold(item.sellPrice())
             eng.playWav("myturn", false)
             eng.showBanner(item.name + " 판매 (+\(item.sellPrice())G)", 1200)
+            shopQty = 1
             return
         }
-        eng.consumePartyBagSlot(entry)
-        eng.addGold(item.sellPrice())
+        // Java consumePartyBagSlot(bagIdx, qty) returns how many were actually taken.
+        // The GameEngine quantity overload is another branch's file, so take them one by
+        // one through the existing single-consume API with the same clamping.
+        var sold = 0
+        let want = max(1, qty)
+        while sold < want && entry >= 0 && entry < eng.bagItemIds.count
+                && eng.bagItemIds[entry] == item.id && eng.bagItemCounts[entry] > 0 {
+            eng.consumePartyBagSlot(entry)
+            sold += 1
+        }
+        if sold <= 0 { return }
+        let earned = item.sellPrice() * sold
+        eng.addGold(earned)
         eng.playWav("myturn", false)
-        eng.showBanner(item.name + " 판매 (+\(item.sellPrice())G)", 1200)
+        let label = sold > 1 ? item.name + " x\(sold)" : item.name
+        eng.showBanner(label + " 판매 (+\(earned)G)", 1200)
+        shopQty = 1
     }
 
     /// FT.EXE "상점을 나갑니까?" / FT2.EXE "가게를 나갑니까?" before leaving.

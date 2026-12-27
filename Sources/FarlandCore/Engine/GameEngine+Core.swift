@@ -510,7 +510,8 @@ extension GameEngine {
                 u.charged = 0
             }
         }
-        if currentBgmId < 0 { playBgm(2) }
+        // Android v1.0.50: FT2 Atratt Town theme is BGM(1) (BGM(2) is Game Over / Stage Results!).
+        if currentBgmId < 0 { playBgm(1) }
         // Sibling of the Android v1.0.36 OP 0x02 fix: returning to town must not keep a dimmed palette.
         if ft2MapPaletteDimmed { resetPaletteTint(50.0) }
         startFade(false, 12)
@@ -731,16 +732,21 @@ extension GameEngine {
         }
         if mapId < 0 && sd.mapId > 0 && v.exists(String(format: "map/stage%02ld.map", sd.mapId)) { mapId = sd.mapId }
         if mapId < 0 && currentStage > 0 && v.exists(String(format: "map/stage%02ld.map", currentStage)) { mapId = currentStage }
+        // Android v1.0.50: town saves fall back to the FT2 town theme BGM(1), other FT2 saves to
+        // BGM(6), FT1 saves to BGM(2) (was: BGM(2) for everything, i.e. Game Over music in town).
+        let ft2Town = isFt2() && !sd.hasCheckpoint && sd.ft2TownSave
+        let defaultFallbackBgm = (ft2Town || (sd.hasCheckpoint && sd.townCheckpoint)) ? 1 : (isFt2() ? 6 : 2)
         if sd.hasCheckpoint {
             bgm = sd.bgmId
         } else if sd.bgmId > 0 && sd.bgmId < 40 {
             bgm = sd.bgmId
         } else if restart[1] >= 0 {
             bgm = restart[1]
+        } else {
+            bgm = defaultFallbackBgm
         }
         if bgm < 0 { stopBgm() } else { playBgm(bgm) }
         // Original FT2 town save (+0x26 = -1): FT2.EXE resumes through EVENT00 "Restart" -> town, not a battle on the stage map.
-        let ft2Town = isFt2() && !sd.hasCheckpoint && sd.ft2TownSave
         if ft2Town { currentMap = nil; currentTurn = 1 }
         if (sd.hasCheckpoint && sd.townCheckpoint) || ft2Town {
             enterTownMode()
@@ -949,10 +955,13 @@ extension GameEngine {
         platform.audio.stopBgm()
     }
 
-    public func fadeBgm(_ nowMs: Int64, _ durationMs: Int, _ percent: Int) {
+    /// Android v1.0.50: exact FT.EXE (0x40deeb) & FT2.EXE (0x438040) OP 0x0F BGM fade — the second
+    /// argument is a boolean flag, not a percent (0 = fade OUT to 0, non-zero = fade IN to 100%).
+    /// Reading FADE(0,1) as "1%" used to leave the BGM effectively silent.
+    public func fadeBgm(_ nowMs: Int64, _ durationMs: Int, _ targetFlag: Int) {
         if currentBgmId < 0 || !config.bgmEnabled { return }
         bgmFadeFrom = bgmVolume
-        bgmFadeTarget = (Float(max(0, min(100, percent))) / 100.0) * GameEngine.DEFAULT_BGM_VOLUME
+        bgmFadeTarget = targetFlag == 0 ? 0 : GameEngine.DEFAULT_BGM_VOLUME
         if durationMs <= 0 || bgmFadeTarget == bgmFadeFrom {
             finishBgmFade()
         } else {
@@ -977,7 +986,13 @@ extension GameEngine {
 
     func finishBgmFade() {
         bgmFadeDurationMs = 0
-        if bgmFadeTarget != 0.0 { setBgmVolume(bgmFadeTarget) } else { stopBgm() }
+        if bgmFadeTarget != 0.0 {
+            setBgmVolume(bgmFadeTarget)
+        } else {
+            stopBgm()
+            // Android v1.0.50 (FT.EXE 0x419926 / FT2.EXE 0x402230): restore full BGM volume after a fade-out stop.
+            bgmVolume = GameEngine.DEFAULT_BGM_VOLUME
+        }
     }
 
     func setBgmVolume(_ volume: Float) {
@@ -1036,6 +1051,8 @@ extension GameEngine {
 
     public func exitEventToTitle() {
         clearPendingCombat()
+        // Android v1.0.50: voice and looping ambient SFX are separate channels; stop both on exit.
+        platform.audio.stopVoice()
         platform.audio.stopLoopSfx()
         state = .title
         currentMap = nil
