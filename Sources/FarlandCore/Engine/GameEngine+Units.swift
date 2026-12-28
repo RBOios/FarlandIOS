@@ -22,7 +22,18 @@ extension GameEngine {
         enemyRange = nil
         cursorX = map.gridSize / 2
         cursorY = map.gridSize / 2
-        centerCameraOnTile(cursorX, cursorY)
+        if isFt2() && map.hasExplicitCamBounds {
+            // Android v1.0.52 (FT2.EXE 0x42e597..0x42e5a0): map load resets the camera to the
+            // viewport origin (camMinX, camMinY). Cutscenes without OP 0x0C/0x0D (Day 7
+            // cemetery STAGE38, Karin (14,25)->(7,25)) depend on this; centering pushed her off-screen.
+            camX = Float(map.camMinX)
+            camY = Float(map.camMinY)
+            clampCamera()
+            camPanning = false
+            eventScrollNextMs = 0
+        } else {
+            centerCameraOnTile(cursorX, cursorY)
+        }
     }
 
     /// Android v1.0.47: FT1 chapter 2's T.T. holds position until event variable 'a' advances.
