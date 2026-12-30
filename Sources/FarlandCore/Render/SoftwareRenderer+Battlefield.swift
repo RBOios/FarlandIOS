@@ -33,6 +33,16 @@ extension SoftwareRenderer {
         let step = engine.getFt1EventPaletteStep(nowMs)
         mapWaterMode = engine.getMapWaterAnimMode()
         mapWaterMs = mapWaterMode > 0 ? engine.getMapWaterAnimMs(nowMs) : 0
+        // Android v1.0.53: FT2 SUB 24 UI-only blackout — map & units cleared to black while
+        // dialogue/CG (drawn by the UI layer) still show.
+        if engine.isFt2() && engine.ft2BlackoutMode == 1 {
+            ft1PaletteStep = step
+            behindTerrainActive = false
+            clear(argb(-16777216))
+            applyPaletteAndFade(engine.palR, engine.palG, engine.palB, engine.whiteFlash, engine.getFadeAlpha())
+            return
+        }
+        let blackoutMapOnly = engine.isFt2() && engine.ft2BlackoutMode == 2
         dash = engine.getDashPresentation(nowMs)
         guard let map = engine.currentMap else {
             ft1PaletteStep = step
@@ -63,7 +73,8 @@ extension SoftwareRenderer {
             camY += amp / 2
         }
 
-        beginMap(map, camX: camX, camY: camY, ft1Step: step, isFt2: engine.isFt2(), nowMs: nowMs)
+        beginMap(map, camX: camX, camY: camY, ft1Step: step, isFt2: engine.isFt2(), nowMs: nowMs,
+                 blackoutMapOnly: blackoutMapOnly)
 
         let grid = map.gridSize
         let lastDiag = grid * 2 - 2
@@ -82,15 +93,32 @@ extension SoftwareRenderer {
             for i in 0..<behindTerrain.count { behindTerrain[i] = 0 }
         }
 
+        // Android v1.0.53: FT2 SUB 33(uid, 1) assigns Z-priority 5 — those sprites (e.g. the
+        // STAGE47 minecart front wall) draw above all map tiles and normal actors.
         var list: [Unit] = []
+        var frontOverlay: [Unit] = []
         for case let u? in engine.units
         where u.isActive() && u.visible
             && (u.isAlive() || u.dyingUntilMs > nowMs || u.team == 7 || u.customApdName != nil || SoftwareRenderer.isKnockedOutAlly(u)
                 || SoftwareRenderer.isEventFallenUnit(engine, u)) {
-            list.append(u)
+            if u.eventDepthLayer > 0 { frontOverlay.append(u) } else { list.append(u) }
         }
         depthNowMs = nowMs
-        list.sort { unitDepthDiag(engine, $0) * 100 + $0.slotIndex < unitDepthDiag(engine, $1) * 100 + $1.slotIndex }
+        list.sort {
+            unitDepthDiag(engine, $0) * 1000 + $0.eventDepthLayer * 200 + $0.slotIndex
+                < unitDepthDiag(engine, $1) * 1000 + $1.eventDepthLayer * 200 + $1.slotIndex
+        }
+        frontOverlay.sort {
+            unitDepthDiag(engine, $0) * 1000 + $0.slotIndex < unitDepthDiag(engine, $1) * 1000 + $1.slotIndex
+        }
+        if blackoutMapOnly {
+            // Android v1.0.53: FT2 SUB 30 — hide the map completely, draw only sprites on pitch-black.
+            behindTerrainActive = false
+            for u in list { drawUnitSprite(engine, map, u, camX, camY, nowMs, 255) }
+            for u in frontOverlay { drawUnitSprite(engine, map, u, camX, camY, nowMs, 255) }
+            applyPaletteAndFade(engine.palR, engine.palG, engine.palB, engine.whiteFlash, engine.getFadeAlpha())
+            return
+        }
 
         var next = 0
         var d = 0
@@ -133,6 +161,9 @@ extension SoftwareRenderer {
         while next < list.count {
             if list[next] !== deathFaultCaster { drawUnitSprite(engine, map, list[next], camX, camY, nowMs, 255) }
             next += 1
+        }
+        for u in frontOverlay where u !== deathFaultCaster {
+            drawUnitSprite(engine, map, u, camX, camY, nowMs, 255)
         }
 
         behindTerrainActive = false
@@ -279,7 +310,8 @@ extension SoftwareRenderer {
     // MARK: - unit helpers
 
     static func isKnockedOutAlly(_ u: Unit) -> Bool {
-        u.team == 0 && u.status == 1 && u.unitId >= 1 && u.unitId <= 9
+        // Android v1.0.53: guest allies in party slots (John uid 23) also lie down when knocked out.
+        u.isPlayerControlled() && u.status == Unit.STATUS_DEAD
     }
 
     /// Android v1.0.32: during event cutscenes (FT1 EVENT08 T.T., EVENT09 Gant before/during SUB 21), fallen named
@@ -468,9 +500,12 @@ extension SoftwareRenderer {
         let flash = (unit.hitFlashUntilMs > now && baseAlpha == 255) ? (((now / 35) & 1) == 0 ? -2 : 2) : 0
 
         if let sheet = engine.getSpriteForUnit(unit) {
-            let dir = engine.getPlayerMovePreview(unit)?.dir ?? unit.dir
+            // Android v1.0.53: FT2 Behemoth (race 23) / Final Boss (race 73) always render
+            // front-facing (dir 0, never flipped) outside scripted cutscene clips.
+            let fixedFront = !scripted && unit.hasFixedFrontFacing(engine.isFt2())
+            let dir = fixedFront ? 0 : (engine.getPlayerMovePreview(unit)?.dir ?? unit.dir)
             let clip = sheet.findAnim(unit.activeAnimName, dir)
-            let flipped = scripted ? unit.scriptedAnimFlipped : ApdSprite.isDirFlipped(dir)
+            let flipped = scripted ? unit.scriptedAnimFlipped : (!fixedFront && ApdSprite.isDirFlipped(dir))
             var elapsed = now - unit.animStartMs
             if scripted || unit.activeAnimName == "DASH_ATTACK1" || GameEngine.runsAtGameSpeed(unit) {
                 elapsed *= Int64(max(1, engine.getEffectiveSpeed()))

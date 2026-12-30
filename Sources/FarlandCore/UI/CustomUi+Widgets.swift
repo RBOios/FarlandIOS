@@ -315,38 +315,67 @@ extension CustomUi {
         s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
-    /// Java `drawWrappedText`: wraps at spaces when that is past the middle of the line, shrinks the font (down to 60 %)
-    /// until the block fits `h`.
+    /// Android v1.0.53 `drawWrappedText`: wraps strictly inside (width, maxBelowBaseline) —
+    /// shrinks the font smoothly until every line stays inside the box bottom, and clips the
+    /// last visible line with "…" if an extreme description still exceeds the remaining height.
     func drawWrappedText(_ c: UiCanvas, _ text: String?, _ x: Float, _ y: Float, _ w: Float, _ h: Float,
                          _ size: Float, _ color: Int32) {
-        guard let text = text else { return }
-        let normalized = collapseSpaces(text)
-        if normalized.isEmpty { return }
-        var fs = size
-        var lines: [String] = []
+        guard let text = text, w > 4 else { return }
+        let flat = collapseSpaces(text)
+        if flat.isEmpty { return }
+        let avail = max(Float(0), h)
+        let minSz = max(dp(10.5), size * 0.45)
+        let step = max(Float(0.5), size * 0.06)
+        var chosenLines: [String] = []
+        var chosenSz = minSz
+        var sz = size
         while true {
-            if fs < 0.6 * size { return }
-            lines = []
-            var rest = Array(normalized)
-            while !rest.isEmpty {
-                var len = rest.count
-                while len > 1 && c.measureText(String(rest[0..<len]), fs, false) > w { len -= 1 }
-                if len < rest.count {
-                    var spaceIdx = len
-                    while spaceIdx >= 0 && (spaceIdx >= rest.count || rest[spaceIdx] != " ") { spaceIdx -= 1 }
-                    if spaceIdx > len / 2 { len = spaceIdx }
-                }
-                lines.append(String(rest[0..<len]).trimmingCharacters(in: .whitespacesAndNewlines))
-                rest = Array(String(rest[len...]).trimmingCharacters(in: .whitespacesAndNewlines))
+            let lastTry = sz - step < minSz
+            let curSz = lastTry ? minSz : sz
+            let lines = CustomUi.wrapLines(c, flat, w, curSz)
+            let lineH = curSz * 1.24
+            let neededBelow = Float(lines.count - 1) * lineH + curSz * 0.25
+            if neededBelow <= avail || lastTry {
+                chosenLines = lines
+                chosenSz = curSz
+                break
             }
-            if Float(lines.count) * fs * 1.25 <= h + fs { break }
-            let next = fs - 0.08 * size
-            if next < 0.6 * size { break }
-            fs = next
+            sz -= step
         }
-        for (i, line) in lines.enumerated() {
-            c.drawText(line, x, y + Float(i) * fs * 1.25, fs, argb(color), false, 0)
+        let lineH = chosenSz * 1.24
+        let maxLines = max(1, Int(((max(Float(0), avail - chosenSz * 0.25)) / lineH).rounded(.down)) + 1)
+        let count = min(chosenLines.count, maxLines)
+        for i in 0..<count {
+            var line = chosenLines[i]
+            if i == count - 1 && chosenLines.count > maxLines {
+                line = CustomUi.ellipsizeToWidth(c, line, w, chosenSz)
+            }
+            c.drawText(line, x, y + Float(i) * lineH, chosenSz, argb(color), false, 0)
         }
+    }
+
+    private static func wrapLines(_ c: UiCanvas, _ flat: String, _ width: Float, _ sz: Float) -> [String] {
+        var lines: [String] = []
+        var rest = Array(flat)
+        while !rest.isEmpty {
+            var len = rest.count
+            while len > 1 && c.measureText(String(rest[0..<len]), sz, false) > width { len -= 1 }
+            if len < rest.count {
+                var spaceIdx = len
+                while spaceIdx >= 0 && (spaceIdx >= rest.count || rest[spaceIdx] != " ") { spaceIdx -= 1 }
+                if spaceIdx > len / 2 { len = spaceIdx }
+            }
+            lines.append(String(rest[0..<len]).trimmingCharacters(in: .whitespacesAndNewlines))
+            rest = Array(String(rest[len...]).trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        return lines
+    }
+
+    private static func ellipsizeToWidth(_ c: UiCanvas, _ line: String, _ width: Float, _ sz: Float) -> String {
+        var s = line
+        while s.last == " " { s.removeLast() }
+        while !s.isEmpty && c.measureText(s + "…", sz, false) > width { s.removeLast() }
+        return s + "…"
     }
 
     /// Java `drawItemDescription`: at most two muted lines.

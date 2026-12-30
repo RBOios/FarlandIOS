@@ -210,6 +210,7 @@ extension GameEngine {
         palB = 1.0; palG = 1.0; palR = 1.0
         palTargetB = 1.0; palTargetG = 1.0; palTargetR = 1.0
         ft2MapPaletteDimmed = false
+        ft2BlackoutMode = 0
         ft1EventPaletteDimmed = false
         whiteFlashTarget = 0
         whiteFlash = 0
@@ -490,6 +491,7 @@ extension GameEngine {
             return
         }
         state = .town
+        ft2BlackoutMode = 0
         clearHighlights()
         selectedUnit = nil
         townHoverSpot = -1
@@ -662,6 +664,23 @@ extension GameEngine {
             units[i] = u
             u.slotIndex = i
             u.ft2Unit = isFt2()
+        }
+        // Android v1.0.53: migrate pre-v1.0.53 saves where a team == 0 guest hero (e.g. FT2 Day 10
+        // John uid 23) was stored in slots 10..49 into the first free party slot.
+        for i in 10..<50 {
+            if let guest = units[i], guest.isActive(), guest.team == Unit.TEAM_PLAYER {
+                for s in 0..<10 where units[s] == nil || !units[s]!.isActive() {
+                    units[s] = guest
+                    guest.slotIndex = s
+                    let fresh = Unit()
+                    fresh.slotIndex = i
+                    units[i] = fresh
+                    break
+                }
+            }
+        }
+        for i in 0..<50 {
+            let u = units[i]!
             // Android v1.0.43: older remaster saves retained visibility but lost hiddenUntilFound, so a
             // still-hidden treasure loaded as a plain invisible object with no sparkle hint. Original
             // saves encode a hidden object with the placement status instead. Either way it is hidden

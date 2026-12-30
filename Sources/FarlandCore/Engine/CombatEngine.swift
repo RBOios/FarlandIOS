@@ -205,8 +205,10 @@ public final class CombatEngine {
     public func executePhysical(_ map: Fm2Map?, _ gd: GameData, _ unit: Unit, _ target: Unit,
                                 _ cheat: CheatState?, _ reduced: Bool) -> ActionResult {
         let result = ActionResult(target)
+        // Android v1.0.54: a fixed-front boss (FT2 race 23/73) keeps dir 0 even when attacking sideways.
+        let isFt2 = gd.version == .ft2
         let dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, target.mapX, target.mapY)
-        unit.dir = dir
+        unit.dir = unit.hasFixedFrontFacing(isFt2) ? 0 : dir
         if target.status == 3 { target.status = 0 }
         if let c = cheat, c.godMode, target.isPlayerControlled() {
             unit.charged = 0
@@ -225,7 +227,9 @@ public final class CombatEngine {
             unit.charged = 0
             result.missed = true
             result.note = "MISS"
-            target.dir = Pathfinder.calcDirection(target.mapX, target.mapY, unit.mapX, unit.mapY)
+            if !target.hasFixedFrontFacing(isFt2) {
+                target.dir = Pathfinder.calcDirection(target.mapX, target.mapY, unit.mapX, unit.mapY)
+            }
             return result
         }
         var damage: Int
@@ -494,7 +498,12 @@ public final class CombatEngine {
         if cheat == nil || !cheat!.godMode || !unit.isPlayerControlled() {
             unit.curMp = max(0, unit.curMp - cost)
         }
-        if tx != unit.mapX || ty != unit.mapY {
+        // Android v1.0.54: caster-centered ring (aoeType 3, e.g. FT1 T.T. & FT2 Lulu Order #31) and
+        // map-wide (aoeType 4) spells have no target direction — preserve the chosen facing so the
+        // Order targets rotate to it; a fixed-front boss also keeps dir 0.
+        if (tx != unit.mapX || ty != unit.mapY)
+            && magic.aoeType != 3 && magic.aoeType != 4
+            && !unit.hasFixedFrontFacing(gd.version == .ft2) {
             unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, tx, ty)
         }
         if magic.isSelfChargeSkill() {
@@ -740,9 +749,10 @@ public final class CombatEngine {
             if !t.isBossOrNamed(gd) && !t.isImmobileStatus() {
                 t.status = 6; t.aiState = 100; r.note = "침묵!"
             } else { miss() }
-        case 31:
+        case 31:   // Order (FT1 / FT2 0x410a76: 60% check -> rotate target to the caster's dir)
             r.usesSupportExp = true
-            if !t.isImmobileStatus() && rollMagicStatusCheck(gd, unit, t, 60, 1, -1) {
+            if !t.isImmobileStatus() && !t.hasFixedFrontFacing(gd.version == .ft2)
+                && rollMagicStatusCheck(gd, unit, t, 60, 1, -1) {
                 t.dir = unit.dir; r.note = "방향 전환!"
             } else { miss() }
         case 52, 88:   // Puppet/Charm (FT1 0x43ef21 / FT2 0x411161: 50% check -> status 7 매료)

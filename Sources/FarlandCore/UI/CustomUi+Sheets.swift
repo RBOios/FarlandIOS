@@ -33,7 +33,8 @@ extension CustomUi {
     func getPartyHeroes() -> [Unit] {
         var list: [Unit] = []
         for i in 0..<10 {
-            if let u = eng.units[i], u.isPlayerControlled() { list.append(u) }
+            // Android v1.0.53: a guest ally (uid > 9) joins the party list only while placed/visible.
+            if let u = eng.units[i], u.isPlayerControlled(), u.unitId <= 9 || u.visible { list.append(u) }
         }
         // Android v1.0.50: party lists follow the original join order, not slot/unitId order.
         // The slot tiebreak only matters for a duplicated unitId, which the game never produces.
@@ -368,7 +369,7 @@ extension CustomUi {
                 else if focused.canUnitEquip(u.unitId) { desc += "  ·  한 번 더 누르면(A) 장착" }
                 else { desc += "  ·  장착 불가" }
             }
-            drawWrappedText(c, desc, x + dp(24), boxY + sp(50), w - dp(48), descH - sp(34), sp(19), UiPal.ivory)
+            drawWrappedText(c, desc, x + dp(24), boxY + sp(50), w - dp(48), descH - sp(50) - dp(8), sp(19), UiPal.ivory)
         } else {
             c.drawText("빈 칸입니다.", x + dp(24), boxY + sp(32), sp(19), argb(UiPal.muted), false, 0)
         }
@@ -449,7 +450,7 @@ extension CustomUi {
         var desc = selIt?.desc ?? ""
         if desc.isEmpty { desc = "(설명 없음)" }
         if u.isPlayerControlled() { desc += "   ▶ 한 번 더 누르면(A) " + u.getDisplayName(eng.getData()) + "에게 사용" }
-        drawWrappedText(c, desc, x + dp(24), boxY + sp(26), w - dp(48), descH - dp(12), sp(21), UiPal.ivory)
+        drawWrappedText(c, desc, x + dp(24), boxY + sp(26), w - dp(48), descH - sp(26) - dp(8), sp(21), UiPal.ivory)
     }
 
     func activateSheetRow(_ unit: Unit, _ row: Int) {
@@ -522,7 +523,8 @@ extension CustomUi {
             }
         }
         // The focused spell's full description (blog report: rows cut it with "…").
-        drawWrappedText(c, spells[sheetRow].desc, x + dp(20), y + h - descH + sp(20), w - dp(40), descH - dp(8), sp(19), UiPal.ivory)
+        drawWrappedText(c, spells[sheetRow].desc, x + dp(20), y + h - descH + sp(20), w - dp(40),
+                        descH - sp(20) - dp(8), sp(19), UiPal.ivory)
     }
 
     func canActivateSheetRow() -> Bool {

@@ -99,7 +99,14 @@ extension GameEngine {
                 return
             }
             lastCombatAttacker = unit
-            unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, decision.magicTargetX, decision.magicTargetY)
+            // Android v1.0.53/54: fixed-front bosses stay at dir 0; aoeType 3/4 enemy casts keep
+            // the caster's facing instead of turning toward the target tile.
+            if unit.hasFixedFrontFacing(isFt2()) {
+                unit.dir = 0
+            } else if magic.aoeType != 3 && magic.aoeType != 4
+                && (decision.magicTargetX != unit.mapX || decision.magicTargetY != unit.mapY) {
+                unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, decision.magicTargetX, decision.magicTargetY)
+            }
             unit.activeAnimName = "CAST1A"
             unit.animLoop = false
             unit.animStartMs = j

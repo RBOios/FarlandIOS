@@ -23,6 +23,8 @@ public final class Unit {
     public var awaitingPropAnimation = false
     /// Android v1.0.49: FT2 SUB 2(uid, flag) — explicitly show a ground shadow beneath a spawned cutscene prop.
     public var forceEventShadow = false
+    /// Android v1.0.53: FT2 SUB 33(uid, z) — explicit cutscene sprite Z-priority (-1=back, 0=normal, +1=front).
+    public var eventDepthLayer = 0
     public var baseAgi = 0, baseAtk = 0, baseDef = 0, baseInt = 0, baseMdef = 0
     public var buffAgi = 0, buffAtk = 0, buffDef = 0, buffInt = 0, buffMdef = 0
     public var buffElemFW = 0, buffElemLD = 0, buffElemWE = 0
@@ -105,10 +107,22 @@ public final class Unit {
 
     public func isActive() -> Bool { unitId != 0 }
     public func isAlive() -> Bool { isActive() && curHp > 0 && status != 1 }
-    public func isPlayerControlled() -> Bool { isActive() && team == 0 && unitId >= 1 && unitId <= 9 }
+    /// Android v1.0.53: every team == 0 unit in a party slot is player-controlled, including
+    /// guest heroes such as FT2 Day 10 John (uid 23) and Son (uid 11).
+    public func isPlayerControlled() -> Bool {
+        isActive() && team == Unit.TEAM_PLAYER
+            && ((unitId >= 1 && unitId <= 9) || (slotIndex >= 0 && slotIndex < 10))
+    }
 
     public func isNpcAlly() -> Bool {
-        isActive() && team == 1 && !isFt1Scenery() && (customApdName == nil || customApdName!.isEmpty)
+        isActive() && (team == Unit.TEAM_NPC_ALLY || (team == Unit.TEAM_PLAYER && !isPlayerControlled()))
+            && !isFt1Scenery() && (customApdName == nil || customApdName!.isEmpty)
+    }
+
+    /// Android v1.0.53 (FT2.EXE 0x41c761, 0x41c7d5, 0x4391d2, 0x43b0e2): Behemoth (race 23)
+    /// and the Final Boss (race 73) always face front in FT2.
+    public func hasFixedFrontFacing(_ isFt2: Bool) -> Bool {
+        isFt2 && (raceId == 23 || raceId == 73)
     }
 
     public func isAllySide() -> Bool { isPlayerControlled() || isNpcAlly() }

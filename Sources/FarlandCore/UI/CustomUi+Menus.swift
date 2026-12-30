@@ -112,7 +112,7 @@ extension CustomUi {
                 let shopDesc = it.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? "(설명 없음)" : it.desc
                 drawWrappedText(c, shopDesc, rx + dp(24), descBoxTop + sp(24) * detailFont,
-                                rw - dp(48), descBoxH - dp(12), sp(19) * detailFont, UiPal.ivory)
+                                rw - dp(48), descBoxH - sp(24) * detailFont - dp(8), sp(19) * detailFont, UiPal.ivory)
 
                 if it.category == GameData.ItemDef.CAT_CONSUMABLE {
                     c.drawText("수량: \(shopQty) (합계 \(it.price * shopQty)G)", rx + dp(20), qtyLabelY,
@@ -210,7 +210,7 @@ extension CustomUi {
                     let shopDesc = it.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? "(설명 없음)" : it.desc
                     drawWrappedText(c, shopDesc, rx + dp(24), descBoxTop + sp(24) * detailFont,
-                                    rw - dp(48), descBoxH - dp(12), sp(19) * detailFont, UiPal.ivory)
+                                    rw - dp(48), descBoxH - sp(24) * detailFont - dp(8), sp(19) * detailFont, UiPal.ivory)
 
                     let totalSellGold = it.sellPrice() * shopQty
                     if stackable {

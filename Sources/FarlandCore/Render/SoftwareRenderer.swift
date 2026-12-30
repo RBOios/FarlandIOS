@@ -150,15 +150,65 @@ public final class SoftwareRenderer {
     }
 
     public func beginMap(_ map: Fm2Map, camX: Int, camY: Int, ft1Step: Int, isFt2: Bool = false,
-                         nowMs: Int64 = 0) {
+                         nowMs: Int64 = 0, blackoutMapOnly: Bool = false) {
         ft1PaletteStep = ft1Step
         behindTerrainActive = false
         // Android v1.0.51: on bounded sea-background maps the margin outside the room is pure black,
         // matching the room walls, so combat shake cannot flash bright sea at the edges.
-        clear(map.seaFrames != nil && map.hasExplicitCamBounds ? argb(-16777216) : argb(-16117990))
+        // Android v1.0.53: FT2 SUB 30 sprites-only blackout also clears to pitch-black, no background.
+        clear(blackoutMapOnly || (map.seaFrames != nil && map.hasExplicitCamBounds) ? argb(-16777216) : argb(-16117990))
         worldScaleX = 1; worldScaleY = 1
         worldLeft = Float(camX); worldTop = Float(camY)
+        if blackoutMapOnly { return }
+        // Android v1.0.53: STAGE54's valley/trestle/wheel sheets scroll live instead of the
+        // static composed backdrop (which the overview still uses).
+        if let valley = map.mineValley, let trestle = map.mineTrestle {
+            renderStage54MinecartBackdrop(valley, trestle, map.mineWheel, nowMs)
+            return
+        }
         drawMapBackground(map, camX: camX, camY: camY, isFt2: isFt2, nowMs: nowMs)
+    }
+
+    /// Android v1.0.53: exact FT2.EXE 0x433322..0x433540 live-scrolling STAGE54 minecart backdrop
+    /// (valley + trestle + 4-frame wheels, one step every 50 ms).
+    func renderStage54MinecartBackdrop(_ valley: BmpImage, _ trestle: BmpImage, _ wheel: BmpImage?, _ nowMs: Int64) {
+        let ticks = max(Int64(0), nowMs / 50)
+        let vStep = Int(ticks % 512)
+        let cx = 384 - 2 * vStep
+        let cy = 320 + vStep
+        blitClippedBackdrop(valley, cx, cy)
+        if cx < 0 {
+            blitClippedBackdrop(valley, cx + 1024, cy - 512)
+        }
+        let rStep = Int(ticks % 8)
+        let rx = rStep == 0 ? 0 : rStep * 24 - 192
+        let ry = rStep == 0 ? 288 : 288 - rStep * 12 + 96
+        var x = rx
+        var y = ry
+        while x < SoftwareRenderer.fbW {
+            trestle.blit(&fb, dstW: SoftwareRenderer.fbW, dstH: SoftwareRenderer.fbH, dx: x, dy: y,
+                         sx: 0, sy: 0, w: trestle.width, h: trestle.height,
+                         keyIndex: -1, flipH: false, useTopLeft: true, alpha: 255)
+            x += 192
+            y -= 96
+        }
+        if let wheel = wheel {
+            let frame = Int(ticks & 3)
+            wheel.blit(&fb, dstW: SoftwareRenderer.fbW, dstH: SoftwareRenderer.fbH, dx: 224, dy: 184,
+                       sx: (frame & 1) * 176, sy: (frame >> 1) * 112, w: 176, h: 112,
+                       keyIndex: -1, flipH: false, useTopLeft: true, alpha: 255)
+        }
+    }
+
+    private func blitClippedBackdrop(_ img: BmpImage, _ srcOriginX: Int, _ srcOriginY: Int) {
+        let sx0 = max(0, srcOriginX)
+        let sy0 = max(0, srcOriginY)
+        let sx1 = min(img.width, srcOriginX + SoftwareRenderer.fbW)
+        let sy1 = min(img.height, srcOriginY + SoftwareRenderer.fbH)
+        if sx1 <= sx0 || sy1 <= sy0 { return }
+        img.blit(&fb, dstW: SoftwareRenderer.fbW, dstH: SoftwareRenderer.fbH,
+                 dx: sx0 - srcOriginX, dy: sy0 - srcOriginY, sx: sx0, sy: sy0,
+                 w: sx1 - sx0, h: sy1 - sy0, keyIndex: -1, flipH: false, useTopLeft: false, alpha: 255)
     }
 
     @inline(__always) private func floorMod(_ a: Int, _ b: Int) -> Int { ((a % b) + b) % b }

@@ -252,6 +252,8 @@ public final class GameEngine {
     public var ft2TurnCardText = ""
     public var ft2TurnCardUntilMs: Int64 = 0
     public var ft2MapPaletteDimmed = false
+    /// Android v1.0.53: FT2 SUB 24 (1 = hide map & units over black) / SUB 30 (2 = hide map, sprites on pitch-black).
+    public var ft2BlackoutMode = 0
     public var ft2Source: URL? = nil
     public var ft2SourceInfo = "미설정 (폴더 또는 .zip 선택)"
     public var gold = 200

@@ -484,9 +484,11 @@ extension CustomUi {
                     i += 1
                 }
                 if magicPickIdx >= 0 && magicPickIdx < list.count {
+                    // Android v1.0.53: full description wrapped strictly inside the reserved footer height.
                     let footerReserve: Float = list.count > perPage ? dp(54) : dp(12)
-                    drawWrappedText(c, list[magicPickIdx].desc, x + dp(22), y + mh - footerReserve - descH + sp(20),
-                                    mw - dp(44), descH, sp(19), UiPal.goldBright)
+                    let descTop = y + mh - footerReserve - descH
+                    drawWrappedText(c, list[magicPickIdx].desc, x + dp(22), descTop + sp(20),
+                                    mw - dp(44), descH - sp(20) - dp(6), sp(19), UiPal.goldBright)
                 }
                 drawScrollFooter(c, x, (y + mh) - dp(48), mw, list.count, perPage,
                                  { [unowned self] in self.magicPickIdx = $0 })
@@ -522,7 +524,14 @@ extension CustomUi {
                     i += 1
                 }
                 if let item = gd.getItem(eng.bagItemIds[slots[max(0, itemPickIdx)]]) {
-                    drawItemDescription(c, item.desc, x + dp(22), (y + mh) - dp(104), mw - dp(44), sp(20))
+                    // Android v1.0.53: bordered description box; long text shrinks/clips inside it.
+                    let boxY = y + mh - dp(124)
+                    let boxH = dp(70)
+                    drawSimpleBox(c, x + dp(14), boxY, mw - dp(28), boxH, i32(0xDD0A1222), UiPal.rowBorder)
+                    let desc = item.desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "(설명 없음)" : item.desc
+                    drawWrappedText(c, desc, x + dp(24), boxY + sp(22), mw - dp(48),
+                                    boxH - sp(22) - dp(6), sp(19), UiPal.ivory)
                 }
                 drawScrollFooter(c, x, (y + mh) - dp(48), mw, slots.count, perPage,
                                  { [unowned self] in self.itemPickIdx = $0 })

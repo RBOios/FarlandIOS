@@ -11,6 +11,7 @@ final class MockHost: EventVmHost {
     var lastCombatDefender: FarlandCore.Unit? = nil
     var ft1EventPaletteDimmed = false
     var ft2MapPaletteDimmed = false
+    var ft2BlackoutMode = 0
     var episodeTitle = ""
     var clearObjective = ""
     var savedEventLabel = ""

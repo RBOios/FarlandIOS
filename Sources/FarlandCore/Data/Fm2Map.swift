@@ -56,6 +56,10 @@ public final class Fm2Map {
     /// Android v1.0.47: some FT2 maps reference their animated sea or cloud sheets outside the FM2 layer list.
     public let seaFrames: [BmpImage]?
     public let stormSky: Bool
+    /// Android v1.0.53: FT2 STAGE54 minecart live-scrolling sheets (St54D valley, St54C trestle, St54B wheels).
+    public let mineValley: BmpImage?
+    public let mineTrestle: BmpImage?
+    public let mineWheel: BmpImage?
     public let layerBmps: [BmpImage?]
     public let tiles: [Tile?]
     public let gridToTile: [Int]
@@ -71,6 +75,7 @@ public final class Fm2Map {
 
     private init(mapId: Int, w: Int, h: Int, bgBmpName: String, layerBmpNames: [String],
                  bgBmp: BmpImage?, seaFrames: [BmpImage]? = nil, stormSky: Bool = false,
+                 mineValley: BmpImage? = nil, mineTrestle: BmpImage? = nil, mineWheel: BmpImage? = nil,
                  layerBmps: [BmpImage?], tiles: [Tile?], gridToTile: [Int], hdr: [Int]) {
         self.mapId = mapId
         self.w = w
@@ -82,6 +87,9 @@ public final class Fm2Map {
         self.bgBmp = bgBmp
         self.seaFrames = seaFrames
         self.stormSky = stormSky
+        self.mineValley = mineValley
+        self.mineTrestle = mineTrestle
+        self.mineWheel = mineWheel
         self.layerBmps = layerBmps
         self.tiles = tiles
         self.gridToTile = gridToTile
@@ -230,11 +238,18 @@ public final class Fm2Map {
                 stormSky = bg != nil
             }
         }
-        // Android v1.0.44: STAGE54 defines the cart only. Its separate canyon (St54D) and bridge (St54C)
-        // sheets have no FM2 layers, so compose them into the background and pin it to the camera origin.
+        // Android v1.0.53: STAGE54 defines the cart only. Its separate canyon, trestle, and animated
+        // wheel sheets have no FM2 layers and scroll live (FT2.EXE 0x43320c); the composed backdrop
+        // stays as bgBmp for the overview, pinned to the camera origin.
+        var mineValley: BmpImage? = nil
+        var mineTrestle: BmpImage? = nil
+        var mineWheel: BmpImage? = nil
         if mapId == 54 && bg == nil && vfs.version == .ft2
             && layerNames.count == 1 && layerNames[0].lowercased() == "st54a.bmp" {
-            bg = BmpImage.mineBackdrop(loadMapBmp(vfs, "St54D.bmp"), loadMapBmp(vfs, "St54C.bmp"))
+            mineValley = loadMapBmp(vfs, "St54D.bmp")
+            mineTrestle = loadMapBmp(vfs, "St54C.bmp")
+            mineWheel = loadMapBmp(vfs, "St54B.bmp")
+            bg = BmpImage.mineBackdrop(mineValley, mineTrestle)
             if bg != nil {
                 hdr[2] = 0
                 hdr[3] = 0
@@ -245,6 +260,7 @@ public final class Fm2Map {
 
         return Fm2Map(mapId: mapId, w: mw, h: mh, bgBmpName: bgName, layerBmpNames: layerNames,
                       bgBmp: bg, seaFrames: seaFrames, stormSky: stormSky,
+                      mineValley: mineValley, mineTrestle: mineTrestle, mineWheel: mineWheel,
                       layerBmps: layerBmps, tiles: tiles, gridToTile: gridToTile, hdr: hdr)
     }
 
@@ -334,6 +350,7 @@ public final class Fm2Map {
     /// overview tests pass a backdrop and header to reach the projection paths.
     static func synthetic(grid g: Int, layerBmps: [BmpImage?] = [], mapId: Int = 0, bgBmpName: String = "",
                           bgBmp: BmpImage? = nil, seaFrames: [BmpImage]? = nil, stormSky: Bool = false,
+                          mineValley: BmpImage? = nil, mineTrestle: BmpImage? = nil, mineWheel: BmpImage? = nil,
                           hdr: [Int] = [Int](repeating: 0, count: 8),
                           _ tile: (Int, Int) -> Tile?) -> Fm2Map {
         var tiles: [Tile?] = []
@@ -348,6 +365,7 @@ public final class Fm2Map {
         }
         return Fm2Map(mapId: mapId, w: g, h: 1, bgBmpName: bgBmpName, layerBmpNames: [], bgBmp: bgBmp,
                       seaFrames: seaFrames, stormSky: stormSky,
+                      mineValley: mineValley, mineTrestle: mineTrestle, mineWheel: mineWheel,
                       layerBmps: layerBmps, tiles: tiles, gridToTile: index, hdr: hdr)
     }
 }

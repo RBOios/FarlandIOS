@@ -15,6 +15,7 @@ extension GameEngine {
     public func loadMap(_ id: Int) {
         guard let vfs = vfs, let map = Fm2Map.load(vfs, id) else { return }
         if ft2MapPaletteDimmed || isFt2() { resetPaletteTint(50.0) }   // Android v1.0.16: also on every FT2 map load (lamp-scene dimming never lingers)
+        ft2BlackoutMode = 0
         ft1EventPaletteDimmed = false
         popups.removeAll()
         clearBattleEffect()
@@ -97,14 +98,24 @@ extension GameEngine {
 
     /// STAGEnnn.DAT: 28-byte records (u16 id, u16 race, u16 level, u16 dir, s32 x, s32 y, u16 state,
     /// u16 team, u16 weapon, u16 armor, u16 bag0, u16 bag1). Party members (team 0, id 1...9) are matched to the
-    /// persistent party slots 0..9; everything else is appended to slots 10..49.
+    /// persistent party slots 0..9 (Android v1.0.53: any team 0 guest too); the rest go to slots 10..49.
     public func loadStageUnits(_ stage: Int) {
         guard let vfs = vfs, data != nil else { return }
         var bytes = vfs.readDecompressed(String(format: "data/stage%03d.dat", stage))
         if bytes == nil { bytes = vfs.readDecompressed(String(format: "data/stage%02d.dat", stage)) }
         guard let rec = bytes, rec.count >= 28 else { return }
         clearNonPartyUnits()
-        for i in 0..<10 where units[i]!.isActive() { units[i]!.visible = false }
+        for i in 0..<10 where units[i]!.isActive() {
+            units[i]!.visible = false   // only heroes placed in this stage appear on the map
+            units[i]!.eventDepthLayer = 0
+            if units[i]!.unitId > 9 {
+                // Android v1.0.53: temporary guest allies (FT2 John uid 23, Son uid 11) leave
+                // when a new stage omits them.
+                let fresh = Unit()
+                fresh.slotIndex = i
+                units[i] = fresh
+            }
+        }
 
         let count = rec.count / 28
         var nextSlot = 10
@@ -124,19 +135,21 @@ extension GameEngine {
             let bag0 = Bytes.u16(rec, o + 24)
             let bag1 = Bytes.u16(rec, o + 26)
 
-            if team == 0 && unitId >= 1 && unitId <= 9 {
+            // Android v1.0.53 (FT2.EXE 0x40f0cf): ALL team == 0 units (including Day 10 guest
+            // John uid 23 & Son uid 11) are player allies in party slots 0..9.
+            if team == 0 {
                 // 1) a slot that already holds this party member
                 var idx = -1
                 for i in 0..<10 where units[i]!.isActive() && units[i]!.unitId == unitId { idx = i; break }
-                if idx < 0 {
-                    // 2) the member's home slot if free, else the first free party slot, else the home slot anyway
-                    let home = unitId - 1
-                    var found = units[home]!.isActive() ? -1 : home
-                    if found < 0 {
-                        for i in 0..<10 where !units[i]!.isActive() { found = i; break }
-                    }
-                    idx = found >= 0 ? found : home
+                if idx < 0 && unitId >= 1 && unitId <= 9 && !units[unitId - 1]!.isActive() {
+                    // 2) a core hero's home slot when it is free
+                    idx = unitId - 1
                 }
+                if idx < 0 {
+                    // 3) the first free party slot, else the home slot (guests fall back to slot 9)
+                    for i in 0..<10 where !units[i]!.isActive() { idx = i; break }
+                }
+                if idx < 0 { idx = (unitId >= 1 && unitId <= 9) ? unitId - 1 : 9 }
                 var u = units[idx]!
                 if !u.isActive() || u.maxHp <= 0 {
                     u = Unit()
@@ -193,7 +206,8 @@ extension GameEngine {
                 u.unitId = unitId
                 u.raceId = raceId
                 u.level = level
-                u.dir = dir
+                // Android v1.0.53: FT2 Behemoth (race 23) / Final Boss (race 73) spawn front-facing.
+                u.dir = u.hasFixedFrontFacing(isFt2()) ? 0 : dir
                 u.mapX = x
                 u.mapY = y
                 let hidden = state == hiddenPlacementStatus()
@@ -319,6 +333,7 @@ extension GameEngine {
         let p = prop!
         p.mapX = x
         p.mapY = y
+        p.eventDepthLayer = 0
         p.scriptedScreenPosition = nil
         p.eventSweatEndMs = -1
         p.eventSweatStartMs = -1
@@ -833,6 +848,7 @@ extension GameEngine {
         }
         state = .battlePlayer
         battleSub = .idle
+        ft2BlackoutMode = 0
         resetPaletteTint(8.0)
         refreshAllUnitsForTurn()
         focusFirstActiveAlly()

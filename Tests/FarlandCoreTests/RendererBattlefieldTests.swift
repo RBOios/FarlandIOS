@@ -26,8 +26,13 @@ final class RendererBattlefieldTests: XCTestCase {
         let u = FarlandCore.Unit()
         u.team = 0; u.unitId = 3; u.status = 1
         XCTAssertTrue(SoftwareRenderer.isKnockedOutAlly(u))
-        u.unitId = 10
-        XCTAssertFalse(SoftwareRenderer.isKnockedOutAlly(u), "only party members 1...9 lie down instead of vanishing")
+        // Android v1.0.53: the predicate is isPlayerControlled(), so a team-0 guest ally
+        // (uid > 9) knocked out in a party slot lies down too, but not outside the slots.
+        u.unitId = 23; u.slotIndex = 5
+        XCTAssertTrue(SoftwareRenderer.isKnockedOutAlly(u), "guest ally in a party slot")
+        u.slotIndex = 15
+        XCTAssertFalse(SoftwareRenderer.isKnockedOutAlly(u), "guest outside the party slots")
+        u.unitId = 3
         u.unitId = 3; u.status = 0
         XCTAssertFalse(SoftwareRenderer.isKnockedOutAlly(u))
         u.status = 1; u.team = 1

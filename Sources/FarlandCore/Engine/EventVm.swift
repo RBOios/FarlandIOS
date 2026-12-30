@@ -66,6 +66,9 @@ public final class EventVm {
     private var ft2OpeningActive = false
     private var ft2OpCut = 0
     private var ft2OpTick = 0
+    /// Android v1.0.53: FT2 Day 10 VSL(26) dedicated composer state.
+    private var ft2Vsl26Active = false
+    private var ft2Vsl26Tick = 0
     private var ft2OpCache: [String: BmpImage] = [:]
     private var timerAnchorMs: Int64 = 0
     public var vars = [Int](repeating: 0, count: 100)
@@ -200,6 +203,8 @@ public final class EventVm {
         ft2OpeningActive = false
         ft2OpCut = 0
         ft2OpTick = 0
+        ft2Vsl26Active = false
+        ft2Vsl26Tick = 0
     }
 
     // MARK: - callbacks from the engine / UI
@@ -222,7 +227,7 @@ public final class EventVm {
 
     public func onUserConfirm() {
         if let sink = EventVm.traceSink { sink("confirm waitingForClick=\(waitingForClick)") }
-        if ft2OpeningActive || activeVisualFrames != nil {
+        if ft2OpeningActive || ft2Vsl26Active || activeVisualFrames != nil {
             engine.stopVoice()
             finishActiveVisualScene()
         } else if waitingForClick {
@@ -267,6 +272,8 @@ public final class EventVm {
         ft2OpeningActive = false
         ft2OpCut = 0
         ft2OpTick = 0
+        ft2Vsl26Active = false
+        ft2Vsl26Tick = 0
         clearCgState()
         if !engine.isFt2() && id == 0 && !engine.getData().openingText.isEmpty {
             engine.showStoryOverlay(engine.getData().openingText, "OPENING")
@@ -419,6 +426,30 @@ public final class EventVm {
         }
     }
 
+    /// Android v1.0.53: exact FT2 Day 10 VSL(26) composer (FT2.EXE 0x417f90..0x41823e): Karin casts
+    /// Flame Burst at John. Slices 80x112 hand poses (V06C/V06D/V06E at 144,224) and 144x176
+    /// explosion frames (V01B 7x2 at 336,48) with chroma-key 249, playing burst.wav at detonation.
+    public func renderFt2Vsl26Tick(_ tick: Int) {
+        activeCgLayers.removeAll()
+        activeCgBg = nil
+        activeCg = nil
+        addOpLayer("V01A", 0, 0, 0, 0, 640, 480, -1)
+        if tick < 8 {
+            addOpLayer("V06C", 144, 224, (tick % 3) * 80, 0, 80, 112, 249)
+        } else {
+            if tick == 8 { engine.playWav("burst", false) }
+            let expIdx = tick - 8
+            if expIdx < 14 {
+                addOpLayer("V01B", 336, 48, (expIdx % 7) * 144, (expIdx / 7) * 176, 144, 176, 249)
+            }
+            if expIdx < 4 {
+                addOpLayer("V06D", 144, 224, 0, 0, 80, 112, 249)
+            } else {
+                addOpLayer("V06E", 144, 224, min(2, (expIdx - 4) / 2) * 80, 0, 80, 112, 249)
+            }
+        }
+    }
+
     /// Java `String.matches("V\\d\\dA")` (ASCII digits).
     private static func matchesVddA(_ s: String) -> Bool {
         let u = Array(s.utf8)
@@ -473,6 +504,19 @@ public final class EventVm {
                 }
                 renderFt2OpeningCut(ft2OpCut, ft2OpTick)
                 nextVisualFrameMs = now + Int64(max(35, 110 / max(1, engine.getEffectiveSpeed())))
+            }
+            return
+        }
+        if ft2Vsl26Active {
+            if now >= nextVisualFrameMs {
+                ft2Vsl26Tick += 1
+                if ft2Vsl26Tick >= 26 {
+                    finishActiveVisualScene()
+                    return
+                }
+                renderFt2Vsl26Tick(ft2Vsl26Tick)
+                let baseStep = ft2Vsl26Tick < 8 ? 140 : 95
+                nextVisualFrameMs = now + Int64(max(35, baseStep / max(1, engine.getEffectiveSpeed())))
             }
             return
         }
@@ -572,6 +616,7 @@ public final class EventVm {
         case 2:
             let v = script.readVarInt(&pc)
             engine.ft1EventPaletteDimmed = false
+            engine.ft2BlackoutMode = 0   // Android v1.0.53: fade-in also clears SUB 24/30 blackout
             // Android v1.0.36: SUB 7 can leave the FT2 map palette at 60%; the following black
             // fade + OP 0x02 fade-in restored only fadeAlpha, so Elizabeth's guild scene stayed
             // dark. Restore the palette tint as part of fade-in.
@@ -683,20 +728,23 @@ public final class EventVm {
             var loop = true
             if name.hasPrefix("*") { name = String(name.dropFirst()) } else { loop = false }
             if name.isEmpty {
-                // Android v1.0.50: VOICE*.DAT emits WAV("") right after each voiced line to stop that
-                // voice, then a second WAV("") at scene exit to stop looping ambience (*church).
-                // Stopping only the voice when one played keeps *church alive through the dialogue.
+                // Android v1.0.50/53: VOICE*.DAT emits WAV("") right after each voiced line to stop
+                // that voice, then a second WAV("") at scene exit to stop looping ambience (*church).
+                // Stopping only the voice when one played AFTER any loop SFX keeps *church alive
+                // through dialogue while *drumroll (played after voices in EVENT09) stops cleanly.
                 if voicePlayedSinceStop {
                     voicePlayedSinceStop = false
                     engine.stopVoice()
                 } else {
                     engine.stopLoopSfx()
+                    engine.stopVoice()
                 }
             } else {
                 let low = name.lowercased()
                 let isVoice = !loop && (low.contains("\\") || low.contains("/")
                     || low.contains("stage") || low.contains("voice"))
-                if isVoice { voicePlayedSinceStop = true }
+                if loop { voicePlayedSinceStop = false }
+                else if isVoice { voicePlayedSinceStop = true }
                 engine.playWav(name, loop)
             }
             return false
@@ -780,6 +828,8 @@ public final class EventVm {
             return false
         case 29:
             restoreChapterContext()
+            engine.stopLoopSfx()
+            engine.ft2BlackoutMode = 0
             topBox.clear()
             bottomBox.clear()
             clearCgState()
@@ -787,6 +837,8 @@ public final class EventVm {
             return false
         case 30:
             stageCompletePending = true
+            engine.stopLoopSfx()
+            engine.ft2BlackoutMode = 0
             engine.clearNonPartyUnits()
             for i in 0..<vars.count { vars[i] = 0 }
             return false
@@ -981,6 +1033,17 @@ public final class EventVm {
                 nextVisualFrameMs = Int64(max(35, 110 / max(1, engine.getEffectiveSpeed()))) + now
                 return true
             }
+            // Android v1.0.53: dedicated FT2 Day 10 VSL(26) — Karin Flame Burst on John
+            // (V01A + V06C/D/E hand poses + V01B explosion + burst.wav).
+            if ft2 && scene == 26
+                && engine.getVfs().exists("bmp/v01a.bmp") && engine.getVfs().exists("bmp/v06c.bmp") {
+                engine.resetVisualEffectsImmediate()
+                ft2Vsl26Active = true
+                ft2Vsl26Tick = 0
+                renderFt2Vsl26Tick(0)
+                nextVisualFrameMs = Int64(max(40, 140 / max(1, engine.getEffectiveSpeed()))) + now
+                return true
+            }
             var frames: [GameData.VisualSceneEntry] = []
             for e in engine.getData().getVisualSceneEntries(scene)
             where engine.getVfs().exists("bmp/" + e.bmpName.lowercased() + ".bmp") {
@@ -1003,6 +1066,8 @@ public final class EventVm {
             return false
         case 54:
             restoreChapterContext()
+            engine.stopLoopSfx()
+            engine.ft2BlackoutMode = 0
             running = false
             clearWaits()
             topBox.clear()
@@ -1467,18 +1532,30 @@ public final class EventVm {
             engine.showStoryOverlay(endingTextWithStaff(), "ENDING")
             return true
         case 20:
+            engine.ft2BlackoutMode = 0
             engine.resetPaletteTint(50.0)
             return false
         case 22:
             let v = script.readVarInt(&pc)
             engine.setWhiteOut(1.0, ts(v))
             return false
-        case 24, 30:
+        case 24:
+            // Android v1.0.53 (FT2.EXE 0x403a34): UI-only blackout — map & units go black,
+            // dialogue/CG still show.
             let v = script.readVarInt(&pc)
+            engine.ft2BlackoutMode = 1
+            engine.resetPaletteTint(ts(v))
+            return false
+        case 30:
+            // Android v1.0.53 (FT2.EXE 0x403c13): sprites-only blackout — the map is hidden and
+            // only sprites draw over pitch-black (underground warehouse flashback).
+            let v = script.readVarInt(&pc)
+            engine.ft2BlackoutMode = 2
             engine.resetPaletteTint(ts(v))
             return false
         case 25:
             let v = script.readVarInt(&pc)
+            engine.ft2BlackoutMode = 0
             engine.setPaletteTint(1.2, 1.1, 1.0, ts(v))
             return false
         case 26:
@@ -1512,9 +1589,14 @@ public final class EventVm {
             eqFlag = engine.currentStage == 7 || engine.currentStage == 8
             return false
         case 33:
+            // Android v1.0.53 (FT2.EXE 0x403cad): cutscene sprite Z-priority, never visibility —
+            // arg 0 = back layer behind actors, non-0 = front layer over actors (minecart halves).
             let id = script.readVarInt(&pc)
             let v = script.readVarInt(&pc)
-            if let u = resolveUnit(id) { u.visible = v != 0 }
+            if let u = resolveUnit(id) {
+                u.visible = true
+                u.eventDepthLayer = v == 0 ? -1 : 1
+            }
             return false
         case 35:
             let u1 = engine.findUnitById(1)
@@ -1639,6 +1721,7 @@ public final class EventVm {
 
     private func finishEvent() {
         running = false
+        engine.ft2BlackoutMode = 0
         clearWaits()
         topBox.clear()
         bottomBox.clear()
@@ -1655,10 +1738,13 @@ public final class EventVm {
     }
 
     private func resolveSpeakerName(_ id: Int) -> String {
-        if id == 14 && engine.isFt2() && !dynamicSpeakerName.isEmpty { return dynamicSpeakerName }
-        if id < 30 { return engine.getData().getCharName(id) }
-        if let u = engine.findUnitById(id) { return u.getDisplayName(engine.getData()) }
-        return engine.getData().getCharName(id)
+        // Android v1.0.53: an unset/dynamic speaker resolves to "" instead of the "유닛 #N"
+        // fallback (EVENT07 roof_fall showed code names over the dark cellar).
+        if id <= 0 { return "" }
+        if id == 14 && engine.isFt2() { return dynamicSpeakerName }
+        if id >= 30, let u = engine.findUnitById(id) { return u.getDisplayName(engine.getData()) }
+        let name = engine.getData().getCharName(id)
+        return name.hasPrefix("유닛 #") ? "" : name
     }
 
     /// Works on UTF-16 code units like Java's `String.charAt`.

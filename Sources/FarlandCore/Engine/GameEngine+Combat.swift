@@ -336,7 +336,9 @@ extension GameEngine {
     /// Returns the dash duration in ms when the attack is a charge dash (and animations are not skipped), else 0.
     func startPhysicalAttackAnimation(_ unit: Unit, _ target: Unit, _ nowMs: Int64, _ skipAnim: Bool, _ dashFrom: [Int]?) -> Int {
         dashPresentation = nil
-        unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, target.mapX, target.mapY)
+        // Android v1.0.53: a fixed-front boss (FT2 race 23/73) attacks without turning sideways.
+        unit.dir = unit.hasFixedFrontFacing(isFt2())
+            ? 0 : Pathfinder.calcDirection(unit.mapX, unit.mapY, target.mapX, target.mapY)
         unit.activeAnimName = "ATTACK1"
         unit.animLoop = false
         unit.animStartMs = nowMs
@@ -515,8 +517,12 @@ extension GameEngine {
     private func startPlayerMagicCast(_ unit: Unit, _ magic: GameData.MagicDef, _ x: Int, _ y: Int) {
         let now = currentNowMs()
         let speed = max(1, getEffectiveSpeed())
-        // Android v1.0.31: confirming a caster-centered ring on the caster's own tile keeps the facing.
-        if x != unit.mapX || y != unit.mapY {
+        // Android v1.0.53: caster-centered ring (aoeType 3, e.g. FT1 T.T. Order #31) and map-wide
+        // (aoeType 4) spells have no target direction — preserve the player's chosen facing; a
+        // fixed-front boss also keeps dir 0. (v1.0.31 already kept facing on the caster's own tile.)
+        if (x != unit.mapX || y != unit.mapY)
+            && magic.aoeType != 3 && magic.aoeType != 4
+            && !unit.hasFixedFrontFacing(isFt2()) {
             unit.dir = Pathfinder.calcDirection(unit.mapX, unit.mapY, x, y)
         }
         unit.activeAnimName = "CAST1A"

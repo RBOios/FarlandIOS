@@ -19,6 +19,8 @@ public protocol EventVmHost: AnyObject {
     var lastCombatDefender: Unit? { get }
     var ft1EventPaletteDimmed: Bool { get set }
     var ft2MapPaletteDimmed: Bool { get set }
+    /// Android v1.0.53: FT2 SUB 24/30 blackout state (0 = off, 1 = UI-only, 2 = sprites-only).
+    var ft2BlackoutMode: Int { get set }
     var episodeTitle: String { get set }
     var clearObjective: String { get set }
     var savedEventLabel: String { get set }
